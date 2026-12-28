@@ -130,6 +130,9 @@ Without `exactOptionalPropertyTypes` in your `tsconfig.json`, TypeScript accepts
 an omittable key, but parsing rejects it. Enable the flag so that the input type agrees with the
 parser, or pass an object without the key.
 
+SQLite virtual tables of the modules UncutSQL knows are typed as tables, without their hidden
+columns (`rowid`, `rank`). A read-only one (`dbstat`, `fts5vocab`) has a `select` schema only.
+
 ## Brands at trust boundaries
 
 A key column's schema yields the `Brand` of the mapper, the one every generator of the project

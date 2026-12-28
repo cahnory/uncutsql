@@ -1,0 +1,2 @@
+CREATE FUNCTION my_abs(integer) RETURNS integer LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE COST 2 AS 'int4abs';
+CREATE FUNCTION my_neg(integer) RETURNS integer LANGUAGE internal IMMUTABLE STRICT AS 'int4um';

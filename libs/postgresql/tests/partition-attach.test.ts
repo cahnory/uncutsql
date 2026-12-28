@@ -270,6 +270,15 @@ test("CONCURRENTLY leaves the partition constraint, FINALIZE finishes the same d
     numbered.constraints.map((item) => item.properties["name"]),
     ["c_a_check", "c_a_check1"],
   );
+  // The partitions of a detached partitioned table take the same CHECK, under its name.
+  const tree = `${list}CREATE TABLE c PARTITION OF p FOR VALUES IN (1) PARTITION BY LIST (b); CREATE TABLE cc PARTITION OF c FOR VALUES IN ('x'); ALTER TABLE p DETACH PARTITION c CONCURRENTLY`;
+  assert.deepEqual(
+    tableOf(tree, "cc").constraints.map((item) => [
+      item.properties["name"],
+      item.properties["inherited"],
+    ]),
+    [["c_a_check", 1]],
+  );
 });
 
 const flows = (sql: string) =>

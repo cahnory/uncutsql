@@ -204,10 +204,25 @@ export const renderMigrationFile = <Ast, Plan, E extends Error, R>(
     if (!result.success.trim()) {
       return unavailable("The dialect returned empty down SQL.");
     }
-    // ADR 0047 Decision 6: only the down of a `migrate` draft is generated with a decisions line.
-    const defaults = up.decisions.some((item) => item.resolution.action === "migrate")
-      ? yield* prepareDownDecisions(comparison.before, comparison.after, decisions, typeChange)
-      : undefined;
+    // ADR 0047 Decision 6: the down of a `migrate` draft is generated with a decisions line. So is a
+    // down that drops or rebuilds a virtual table without a guard to say it (ADR 0077, SQV-07 F).
+    const migrated = up.decisions.some((item) => item.resolution.action === "migrate");
+    const virtual = new Set(
+      [comparison.before, comparison.after].flatMap((database) =>
+        (database.virtualTables ?? []).map((table) => tableKey(table.identity)),
+      ),
+    );
+    const prefilled =
+      migrated || virtual.size
+        ? yield* prepareDownDecisions(comparison.before, comparison.after, decisions, typeChange)
+        : [];
+    const unguarded = prefilled.some(
+      (item) =>
+        "table" in item &&
+        virtual.has(tableKey(item.table)) &&
+        item.resolution.action !== "drop_if_empty",
+    );
+    const defaults = migrated || unguarded ? prefilled : undefined;
     const metadata = defaults
       ? decisionsLine({
           // A plain conversion's entry is the answer its SQL matches.

@@ -18,12 +18,13 @@ import type {
 } from "../src/index.ts";
 import { canonicalDatabaseSchema } from "../src/migration/canonical.ts";
 import { trivia } from "../src/tokens.ts";
+import { declarationCount, parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const model = (sql: string) => {
@@ -443,9 +444,10 @@ ALTER INDEX i SET (fillfactor = 70)`;
 
 const costsOf = (before: string, sql: string): readonly (readonly string[])[] => {
   const flows = Effect.runSync(
-    Effect.flatMap(dialect.parse(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
+    Effect.flatMap(parseWithRoles(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
   );
-  const skip = Effect.runSync(dialect.parse(before)).length;
+  const skip =
+    Effect.runSync(dialect.parse(before)).length + declarationCount(`${before};\n${sql}`);
   const label = (item: CostItem) => {
     const on = "table" in item && item.table ? item.table.name : "";
     return item._tag === "Lock" ? `lock ${item.mode} ${on}` : `${item._tag.toLowerCase()} ${on}`;
@@ -485,7 +487,7 @@ test("costs: SET TABLESPACE and DEPENDS lock the index; the other actions report
 test("the statements have no row flows", () => {
   const flows = Effect.runSync(
     Effect.flatMap(
-      dialect.parse(
+      parseWithRoles(
         `${base}ALTER INDEX i SET TABLESPACE x;\nALTER INDEX i RENAME TO i2;\nALTER INDEX i2 DEPENDS ON EXTENSION pg_trgm;\nALTER INDEX ALL IN TABLESPACE x SET TABLESPACE y`,
       ),
       (ast) => dialect.toDataFlow!(ast),
@@ -517,7 +519,7 @@ ALTER INDEX j SET (fillfactor = 70), SET TABLESPACE fast`;
   assert.ok(text.includes("ALTER INDEX public.i DEPENDS ON EXTENSION pg_trgm"), text);
   assert.ok(text.includes("ALTER INDEX public.k DEPENDS ON EXTENSION plpgsql"), text);
   assert.deepEqual(
-    Effect.runSync(dialect.toDatabaseSchema(Effect.runSync(dialect.parse(text)))),
+    Effect.runSync(dialect.toDatabaseSchema(Effect.runSync(parseWithRoles(text)))),
     built,
   );
 });
@@ -541,7 +543,7 @@ test("the canonical model keeps the keys", () => {
 test("the language service reads the statements and the rename target takes the name", () => {
   const result = Effect.runSync(
     Effect.result(
-      Effect.flatMap(dialect.parse(`${base}ALTER INDEX i RENAME TO i2`), (ast) =>
+      Effect.flatMap(parseWithRoles(`${base}ALTER INDEX i RENAME TO i2`), (ast) =>
         dialect.toDatabaseSchema(ast),
       ),
     ),

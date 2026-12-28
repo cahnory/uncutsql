@@ -1,0 +1,7 @@
+BEGIN;
+ALTER MATERIALIZED VIEW public.by_category RESET (autovacuum_enabled, fillfactor);
+ALTER MATERIALIZED VIEW public.by_category SET WITHOUT CLUSTER;
+ALTER MATERIALIZED VIEW public.by_category ALTER COLUMN category SET STORAGE DEFAULT;
+ALTER MATERIALIZED VIEW public.by_category ALTER COLUMN category SET STATISTICS DEFAULT;
+ALTER MATERIALIZED VIEW public.by_category ALTER COLUMN total RESET (n_distinct);
+COMMIT;

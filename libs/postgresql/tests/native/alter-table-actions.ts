@@ -264,7 +264,7 @@ export const alterTableActionsTests = (native: Native, server: NativeServer): vo
       await client.query(`${heapAm}${base}ALTER TABLE t SET ACCESS METHOD x`);
       assert.equal(((await tableRow(client)) as { accessMethod: string }).accessMethod, "x");
       const model = await Effect.runPromise(
-        Effect.flatMap(dialect.parse(`${base}ALTER TABLE t SET ACCESS METHOD x`), (ast) =>
+        Effect.flatMap(dialect.parse(`${heapAm}${base}ALTER TABLE t SET ACCESS METHOD x`), (ast) =>
           dialect.toDatabaseSchema(ast, "after"),
         ),
       );

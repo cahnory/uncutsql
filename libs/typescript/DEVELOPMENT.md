@@ -5,7 +5,7 @@
 
 This package owns the mapped TypeScript schema that generators consume. Its
 application contract ID is `@uncutsql/typescript` and its current version is
-`3` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
+`5` (see [Breaking changes](#breaking-changes)). Use the exported `typeScriptApplicationContract` for schema and plugin
 metadata. The contract version is independent of the npm package version.
 Implementation status lives in the [codegen roadmap](../../docs/roadmaps/codegen.md).
 
@@ -287,6 +287,16 @@ one line when all permitted operations use the same sources. See
 [ADR 0043, Decision 1](../../docs/adr/0043-mapper-types-in-the-editor.md#decision-1--mappers-describe-their-own-output).
 
 ## Breaking changes
+
+**Contract version 5 ([ADR 0077](../../docs/adr/0077-sqlite-attached-and-virtual-tables.md) Decision 12).**
+A mapped table's `kind` is `"table"` or `"virtualTable"`, an unsupported relation may be a
+`"virtualTable"`, and a mapped table gains the optional `hiddenColumns`
+(`TypeScriptHiddenColumn`: the columns `SELECT *` does not return, with a `select` value and no
+insert or update; a key may name one). Every hidden column is kept. `select` is absent, with no
+diagnostic, only when the column's domain is `opaque` and the profile gives `opaque` no
+representation (`types.byKind.opaque` or a column override); any other hidden column that cannot be
+mapped is an error, as a visible one. The decoder and `makeTypeScriptFileGenerator` accept version 5
+only.
 
 **Contract version 3 (LIM-03, [ADR 0052](../../docs/adr/0052-type-limits.md) Decision 1).**
 `TypeScriptNonNullValueAtom` gains `{ kind: "limited", limits, value }` and the

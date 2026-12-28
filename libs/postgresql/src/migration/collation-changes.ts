@@ -38,13 +38,12 @@ const propertyNames: Readonly<Record<string, string>> = {
 const changedProperties = (before: DatabaseCollation, after: DatabaseCollation): string[] => {
   const keys = new Set([...Object.keys(before.definition), ...Object.keys(after.definition)]);
   keys.delete("owner");
-  const changed = [...keys]
+  return [...keys]
     .filter(
       (key) => !schemaValueEqual(before.definition[key] ?? null, after.definition[key] ?? null),
     )
     .toSorted()
     .map((key) => propertyNames[key] ?? key);
-  return before.comment === after.comment ? changed : [...changed, "comment"];
 };
 
 /**

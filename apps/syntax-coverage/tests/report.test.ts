@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { mysqlCatalog } from "../catalogs/mysql/index.ts";
 import { analyzeCatalog, statusOf } from "../src/analyze.ts";
 import type { ItemResult, ProbeModel } from "../src/analyze.ts";
 import type { Catalog, Item } from "../src/catalog.ts";
-import { catalogProblems } from "../src/catalog.ts";
+import { catalogProblems, splitSections } from "../src/catalog.ts";
 import { digest, nativeSentence, selectNativeCatalogs } from "../src/native-record.ts";
+import { oneDocumentMismatch } from "../src/postgresql-native.ts";
 import { renderReport } from "../src/render.ts";
 import { sqliteFailures } from "../src/sqlite-native.ts";
 
@@ -198,9 +202,52 @@ test("the report counts refused rejection probes and lists those the dialect acc
   assert.doesNotMatch(clean, /Rejection probes accepted/);
 });
 
+test("the split gives contiguous parts of whole sections, balanced by probes", () => {
+  const sections = [6, 1, 1, 1, 1, 2].map((probes, index) => ({
+    items: [{ form: "F", probes: Array<string>(probes).fill("p"), reference: "r" }],
+    title: `${index}`,
+  }));
+  const titles = (count: number) =>
+    splitSections(sections, count).map((part) => part.map((section) => section.title).join(""));
+  assert.deepEqual(titles(1), ["012345"]);
+  assert.deepEqual(titles(2), ["0", "12345"]);
+  for (let count = 1; count <= sections.length; count += 1) {
+    const parts = splitSections(sections, count);
+    assert.equal(parts.length, count);
+    assert.deepEqual(parts.flat(), sections);
+    assert.ok(parts.every((part) => part.length > 0));
+  }
+  assert.deepEqual(splitSections(sections, 8).flat(), sections);
+});
+
 test("the committed reports equal the regenerated ones", () => {
   const result = spawnSync(process.execPath, [cli, "--check"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("--output writes both reports, and --check names a stale one", () => {
+  const output = mkdtempSync(join(tmpdir(), "syntax-coverage-"));
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, "--output", output, ...args], { encoding: "utf8" });
+  const committed = new URL("../../../docs/syntax-coverage/", import.meta.url);
+  try {
+    const written = run();
+    assert.equal(written.status, 0, written.stderr);
+    for (const name of ["sqlite.md", "postgresql.md"]) {
+      assert.equal(
+        readFileSync(join(output, name), "utf8"),
+        readFileSync(new URL(name, committed), "utf8"),
+      );
+    }
+
+    appendFileSync(join(output, "sqlite.md"), "stale\n");
+    const checked = run("--check");
+    assert.equal(checked.status, 1);
+    assert.match(checked.stderr, /sqlite\.md is stale/);
+    assert.doesNotMatch(checked.stderr, /postgresql\.md/);
+  } finally {
+    rmSync(output, { force: true, recursive: true });
+  }
 });
 
 test("the report counts the Modelled share and lists the probes that are not modelled", () => {
@@ -273,24 +320,60 @@ test("the report counts the Modelled share and lists the probes that are not mod
   );
 });
 
-test("openTransaction needs a setup and must match the engine", () => {
+test("oneDocument needs a setup and must match the engine", () => {
   const catalogOf = (item: Omit<Item, "form" | "reference">): Catalog => ({
     ...sample,
     sections: [{ items: [{ form: "T", reference: "r", ...item }], title: "S" }],
   });
-  assert.deepEqual(catalogProblems(catalogOf({ openTransaction: true, probes: ["COMMIT;"] })), [
-    "openTransaction without setup in S / T",
+  assert.deepEqual(catalogProblems(catalogOf({ oneDocument: true, probes: ["COMMIT;"] })), [
+    "oneDocument without setup in S / T",
   ]);
   assert.deepEqual(
-    sqliteFailures(catalogOf({ openTransaction: true, probes: ["COMMIT;"], setup: "BEGIN;" })),
+    sqliteFailures(catalogOf({ oneDocument: true, probes: ["COMMIT;"], setup: "BEGIN;" })),
     [],
   );
   assert.deepEqual(sqliteFailures(catalogOf({ probes: ["COMMIT;"], setup: "BEGIN;" })), [
-    "S / T: the setup leaves a transaction open but openTransaction is not set in COMMIT;",
+    "S / T: the setup leaves a transaction open but oneDocument is not set in COMMIT;",
   ]);
   assert.deepEqual(
-    sqliteFailures(catalogOf({ openTransaction: true, probes: ["SELECT 1;"], setup: "SELECT 1;" })),
-    ["S / T: openTransaction is set but the setup leaves no transaction open in SELECT 1;"],
+    sqliteFailures(catalogOf({ oneDocument: true, probes: ["SELECT 1;"], setup: "SELECT 1;" })),
+    [
+      "S / T: oneDocument is set but the setup leaves no transaction open and no database attached in SELECT 1;",
+    ],
+  );
+});
+
+test("a setup that leaves a database attached needs oneDocument", () => {
+  const attach = "ATTACH ':memory:' AS aux;";
+  const catalogOf = (item: Omit<Item, "form" | "reference">): Catalog => ({
+    ...sample,
+    sections: [{ items: [{ form: "T", reference: "r", ...item }], title: "S" }],
+  });
+  assert.deepEqual(sqliteFailures(catalogOf({ probes: ["SELECT 1;"], setup: attach })), [
+    "S / T: the setup leaves a database attached but oneDocument is not set in SELECT 1;",
+  ]);
+  assert.deepEqual(
+    sqliteFailures(catalogOf({ oneDocument: true, probes: ["SELECT 1;"], setup: attach })),
+    [],
+  );
+});
+
+test("the PostgreSQL setup state must match oneDocument for each kind of state", () => {
+  assert.equal(oneDocumentMismatch("a transaction open", true), undefined);
+  assert.equal(oneDocumentMismatch("a prepared statement open", true), undefined);
+  assert.equal(oneDocumentMismatch("a cursor open", true), undefined);
+  assert.equal(oneDocumentMismatch(undefined, false), undefined);
+  assert.equal(
+    oneDocumentMismatch("a prepared statement open", false),
+    "the setup leaves a prepared statement open but oneDocument is not set",
+  );
+  assert.equal(
+    oneDocumentMismatch("a cursor open", false),
+    "the setup leaves a cursor open but oneDocument is not set",
+  );
+  assert.equal(
+    oneDocumentMismatch(undefined, true),
+    "oneDocument is set but the setup leaves no transaction, prepared statement or cursor open",
   );
 });
 

@@ -34,10 +34,7 @@ export const toDesiredSchema = <Ast, Plan, E extends Error, R>(
   managedSchemas: readonly string[] | undefined,
 ) =>
   Effect.tap(dialect.toDatabaseSchema(ast, "after"), (model) => {
-    const diagnostics =
-      managedSchemas === undefined
-        ? []
-        : checkManagedScope(model, managedSchemas, dialect.managedSchemaRules);
+    const diagnostics = checkManagedScope(model, managedSchemas, dialect.managedSchemaRules);
     return diagnostics.length ? Effect.fail(new SchemaDiffError({ diagnostics })) : Effect.void;
   });
 

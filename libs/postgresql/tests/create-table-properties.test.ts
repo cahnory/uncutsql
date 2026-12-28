@@ -11,12 +11,13 @@ import { document } from "@uncutsql/codec";
 import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { canonicalDatabaseSchema } from "../src/migration/canonical.ts";
 import { trivia } from "../src/tokens.ts";
+import { parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const optionsOf = (sql: string, table = "t") => {
@@ -83,10 +84,15 @@ test("replay records each property as a postgresql: option and drops the default
   assert.deepEqual(optionsOf("CREATE TABLE t (a int) USING heap TABLESPACE pg_default"), {});
   assert.deepEqual(optionsOf("CREATE TABLE t (a int) WITHOUT OIDS"), {});
   assert.deepEqual(optionsOf("CREATE TABLE t (a int) WITH (oids = false)"), {});
-  assert.deepEqual(optionsOf("CREATE TABLE t (a int) USING columnar TABLESPACE fast"), {
-    "postgresql:accessMethod": "columnar",
-    "postgresql:tablespace": "fast",
-  });
+  assert.deepEqual(
+    optionsOf(
+      "CREATE EXTENSION unlisted_ext;\nCREATE TABLE t (a int) USING columnar TABLESPACE fast",
+    ),
+    {
+      "postgresql:accessMethod": "columnar",
+      "postgresql:tablespace": "fast",
+    },
+  );
   assert.deepEqual(
     optionsOf(
       "CREATE TABLE t (a int) WITH (toast.autovacuum_enabled = off, fillfactor = 070, autovacuum_vacuum_scale_factor = 0.10, user_catalog_table = 'TRUE', parallel_workers = 16)",
@@ -211,9 +217,9 @@ test("a permanent table may not reference an unlogged one", () => {
 
 test("the model writes its properties back and the canonical model keeps them", () => {
   const sql =
-    "CREATE UNLOGGED TABLE public.t (\n  a integer\n) USING columnar WITH (fillfactor = 70, toast.autovacuum_enabled = false, vacuum_index_cleanup = 'ON') TABLESPACE fast;\n";
+    "CREATE EXTENSION unlisted_ext;\nCREATE UNLOGGED TABLE public.t (\n  a integer\n) USING columnar WITH (fillfactor = 70, toast.autovacuum_enabled = false, vacuum_index_cleanup = 'ON') TABLESPACE fast;\n";
   const model = Effect.runSync(
-    Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast)),
+    Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast)),
   );
   const written = Effect.runSync(
     Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), documentCodec.encode),
@@ -226,7 +232,7 @@ test("the model writes its properties back and the canonical model keeps them", 
     written,
   );
   const again = Effect.runSync(
-    Effect.flatMap(dialect.parse(written), (ast) => dialect.toDatabaseSchema(ast)),
+    Effect.flatMap(parseWithRoles(written), (ast) => dialect.toDatabaseSchema(ast)),
   );
   assert.deepEqual(again.tables[0]?.options, model.tables[0]?.options);
   const canonical = Effect.runSync(canonicalDatabaseSchema(model));

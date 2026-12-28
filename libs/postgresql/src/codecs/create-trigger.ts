@@ -1,11 +1,10 @@
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
-import type { Codec, Cursor, EncodeError, ParseError, SourceNode } from "@uncutsql/codec";
+import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 import { lowercaseAscii } from "@uncutsql/core/utils";
 
 import { quotedIdentifier, scanWord } from "../lexer/identifier.ts";
-import { trivia } from "../lexer/trivia.ts";
 import {
   closeParen,
   comma,
@@ -26,7 +25,7 @@ import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import type { Deferrability } from "./create-table/types.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
-import { keyword, numberValue, operator, punctuation, stringValue } from "./lexical.ts";
+import { keyword, numberValue, operator, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 
 export type TriggerTiming = "AFTER" | "BEFORE" | "INSTEAD OF";
@@ -70,6 +69,8 @@ export interface CreateTrigger {
   readonly events: readonly TriggerEvent[];
   readonly execute: "FUNCTION" | "PROCEDURE";
   readonly forEach?: TriggerLevel;
+  /** `FROM referenced_table` of a constraint trigger. */
+  readonly from?: QualifiedName;
   readonly function: QualifiedName;
   readonly name: string;
   readonly orReplace: boolean;
@@ -123,17 +124,9 @@ const words = {
 };
 
 const minus = operator("-");
-const dot = punctuation(".");
 
 /** The expected-text of a form PostgreSQL rejects too, with its reason. */
 const invalid = (reason: string): string => `InvalidTrigger: ${reason}`;
-
-const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
-
-const wholeRow =
-  "supported syntax (whole-row OLD and NEW references in WHEN are not supported yet)";
-
-const isRowName = (name: string): boolean => name === "old" || name === "new";
 
 const messages = {
   constraintLevel: invalid("a constraint trigger must be FOR EACH ROW"),
@@ -148,83 +141,6 @@ const messages = {
   negative: invalid("a trigger argument cannot be negative"),
   plainDeferral: invalid("only a constraint trigger can be DEFERRABLE or INITIALLY"),
   rowTransition: invalid("ROW variable naming in the REFERENCING clause is not supported"),
-};
-
-/** The offset of the first `OLD.*` or `NEW.*` before the closing parenthesis of `WHEN (`. */
-const findRowStar = (
-  names: PostgresNames,
-  from: Cursor,
-): Effect.Effect<Cursor | undefined, never> =>
-  Effect.gen(function* () {
-    let at = from;
-    let depth = 0;
-    const next = <A>(codec: Codec<A>, cursor: Cursor) => Effect.result(codec.decode(cursor));
-    while (true) {
-      const skipped = yield* Effect.result(trivia.decode(at));
-      if (Result.isFailure(skipped)) {
-        return undefined;
-      }
-      at = skipped.success.next;
-      const char = at.source[at.offset];
-      if (char === undefined || char === ";" || (char === ")" && depth === 0)) {
-        return undefined;
-      }
-      const string = yield* next(stringValue, at);
-      if (Result.isSuccess(string)) {
-        at = string.success.next;
-        continue;
-      }
-      const word = yield* next(names.columnLabel, at);
-      if (Result.isFailure(word)) {
-        depth += char === "(" ? 1 : char === ")" ? -1 : 0;
-        at = { ...at, offset: at.offset + 1 };
-        continue;
-      }
-      if (isRowName(word.success.value)) {
-        const separator = yield* next(dot, word.success.next);
-        if (Result.isSuccess(separator)) {
-          const star = yield* next(operator("*"), separator.success.next);
-          if (Result.isSuccess(star)) {
-            return at;
-          }
-        }
-      }
-      at = word.success.next;
-    }
-  });
-
-/** The first column reference node that is a bare `OLD` or `NEW`. */
-const findBareRow = (
-  names: PostgresNames,
-  source: string,
-  nodes: readonly SourceNode[],
-): Effect.Effect<Cursor | undefined, ParseError> =>
-  Effect.gen(function* () {
-    for (const node of nodes) {
-      const [only, ...others] = node.children;
-      if (node.kind === "ColumnReference" && only !== undefined && others.length === 0) {
-        const at = { offset: only.start, source };
-        const name = yield* names.columnId.decode(at);
-        if (isRowName(name.value)) {
-          return at;
-        }
-      }
-      const found: Cursor | undefined = yield* findBareRow(names, source, node.children);
-      if (found !== undefined) {
-        return found;
-      }
-    }
-    return undefined;
-  });
-
-const holdsBareRow = (node: unknown): boolean => {
-  if (typeof node !== "object" || node === null) {
-    return false;
-  }
-  const value = node as { readonly _tag?: unknown; readonly column?: unknown; table?: unknown };
-  return value._tag === "ColumnReference" && value.table === undefined
-    ? isRowName(String(value.column))
-    : Object.values(node).some(holdsBareRow);
 };
 
 /** Why `value` cannot be written, as the decoder would reject its text. */
@@ -253,11 +169,12 @@ const encodingProblem = (value: CreateTrigger): string | undefined => {
   if (value.forEach !== undefined && !["ROW", "STATEMENT"].includes(value.forEach.level)) {
     return "A trigger is FOR EACH ROW or STATEMENT";
   }
-  if (value.when !== undefined && holdsBareRow(value.when)) {
-    return wholeRow;
-  }
   if (!value.constraint) {
-    return value.deferral === undefined ? undefined : messages.plainDeferral;
+    return value.from !== undefined
+      ? invalid("only a constraint trigger can have FROM")
+      : value.deferral === undefined
+        ? undefined
+        : messages.plainDeferral;
   }
   if (value.orReplace) {
     return messages.constraintReplace;
@@ -268,7 +185,7 @@ const encodingProblem = (value: CreateTrigger): string | undefined => {
   if (value.referencing !== undefined) {
     return messages.constraintReferencing;
   }
-  if (value.forEach?.level !== "ROW") {
+  if (value.forEach?.level !== "ROW" || !value.forEach.each) {
     return messages.constraintLevel;
   }
   return value.deferral?.initially === "DEFERRED" && value.deferral.deferrable === false
@@ -347,13 +264,7 @@ export const createTriggerRule = ({
       if (!(yield* peekDeferral(state))) {
         return undefined;
       }
-      const at = state.cursor;
-      const initiallyFirst = yield* peek(state, words.initially);
-      const value = yield* decodeDeferrability(state);
-      if (initiallyFirst && value.deferrable !== undefined) {
-        return yield* rejectAt(at, notYet("INITIALLY before DEFERRABLE or NOT DEFERRABLE"));
-      }
-      return deferrabilityOf(value);
+      return deferrabilityOf(yield* decodeDeferrability(state));
     });
 
   const decodeReferencing = (
@@ -388,22 +299,9 @@ export const createTriggerRule = ({
   const decodeWhen = (state: Reader): Effect.Effect<Expression, ParseError> =>
     Effect.gen(function* () {
       yield* need(state, openParen);
-      const inside = state.cursor;
-      const from = state.nodes.length;
-      const result = yield* Effect.result(
-        Effect.gen(function* () {
-          const expression = yield* need(state, whenExpression);
-          yield* need(state, closeParen);
-          return expression;
-        }),
-      );
-      if (Result.isFailure(result)) {
-        // `OLD.*` is no expression of the grammar: name it instead of the generic failure.
-        const star = yield* findRowStar(names, inside);
-        return yield* star === undefined ? Effect.fail(result.failure) : rejectAt(star, wholeRow);
-      }
-      const bare = yield* findBareRow(names, inside.source, state.nodes.slice(from));
-      return bare === undefined ? result.success : yield* rejectAt(bare, wholeRow);
+      const expression = yield* need(state, whenExpression);
+      yield* need(state, closeParen);
+      return expression;
     });
 
   const decodeArgument = (state: Reader): Effect.Effect<TriggerArgument, ParseError> =>
@@ -418,9 +316,7 @@ export const createTriggerRule = ({
       }
       const number = yield* take(state, numberValue);
       if (number !== undefined) {
-        return /[eE]/.test(number.value)
-          ? yield* rejectAt(at, notYet("a trigger argument with an exponent"))
-          : { kind: "number" as const, value: number.value };
+        return { kind: "number" as const, value: number.value };
       }
       const value = yield* need(state, names.columnLabel);
       return {
@@ -436,7 +332,7 @@ export const createTriggerRule = ({
         case "string":
           return yield* stringValue.encode(argument.value);
         case "number":
-          return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(argument.value)
+          return /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(argument.value)
             ? argument.value
             : yield* encodeError(`Invalid trigger argument number: ${argument.value}`);
         case "identifier": {
@@ -512,9 +408,10 @@ export const createTriggerRule = ({
           const events = yield* decodeEvents(state);
           yield* need(state, words.on);
           const relation = yield* decodeQualifiedName(names, state);
-          if (constraint && (yield* peek(state, words.from))) {
-            return yield* rejectAt(state.cursor, notYet("CREATE CONSTRAINT TRIGGER … FROM"));
-          }
+          const from =
+            constraint && (yield* take(state, words.from)) !== undefined
+              ? yield* decodeQualifiedName(names, state)
+              : undefined;
           yield* rejectPlainDeferral(state, constraint);
           const deferral = constraint ? yield* decodeDeferral(state) : undefined;
           let referencing: readonly TriggerTransition[] | undefined;
@@ -536,7 +433,7 @@ export const createTriggerRule = ({
             }
             forEach = { each, level: row ? "ROW" : "STATEMENT" };
           }
-          if (constraint && forEach?.level !== "ROW") {
+          if (constraint && (forEach?.level !== "ROW" || !forEach.each)) {
             return yield* rejectAt(forAt, messages.constraintLevel);
           }
           yield* rejectPlainDeferral(state, constraint);
@@ -565,6 +462,7 @@ export const createTriggerRule = ({
             events,
             execute: procedure ? ("PROCEDURE" as const) : ("FUNCTION" as const),
             ...(forEach === undefined ? {} : { forEach }),
+            ...(from === undefined ? {} : { from }),
             function: target,
             name,
             orReplace,
@@ -595,6 +493,9 @@ export const createTriggerRule = ({
             `CREATE ${value.orReplace ? "OR REPLACE " : ""}${value.constraint ? "CONSTRAINT " : ""}TRIGGER ${yield* names.columnId.encode(value.name)}`,
             `${value.timing} ${events.join(" OR ")} ON ${relation}`,
           ];
+          if (value.from !== undefined) {
+            parts.push(`FROM ${yield* encodeQualifiedName(names, value.from)}`);
+          }
           if (value.deferral !== undefined) {
             parts.push(encodeDeferrability(value.deferral).trim());
           }
@@ -623,48 +524,3 @@ export const createTriggerRule = ({
     }),
   );
 };
-
-/**
- * Rejects `ALTER TRIGGER name ON relation action`, naming the action. `at` is the `TRIGGER` word,
- * where a statement without a known action is rejected.
- */
-export const rejectAlterTrigger = (at: Cursor): Effect.Effect<never, ParseError> =>
-  Effect.gen(function* () {
-    /** The next name or word, folded when bare, with its start and the cursor after it. */
-    const token = (cursor: Cursor) =>
-      Effect.gen(function* () {
-        const start = (yield* trivia.decode(cursor)).next;
-        if (start.source[start.offset] === '"') {
-          return { next: (yield* quotedIdentifier.decode(start)).next, start, word: undefined };
-        }
-        const end = scanWord(start.source, start.offset);
-        return end === undefined
-          ? { next: start, start, word: undefined }
-          : {
-              next: { ...start, offset: end },
-              start,
-              word: lowercaseAscii(start.source.slice(start.offset, end)),
-            };
-      });
-    const trigger = yield* token(at);
-    const on = yield* token((yield* token(trigger.next)).next);
-    let relation = yield* token(on.next);
-    const separator = (yield* trivia.decode(relation.next)).next;
-    if (separator.source[separator.offset] === ".") {
-      relation = yield* token({ ...separator, offset: separator.offset + 1 });
-    }
-    const action = yield* token(relation.next);
-    const form =
-      on.word !== "on"
-        ? undefined
-        : action.word === "rename"
-          ? "RENAME TO"
-          : action.word === "depends"
-            ? "DEPENDS ON EXTENSION"
-            : action.word === "no"
-              ? "NO DEPENDS ON EXTENSION"
-              : undefined;
-    return yield* form === undefined
-      ? rejectAt(trigger.start, notYet("ALTER TRIGGER"))
-      : rejectAt(action.start, notYet(`ALTER TRIGGER … ${form}`));
-  });

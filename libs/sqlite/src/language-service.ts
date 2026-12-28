@@ -22,6 +22,7 @@ import { uppercaseAscii } from "@uncutsql/core/utils";
 
 import type { AlterTableStatement } from "./codecs/alter-table.ts";
 import type { ColumnDefinition } from "./codecs/column-definition/column-definition-rule.ts";
+import type { CreateVirtualTable } from "./codecs/create-virtual-table.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
 import type { Analyze, DatabaseStatement, Explain, Reindex } from "./codecs/database-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
@@ -36,6 +37,8 @@ import { schema } from "./schema.ts";
 import { scriptDiagnostics } from "./script-diagnostics.ts";
 import { keyOf, lifetimes } from "./script-lifetimes.ts";
 import type { Key, Lifetime, ParentKeys, Table } from "./script-lifetimes.ts";
+import { isModuleRefusal } from "./virtual-modules/shared.ts";
+import { virtualTableModel } from "./virtual-tables.ts";
 
 type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
 
@@ -341,6 +344,40 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     return name;
   };
 
+  /**
+   * The visible columns of a known module. They have no token of their own, so each is declared at
+   * the table's name and cannot be renamed.
+   */
+  const moduleColumns = (
+    statement: CreateVirtualTable,
+    table: Table,
+    born: number,
+    at: SourceSpan,
+  ): SchemaSymbol[] => {
+    // `failed` statements are excluded, so the schema that dbstat names is attached.
+    const model = virtualTableModel(statement, () => true);
+    return isModuleRefusal(model)
+      ? []
+      : (model.columns ?? []).flatMap(({ hidden, name }) => {
+          if (hidden) {
+            return [];
+          }
+          table.columns.add(uppercaseAscii(name));
+          declared.push({
+            born,
+            key: tables.columnKey(table, name, born),
+            kind: "column",
+            lifetime: tables.columnLifetime(table, name, born),
+            name,
+            renamable: false,
+            scope: tables.columnScope(table),
+            selection: at,
+            table,
+          });
+          return [{ children: [], kind: "column", name, range: at, selection: at }];
+        });
+  };
+
   const isRenamable = (namespace: string) => uppercaseAscii(namespace) !== "TEMP";
 
   /** The names that the document gives to a table somewhere. */
@@ -453,6 +490,9 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     foreignKeys(definition, index, table);
   };
 
+  /** The attached schemas at the statement, which ANALYZE names as it does `main`. */
+  const attached = new Set<string>();
+
   /**
    * The name of ANALYZE or REINDEX, which may be that of a table. As for DROP INDEX, an index name
    * is not a reference.
@@ -470,7 +510,9 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       found === undefined &&
       (creates(target.name) ||
         relations.some((item) => uppercaseAscii(item.name) === name) ||
-        (target.schema === undefined && nonTables[statement._tag].has(foldIdentifier(target.name))))
+        (target.schema === undefined &&
+          (nonTables[statement._tag].has(foldIdentifier(target.name)) ||
+            (statement._tag === "Analyze" && attached.has(foldIdentifier(target.name))))))
     ) {
       return;
     }
@@ -483,6 +525,13 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
 
   for (const [index, statement] of statements.entries()) {
     const node = parsed.success.sourceMap[index]!;
+    if ((statement._tag === "Attach" || statement._tag === "Detach") && !failed.has(index)) {
+      if (statement._tag === "Attach") {
+        attached.add(foldIdentifier(statement.name));
+      } else {
+        attached.delete(foldIdentifier(statement.name));
+      }
+    }
     if (statement._tag === "Analyze" || statement._tag === "Reindex") {
       maintained(statement, index, node);
       continue;
@@ -620,7 +669,8 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       !temporary && isRenamable(namespace),
       index,
     );
-    if (statement._tag !== "CreateTable" || failed.has(index)) {
+    const converted = statement._tag === "CreateTable" || statement._tag === "CreateVirtualTable";
+    if (!converted || failed.has(index)) {
       unconverted.add(index);
       if (existing === undefined) {
         unconvertedTables.add(table);
@@ -629,8 +679,10 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
       unconvertedTables.delete(table);
     }
     declareTable(table, index, symbol.selection);
-    // The module arguments are unread: a virtual table declares its name only.
     if (statement._tag === "CreateVirtualTable") {
+      if (!failed.has(index)) {
+        symbol.children.push(...moduleColumns(statement, table, index, symbol.selection));
+      }
       continue;
     }
     if (statement._tag === "CreateTableAs") {

@@ -13,6 +13,7 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { AlterTriggerDependsOn } from "../codecs/alter-trigger.ts";
 import type {
   CreateTrigger,
   TriggerArgument,
@@ -25,6 +26,7 @@ import { builtinAggregateNames, builtinTriggerFunctions } from "./builtin-functi
 import { resolveCalls, resolveTriggerFunction } from "./function-calls.ts";
 import type { CallProblem, CallScope } from "./function-calls.ts";
 import { defaultNamespace, maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { dependsOnOption } from "./indexes.ts";
 import { foreignKeySides, foreignKeysOf } from "./partition-foreign-keys.ts";
 import { isTriggerClone } from "./partition-trigger-clones.ts";
 import { valuesColumns } from "./query-nodes.ts";
@@ -105,9 +107,15 @@ export const viewColumns = (view: DatabaseView): ReadonlySet<string> | undefined
   return new Set(names);
 };
 
-/** The nodes under a `WHEN` condition that PostgreSQL refuses there, and its column references. */
+const rowNames: ReadonlySet<string> = new Set(["new", "old"]);
+
+/**
+ * The nodes under a `WHEN` condition that PostgreSQL refuses there, its column references, and its
+ * whole-row references: `OLD.*`, `NEW.*` and the bare `OLD` and `NEW` (ADR 0061 Decision 10.1).
+ */
 const inspectCondition = (condition: unknown) => {
   const columns: Record_[] = [];
+  const rows: Record_[] = [];
   let aggregate = false;
   let subquery = false;
   const visit = (value: unknown): void => {
@@ -115,7 +123,15 @@ const inspectCondition = (condition: unknown) => {
       value.forEach(visit);
     } else if (isRecord(value)) {
       const tag = value["_tag"];
-      if (tag === "ColumnReference") {
+      if (tag === "WholeRowReference") {
+        rows.push(value);
+      } else if (
+        tag === "ColumnReference" &&
+        value["table"] === undefined &&
+        rowNames.has(value["column"] as string)
+      ) {
+        rows.push({ table: value["column"] });
+      } else if (tag === "ColumnReference") {
         columns.push(value);
       } else if (typeof tag === "string" && subqueryTags.has(tag as never)) {
         subquery = true;
@@ -131,7 +147,7 @@ const inspectCondition = (condition: unknown) => {
     }
   };
   visit(condition);
-  return { aggregate, columns, subquery };
+  return { aggregate, columns, rows, subquery };
 };
 
 /** The relation a trigger is on, as the statements read so far declare it. */
@@ -169,6 +185,8 @@ export const triggerModel = (
     statement.table,
     statement.function.schema,
     statement.function.name,
+    statement.from?.schema,
+    statement.from?.name,
     ...(statement.referencing ?? []).map((item) => item.name),
   ]) {
     if (name !== undefined && nameTooLong(name)) {
@@ -265,8 +283,35 @@ export const triggerModel = (
     if (found.aggregate) {
       invalid("aggregate functions are not allowed in WHEN");
     }
-    if (found.columns.length && !row) {
+    if ((found.columns.length || found.rows.length) && !row) {
       invalid("the WHEN condition of a statement trigger cannot reference column values");
+    }
+    for (const reference of found.rows) {
+      const qualifier = reference["table"] as string;
+      if (
+        reference["schema"] !== undefined ||
+        reference["database"] !== undefined ||
+        !rowNames.has(qualifier)
+      ) {
+        invalid(`WHEN can only reference columns as OLD.column or NEW.column, not ${qualifier}.*`);
+        continue;
+      }
+      if (qualifier === "old" && events.includes("insert")) {
+        invalid("the WHEN condition of an INSERT trigger cannot reference OLD values");
+      }
+      if (qualifier === "new" && events.includes("delete")) {
+        invalid("the WHEN condition of a DELETE trigger cannot reference NEW values");
+      }
+      if (
+        qualifier === "new" &&
+        statement.timing === "BEFORE" &&
+        relation.kind === "table" &&
+        relation.table.columns.some((item) =>
+          item.constraints.some((constraint) => constraint.kind === "Generated"),
+        )
+      ) {
+        invalid("the WHEN condition of a BEFORE trigger cannot reference NEW generated columns");
+      }
     }
     for (const reference of found.columns) {
       const column = reference["column"] as string;
@@ -332,9 +377,14 @@ export const triggerModel = (
     definition["arguments"] = statement.arguments.map(argumentText);
   }
   if (statement.constraint) {
+    const from =
+      statement.from === undefined
+        ? undefined
+        : relationIdentity(statement.from.schema, statement.from.name);
     definition["constraint"] = {
       ...(deferrable ? { deferrable: true } : {}),
       ...(statement.deferral?.initially === "DEFERRED" ? { initiallyDeferred: true } : {}),
+      ...(from === undefined ? {} : { from: { name: from.name, schema: from.schema! } }),
     };
   }
   return {
@@ -354,6 +404,7 @@ export const triggerModel = (
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 const definitionKeys = new Set([
+  dependsOnOption,
   "arguments",
   "columns",
   "constraint",
@@ -428,14 +479,18 @@ const triggerSyntax = (
       !isTextList(args) ||
       transitions.some(([, name]) => typeof name !== "string") ||
       (definition["when"] !== undefined && !isRecord(definition["when"])) ||
+      (definition[dependsOnOption] !== undefined && !isTextList(definition[dependsOnOption])) ||
       !isRecord(called) ||
       typeof called["schema"] !== "string" ||
       typeof called["name"] !== "string" ||
       (constraint !== undefined &&
         (!isRecord(constraint) ||
-          Object.entries(constraint).some(
-            ([key, value]) =>
-              (key !== "deferrable" && key !== "initiallyDeferred") || value !== true,
+          Object.entries(constraint).some(([key, value]) =>
+            key === "from"
+              ? !isRecord(value) ||
+                typeof value["name"] !== "string" ||
+                typeof value["schema"] !== "string"
+              : (key !== "deferrable" && key !== "initiallyDeferred") || value !== true,
           )))
     ) {
       return yield* refuse(`${label} has a malformed definition`);
@@ -461,6 +516,14 @@ const triggerSyntax = (
           : { kind: event.toUpperCase() as "DELETE" | "INSERT" | "TRUNCATE" },
       ),
       execute: "FUNCTION" as const,
+      ...(isRecord(constraint) && isRecord(constraint["from"])
+        ? {
+            from: {
+              name: constraint["from"]["name"] as string,
+              schema: constraint["from"]["schema"] as string,
+            },
+          }
+        : {}),
       forEach: { each: true, level: level === "row" ? ("ROW" as const) : ("STATEMENT" as const) },
       function:
         builtin && !declaredInPublic.has(name) ? { name } : { name, schema: called["schema"] },
@@ -532,6 +595,28 @@ export const triggerStatements = (
       orderTriggers(model).filter((trigger) => !isTriggerClone(trigger)),
       (trigger) => triggerSyntax(trigger, declaredInPublic),
     );
+  });
+
+/**
+ * The `ALTER TRIGGER … DEPENDS ON EXTENSION` statements of a model, in trigger order, after the
+ * triggers they name. A clone on a partition has its own (PostgreSQL adds the dependency to one
+ * trigger).
+ */
+export const triggerDependencies = (model: DatabaseSchema): readonly AlterTriggerDependsOn[] =>
+  orderTriggers(model).flatMap((trigger) => {
+    const names: unknown = isRecord(trigger.definition)
+      ? trigger.definition[dependsOnOption]
+      : undefined;
+    return isTextList(names)
+      ? names.map((extension) => ({
+          _tag: "AlterTriggerDependsOn" as const,
+          depends: true,
+          extension,
+          name: trigger.name,
+          schema: trigger.target.schema!,
+          table: trigger.target.name,
+        }))
+      : [];
   });
 
 // Trigger states (ADR 0056 Decision 8.4).

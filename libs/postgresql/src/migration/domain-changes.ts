@@ -246,11 +246,6 @@ export const domainOperations = (
           refuse("base type");
           continue;
         }
-        if (before.comment !== after.comment) {
-          // `COMMENT ON DOMAIN` is not replayed, so a comment is never written: refused, not dropped.
-          refuse("comment");
-          continue;
-        }
         const collated = [domainCollationKey, domainCollationSchemaKey].some(
           (key) =>
             !schemaValueEqual(

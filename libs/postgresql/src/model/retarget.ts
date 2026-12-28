@@ -241,7 +241,8 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       });
       return result({ actions, table: relationName(schema, table) });
     }
-    case "CommentOn": {
+    case "CommentOn":
+    case "SecurityLabel": {
       const target = statement.target as unknown as Record_;
       const kind = target["kind"];
       if (kind === "TABLE" || kind === "VIEW") {
@@ -281,6 +282,7 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
         ...(where === undefined ? {} : { where: rewrite(where, scope) }),
       });
     }
+    case "CreateForeignTable":
     case "CreateTable": {
       const { inherits, name, schema } = statement;
       const likeSource = (source: { readonly name: string; readonly schema?: string }) => ({
@@ -314,6 +316,14 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
             ? { ...event, columns: columnNames(own, event.columns) }
             : event,
         ),
+        ...(statement.from === undefined
+          ? {}
+          : {
+              from: {
+                ...statement.from,
+                name: relationName(statement.from.schema, statement.from.name),
+              },
+            }),
         table: relationName(schema, table),
         ...(when === undefined ? {} : { when: rewrite(when, of(schema, table, "old", "new")) }),
       });
@@ -326,23 +336,30 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
     case "CreateView":
     case "QueryStatement":
       return result({ query: rewrite(statement.query) });
+    case "DropForeignTable":
     case "DropTable":
+    case "LockTable":
       return result({
         tables: statement.tables.map((item) => ({
           ...item,
           name: relationName(item.schema, item.name),
         })),
       });
+    case "AlterTriggerDependsOn":
+    case "AlterTriggerRename":
     case "DropTrigger":
-    case "LockTable":
-      return result({
-        [statement._tag === "DropTrigger" ? "table" : "name"]: relationName(
-          statement.schema,
-          statement._tag === "DropTrigger" ? statement.table : statement.name,
-        ),
-      });
-    case "DropView":
+      return result({ table: relationName(statement.schema, statement.table) });
+    case "AlterMaterializedView":
+    case "AlterMaterializedViewDependsOn":
+    case "AlterView":
       return result({ name: relationName(statement.schema, statement.name) });
+    case "DropView":
+      return result({
+        views: statement.views.map((item) => ({
+          ...item,
+          name: relationName(item.schema, item.name),
+        })),
+      });
     case "Insert": {
       const own = denotes(rename, statement.schema, statement.name);
       // The CTEs of the statement's `WITH` hide the relations of their names.
@@ -401,7 +418,11 @@ export const retargetStatement = (
         : statement;
     case "UndeclaredTrigger":
       // The diagnostic is on the table; `DROP TRIGGER` names one trigger.
-      return statement._tag === "DropTrigger" ? { ...statement, name: to } : statement;
+      return statement._tag === "DropTrigger" ||
+        statement._tag === "AlterTriggerDependsOn" ||
+        statement._tag === "AlterTriggerRename"
+        ? { ...statement, name: to }
+        : statement;
     case "UndeclaredTable":
     case "UndeclaredView":
       return retargetRelation(statement, { relation, table, to });

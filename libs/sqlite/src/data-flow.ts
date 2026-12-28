@@ -7,6 +7,7 @@ import { document } from "@uncutsql/codec";
 import type { Codec, EncodeError } from "@uncutsql/codec";
 import {
   anyOfValues,
+  domainOf,
   firedSideWrites,
   identityCall as identity,
   opaque,
@@ -39,18 +40,21 @@ import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import type { CreateTableAs } from "./codecs/create-table-as/create-table-as-rule.ts";
 import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
+import type { CreateVirtualTable } from "./codecs/create-virtual-table.ts";
 import { assignedColumns, columnAssignments } from "./codecs/data-statements.ts";
 import type { DataStatement, Insert, Update, UpsertAction } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { FromClause, Query, TableSource } from "./codecs/query/types.ts";
 import { resolveDataStatement } from "./data-resolution.ts";
 import type { Catalog } from "./data-resolution.ts";
-import { statementVerbOption } from "./fit-guard.ts";
+import { attachedOption, rtreeOption, statementVerbOption } from "./fit-guard.ts";
 import { indexModel } from "./indexes.ts";
 import { trivia } from "./operators/trivia.ts";
 import { generatedReads } from "./phases.ts";
 import type { ProfileCodecs } from "./profile-codecs.ts";
 import {
+  copyGuardSelect,
+  countRecordSelect,
   dropGuardSelect,
   foreignKeyCheckSelect,
   generated,
@@ -58,6 +62,7 @@ import {
   hiddenRowid,
   integerPrimaryKey,
   lossPredicate,
+  rowCountRecords,
   sequenceStatements,
   sqlString,
   typeChangeSelect,
@@ -81,6 +86,8 @@ import {
   typeChange,
 } from "./type-change.ts";
 import type { Affinity, CheckValue, Declaration } from "./type-change.ts";
+import { exactDomains, exactValue } from "./virtual-fit.ts";
+import type { ExactType } from "./virtual-fit.ts";
 
 /** A table of the structure, with the statement that declares it. */
 export interface DeclaredTable {
@@ -88,19 +95,35 @@ export interface DeclaredTable {
   /** Without the indexes. */
   readonly model: DatabaseTable;
   readonly statement: CreateTable;
+  /** For what reads of a virtual table see (ADR 0077 Decision 9.1). */
+  readonly virtual?: {
+    /** The values of the columns that hold fewer than their type says. */
+    readonly domains: ReadonlyMap<string, readonly SemanticValueDomain[]>;
+    /** The columns of an R*Tree that SQLite converts silently into (Decision 9.3). */
+    readonly exact?: ReadonlyMap<string, ExactType>;
+    /** The columns that a contentless table does not store, which read `NULL`. */
+    readonly unstored: ReadonlySet<string>;
+  };
 }
 
 /** The replay's structure before a statement applies. Names are folded. */
 export interface StatementStructure {
+  /** The tables that DROP TABLE of a virtual table drops with it. */
+  readonly alsoDropped: (table: TableIdentity) => readonly TableIdentity[];
+  readonly attached: (schema: string) => boolean;
   readonly catalog: Catalog;
   /** The table that CREATE TABLE … AS creates; `undefined` when its columns are not known. */
   readonly created: (statement: CreateTableAs) => DeclaredTable | undefined;
+  /** The visible columns of a virtual table to create; none for an unknown module. */
+  readonly createdColumns: (statement: CreateVirtualTable) => readonly string[];
   readonly table: (schema: string, name: string) => DeclaredTable | undefined;
   readonly tables: () => Iterable<DeclaredTable>;
   readonly triggers: () => Iterable<{
     readonly model: DatabaseTrigger;
     readonly statement: CreateTrigger;
   }>;
+  /** The table that reads of a virtual table see; `undefined` for an opaque one. */
+  readonly virtual: (schema: string, name: string) => DeclaredTable | undefined;
 }
 
 interface Location {
@@ -270,7 +293,32 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
       ? at.table(found.schema, foldIdentifier(name))
       : undefined;
   };
+  const virtual = (name: string, schema: string | undefined): TableIdentity | undefined => {
+    const found = at.catalog.relation(
+      foldIdentifier(name),
+      schema === undefined ? undefined : foldIdentifier(schema),
+    );
+    return found?.kind === "virtual"
+      ? { catalog: found.schema, name: foldIdentifier(name) }
+      : undefined;
+  };
   switch (statement._tag) {
+    case "CreateVirtualTable": {
+      const { name, schema } = tableIdentity({ ...statement, temporary: false });
+      // IF NOT EXISTS over an existing relation has no effect, or is refused.
+      if (virtual(name, schema)) {
+        return [];
+      }
+      return [
+        {
+          _tag: "TableCreated",
+          columns: at
+            .createdColumns(statement)
+            .map((column) => ({ column, content: { _tag: "Null" } })),
+          table: { catalog: schema, name },
+        },
+      ];
+    }
     case "CreateTable": {
       const { name, schema } = tableIdentity(statement);
       // IF NOT EXISTS over an existing table has no effect.
@@ -309,15 +357,20 @@ const structureSteps = (statement: Statement, at: StatementStructure): readonly 
         : [{ _tag: "Opaque", tables: "every table" }];
     }
     case "DropTable": {
-      const table = declared(statement.name, statement.schema);
-      return table ? [{ _tag: "TableDropped", table: table.model.identity }] : [];
+      const table =
+        declared(statement.name, statement.schema)?.model.identity ??
+        virtual(statement.name, statement.schema);
+      return table
+        ? [...at.alsoDropped(table), table].map((item) => ({ _tag: "TableDropped", table: item }))
+        : [];
     }
     case "AlterTableRename": {
-      const table = declared(statement.name, statement.schema);
-      if (!table) {
+      const from =
+        declared(statement.name, statement.schema)?.model.identity ??
+        virtual(statement.name, statement.schema);
+      if (!from) {
         return [];
       }
-      const from = table.model.identity;
       return [
         { _tag: "TableRenamed", from, to: { ...from, name: foldIdentifier(statement.newName) } },
       ];
@@ -410,6 +463,19 @@ const singleTable = (from: FromClause | undefined): NamedSource | undefined => {
     : source;
 };
 
+/** Whether a relation is a virtual table whose reads are those of a table. */
+const readsVirtual = (relation: ReturnType<Catalog["relation"]>) =>
+  relation?.kind === "virtual" && !relation.readsAnyTable && relation.columns !== undefined;
+
+/** The arguments of the call form `t(…)` of the only source of a FROM clause, over a virtual table. */
+const callArguments = (from: FromClause | undefined): readonly Expression[] => {
+  if (from === undefined || "_tag" in from || from.length !== 1) {
+    return [];
+  }
+  const [source] = from;
+  return source && !("_tag" in source) ? (source.arguments ?? []) : [];
+};
+
 /** The named relations of a FROM clause; `joined` and `derived` describe its other forms. */
 const fromSources = (from: FromClause | undefined, catalog: Catalog) => {
   const sources: TableIdentity[] = [];
@@ -429,8 +495,9 @@ const fromSources = (from: FromClause | undefined, catalog: Catalog) => {
       name,
       item.table.schema === undefined ? undefined : foldIdentifier(item.table.schema),
     );
-    // A view, a table-valued function or a common table expression has rows of its own.
-    derived ||= item.arguments !== undefined || found?.kind !== "table";
+    // A view, a table-valued function or a common table expression has rows of its own. A known
+    // virtual table is a table, its call form included.
+    derived ||= !(found?.kind === "table" && item.arguments === undefined) && !readsVirtual(found);
     if (found) {
       sources.push({ catalog: found.schema ?? "main", name });
     }
@@ -486,6 +553,36 @@ const sideOf = (table: DeclaredTable, column: string): TypeChange["before"] | un
   return found && { column: found, schema: { tables: [table.model] }, table: table.model };
 };
 
+/** What an assignment to `column` converts into: an R*Tree column is judged on the value as written. */
+const writtenSide = (table: DeclaredTable, column: string): TypeChange["before"] | undefined => {
+  const side = sideOf(table, column);
+  return side && table.virtual?.exact?.has(column)
+    ? { ...side, column: { ...side.column, dataType: null } }
+    : side;
+};
+
+/** The assignments as the fit checks judge them: see `exactValue`. */
+const exactAssignments = (
+  table: DeclaredTable | undefined,
+  write: "insert" | "update",
+  assignments: DataFlow["assignments"],
+): DataFlow["assignments"] =>
+  assignments.map((assignment) => {
+    const { column, value } = assignment;
+    const type = table?.virtual?.exact?.get(column);
+    // A NULL `id` of an insert takes the next one.
+    if (
+      type === undefined ||
+      value === identity ||
+      (type === "integer" && write === "insert" && value._tag === "Null")
+    ) {
+      return assignment;
+    }
+    const always = domainOf(value, () => undefined).null === "always" ? "NULL" : "other";
+    const stored = type === "integer" ? "a new rowid" : "0";
+    return { column, value: exactValue(value, type, always, stored) };
+  });
+
 /** A table whose rows an expression reads, under the alias the statement gives it. */
 interface ScopedTable {
   readonly alias?: string | undefined;
@@ -515,16 +612,14 @@ const bind = (value: Expression, scope: readonly ScopedTable[]) => {
 const boundColumn = (value: Expression, scope: readonly ScopedTable[]) => {
   const found = bind(value, scope);
   const side = found && sideOf(found.scoped.table, found.name);
-  return side === undefined
-    ? undefined
-    : {
-        side,
-        value: {
-          _tag: "Column",
-          column: found!.name,
-          table: found!.scoped.table.model.identity,
-        } satisfies ValueExpression,
-      };
+  if (side === undefined) {
+    return undefined;
+  }
+  const { name, scoped } = found!;
+  const read: ValueExpression = scoped.table.virtual?.unstored.has(name)
+    ? { _tag: "Null" }
+    : { _tag: "Column", column: name, table: scoped.table.model.identity };
+  return { name, scoped, side, value: read };
 };
 
 const sameType = (source: Side, target: Side) => {
@@ -979,9 +1074,11 @@ const loweredValue = (
       if (!column) {
         return undefined;
       }
-      const { scoped } = bind(value, scope)!;
-      const possible = resolvedColumns(scoped.table).find(
-        ({ identity }) => identity.key === column.value.column,
+      if (column.value._tag === "Null") {
+        return { classes: [], textual: true, value: column.value };
+      }
+      const possible = resolvedColumns(column.scoped.table).find(
+        ({ identity }) => identity.key === column.name,
       )?.type.possibleValues;
       const classes =
         possible?.status === "known"
@@ -1175,37 +1272,52 @@ const flowDomains = (
   at: StatementStructure,
 ): NonNullable<DataFlow["domains"]> => ({
   reads: read.flatMap((ref) => {
-    const table = at.table(ref.table.catalog!, ref.table.name);
+    const schema = ref.table.catalog!;
+    const table = at.table(schema, ref.table.name) ?? at.virtual(schema, ref.table.name);
     const found =
       table && resolvedColumns(table).find(({ identity }) => identity.key === ref.column);
     if (!found) {
       return [];
     }
     const { readNullable, type } = found;
+    const unstored = table!.virtual?.unstored.has(ref.column);
     return [
       {
         column: ref,
         holds: {
           null: readNullable.status === "known" && !readNullable.value ? "never" : "maybe",
-          values: type.possibleValues.status === "known" ? type.possibleValues.value : "anything",
+          values: unstored
+            ? []
+            : (table!.virtual?.domains.get(ref.column) ??
+              (type.possibleValues.status === "known" ? type.possibleValues.value : "anything")),
         } as const,
       },
     ];
   }),
-  table: target.model,
-  targets: resolvedColumns(target).map(({ identity, readNullable, type }) => ({
-    accepts: {
-      // An insert of NULL into the rowid takes the next one.
-      nullable:
-        readNullable.status !== "known" ||
-        readNullable.value ||
-        (write === "insert" &&
-          hasRowid(target.statement) &&
-          isIntegerPrimaryKey(target.statement, identity.key)),
-      values: acceptedValues(type),
+  table: {
+    ...target.model,
+    options: {
+      ...target.model.options,
+      ...(at.attached(target.model.identity.catalog!) ? { [attachedOption]: true } : {}),
+      ...(target.virtual?.exact ? { [rtreeOption]: true } : {}),
     },
-    column: identity.key,
-  })),
+  },
+  targets: resolvedColumns(target).map(({ identity, readNullable, type }) => {
+    const exact = target.virtual?.exact?.get(identity.key);
+    return {
+      accepts: {
+        // An insert of NULL into the rowid takes the next one.
+        nullable:
+          readNullable.status !== "known" ||
+          readNullable.value ||
+          (write === "insert" &&
+            hasRowid(target.statement) &&
+            isIntegerPrimaryKey(target.statement, identity.key)),
+        values: exact ? exactDomains[exact] : acceptedValues(type),
+      },
+      column: identity.key,
+    };
+  }),
 });
 
 /** The domains with the statement's `OR` verb, which the table states for the fit guard hook. */
@@ -1254,7 +1366,7 @@ const fromTable = (
     return undefined;
   }
   const [source] = from;
-  if (!source || "_tag" in source || source.arguments !== undefined) {
+  if (!source || "_tag" in source) {
     return undefined;
   }
   const name = foldIdentifier(source.table.name);
@@ -1263,9 +1375,11 @@ const fromTable = (
     source.table.schema === undefined ? undefined : foldIdentifier(source.table.schema),
   );
   const table =
-    found?.kind === "table" && found.schema !== undefined
-      ? at.table(found.schema, name)
-      : undefined;
+    found?.kind === "virtual"
+      ? at.virtual(found.schema, name)
+      : found?.kind === "table" && found.schema !== undefined && source.arguments === undefined
+        ? at.table(found.schema, name)
+        : undefined;
   return table && { alias: source.alias && foldIdentifier(source.alias), table };
 };
 
@@ -1402,12 +1516,22 @@ const queryRows = (
     query.limit !== undefined ||
     query.modifier === "DISTINCT" ||
     aggregated(query.columns);
+  // Arguments of the call form equal hidden columns, or are a full-text query.
+  const called = derived ? [] : callArguments(query.from);
   return {
     shape: unknown
       ? { _tag: "Opaque" }
       : joined
         ? { _tag: "MayMultiply" }
-        : filtered(query.where, reads, lowered && fromTable(query.from, lowered)),
+        : called.length
+          ? {
+              _tag: "Filtered",
+              condition: {
+                _tag: "OpaqueCondition",
+                reads: columnRefs([...called.flatMap(reads), ...reads(query.where)]),
+              },
+            }
+          : filtered(query.where, reads, lowered && fromTable(query.from, lowered)),
     sources: tables(derived ? readTables : sources),
   };
 };
@@ -1424,6 +1548,7 @@ const trackedExpressions = (statement: DataStatement): readonly unknown[] => {
         ? core.rows.flat()
         : [
             core.where,
+            ...callArguments(core.from),
             ...core.columns.map((item) =>
               item._tag === "ExpressionColumn" ? item.expression : undefined,
             ),
@@ -1484,7 +1609,10 @@ const insertedValue = (query: Query | undefined, at: StatementStructure, reads: 
     return undefined;
   }
   if (query._tag === "ValuesQuery") {
-    return (index: number, into: Side): ValueExpression => {
+    return (index: number, into: Side | undefined): ValueExpression => {
+      if (!into) {
+        return opaque(columnRefs(query.rows.flatMap((row) => reads(row[index]))));
+      }
       const values = query.rows.map((row) => assignedValue(row[index]!, into, [], reads));
       const last = values.at(-1)!;
       return values.every((item) => same(item, last)) ? last : anyOfValues(values);
@@ -1499,12 +1627,17 @@ const insertedValue = (query: Query | undefined, at: StatementStructure, reads: 
   const grouped =
     query.groupBy !== undefined || query.having !== undefined || aggregated(query.columns);
   const source = grouped ? undefined : fromTable(query.from, at);
-  return (index: number, into: Side): ValueExpression => {
+  return (index: number, into: Side | undefined): ValueExpression => {
     const item = query.columns[index] as { readonly expression: Expression } | undefined;
     if (!item) {
       return opaque();
     }
-    return source || item.expression._tag === "CastExpression"
+    // A copy of the row key of a virtual table, which is none of its columns.
+    const key = source?.table.virtual && bind(item.expression, [source]);
+    if (key && !sideOf(source.table, key.name) && hiddenRowid(source.table.statement, key.name)) {
+      return { _tag: "Column", column: key.name, table: source.table.model.identity };
+    }
+    return into && (source || item.expression._tag === "CastExpression")
       ? assignedValue(item.expression, into, source ? [source] : [], reads)
       : opaque(reads(item.expression));
   };
@@ -1567,8 +1700,9 @@ const insertAssignments = (
     if (index < 0) {
       return table ? omittedValue(table, column) : opaque();
     }
-    const into = table && sideOf(table, column);
-    if (!values || !into) {
+    const into = table && writtenSide(table, column);
+    // The row key of a virtual table is none of its columns.
+    if (!values || (!into && !table?.virtual)) {
       return opaque(columnRefs(inserted(index)));
     }
     const value = values(index, into);
@@ -1709,7 +1843,7 @@ const sideWrites = (
         // The body of a temporary trigger searches every schema, any other its own.
         const relation = at.catalog.relation(name, own === "temp" ? undefined : own);
         // A view's own triggers write elsewhere.
-        if (relation?.kind !== "table" || relation.schema === undefined) {
+        if (!relation || relation.kind === "view" || relation.schema === undefined) {
           unresolved = true;
           continue;
         }
@@ -1743,7 +1877,8 @@ const sideWrites = (
     return unresolved ? "every table" : found;
   };
   const cascaded = ({ kind, table }: FiringWrite): FiringWrite[] => {
-    if (kind === "insert") {
+    // A write to a virtual table runs no foreign-key action.
+    if (kind === "insert" || at.catalog.relation(table.name, table.catalog)?.kind === "virtual") {
       return [];
     }
     const tag = kind === "update" ? "OnUpdate" : "OnDelete";
@@ -1827,6 +1962,47 @@ const readsName = (value: unknown, names: ReadonlySet<string>): boolean =>
     );
   });
 
+const fullTextModules: ReadonlySet<string> = new Set(["fts3", "fts4", "fts5"]);
+
+/**
+ * Whether an insert into a full-text table is a command, which writes no row: it gives the column
+ * named as the table a value that is not NULL (ADR 0077 Decision 7). `unknown` when that value is
+ * not a literal; `undefined` for an ordinary insert.
+ */
+const fullTextCommand = (
+  statement: Insert,
+  relation: ReturnType<Catalog["relation"]>,
+): "command" | "unknown" | undefined => {
+  if (relation?.kind !== "virtual" || !fullTextModules.has(relation.module)) {
+    return undefined;
+  }
+  const index = statement.columns?.map(foldIdentifier).indexOf(foldIdentifier(statement.name));
+  const { query } = statement;
+  if (index === undefined || index < 0 || query === undefined) {
+    return undefined;
+  }
+  if (statement.with !== undefined || query.with !== undefined || query._tag !== "ValuesQuery") {
+    return "unknown";
+  }
+  const values = query.rows.map((row) => literal(row[index]!)?._tag);
+  if (values.every((tag) => tag === "Null")) {
+    return undefined;
+  }
+  return values.every((tag) => tag === "Literal") ? "command" : "unknown";
+};
+
+/** Whether every command of a full-text insert is `rebuild`, which SQLite reads in any case. */
+const rebuildCommand = ({ columns, name, query }: Insert) => {
+  const index = columns!.map(foldIdentifier).indexOf(foldIdentifier(name));
+  return (
+    query?._tag === "ValuesQuery" &&
+    query.rows.every((row) => {
+      const value = literal(row[index]!);
+      return value?._tag === "Literal" && String(value.value).toLowerCase() === "rebuild";
+    })
+  );
+};
+
 /** The flow of a data statement that is not a generated form. */
 const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow => {
   const { access, failures, readsOf } = resolveDataStatement(
@@ -1851,7 +2027,9 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
     reads: unresolved ? ("every table" as const) : every,
     sideWrites: fired?.tables ?? [],
   };
-  const own = target && at.table(target.catalog!, target.name);
+  // A known module's table is written as a table, with no constraint but those of an R*Tree.
+  const own =
+    target && (at.table(target.catalog!, target.name) ?? at.virtual(target.catalog!, target.name));
   const domains = (write: DataFlow["write"]) =>
     own ? { domains: flowDomains(own, write, every, at) } : {};
   // Nothing of an unresolved statement is modeled.
@@ -1876,8 +2054,14 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
     where !== undefined && feeds
       ? { _tag: "Filtered", condition: { _tag: "OpaqueCondition", reads: every } }
       : filtered(where, reads, modeled);
+  const relation = target && at.catalog.relation(target.name, target.catalog);
+  // Nothing tells which rows of a table with unknown columns a statement writes.
+  const hidden =
+    relation?.kind === "opaque" ||
+    relation?.kind === "shadow" ||
+    (relation?.kind === "virtual" && relation.columns === undefined);
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
-    unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
+    unresolved || hidden ? { ...rows, shape: { _tag: "Opaque" } } : rows;
   switch (statement._tag) {
     case "Select": {
       return {
@@ -1914,7 +2098,7 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
         }
         const side =
           modeled && (sameRow || value._tag === "CastExpression")
-            ? sideOf(modeled.table, column)
+            ? writtenSide(modeled.table, column)
             : undefined;
         return side
           ? assignedValue(value, side, sameRow ? [sameRow] : [], reads)
@@ -1936,10 +2120,14 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
       return {
         ...base,
         _tag: "DataFlow",
-        assignments: columnAssignments(statement.assignments).map(({ column, value }) => ({
-          column: foldIdentifier(column),
-          value: assigned(foldIdentifier(column), value),
-        })),
+        assignments: exactAssignments(
+          own,
+          "update",
+          columnAssignments(statement.assignments).map(({ column, value }) => ({
+            column: foldIdentifier(column),
+            value: assigned(foldIdentifier(column), value),
+          })),
+        ),
         ...(own
           ? {
               defaults: columnDefaults(own),
@@ -1955,6 +2143,18 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
       };
     }
     case "Insert": {
+      const command = fullTextCommand(statement, relation);
+      if (command === "command") {
+        return {
+          ...base,
+          _tag: "DataFlow",
+          assignments: [],
+          rows: shaped({ shape: { _tag: "Total" }, sources: [] }),
+          // Core explains a rebuild of the answered table from its name.
+          ...(rebuildCommand(statement) ? { target: target! } : {}),
+          write: "none",
+        };
+      }
       const verb = verbOf(statement);
       // A WITH before the insert makes its rows a derived source, as a WITH of the source does.
       const source =
@@ -1966,15 +2166,24 @@ const ordinaryFlow = (statement: DataStatement, at: StatementStructure): Flow =>
           ? { shape: { _tag: "Total" }, sources: [] }
           : queryRows(source, at.catalog, reads, access.readTables, at);
       // Conflicting rows are skipped, replaced or updated instead.
-      const conflicts = statement.upsert !== undefined || verb === "IGNORE" || verb === "REPLACE";
-      const assignments = insertAssignments(
-        source === statement.query ? statement : { ...statement, query: source! },
+      // A command that is not known may write a row or none.
+      const conflicts =
+        statement.upsert !== undefined ||
+        verb === "IGNORE" ||
+        verb === "REPLACE" ||
+        command === "unknown";
+      const assignments = exactAssignments(
         own,
-        access.write!.columns,
-        reads,
-        every,
-        modeled && insertedValue(source, at, reads),
-        modeled !== undefined,
+        "insert",
+        insertAssignments(
+          source === statement.query ? statement : { ...statement, query: source! },
+          own,
+          access.write!.columns,
+          reads,
+          every,
+          modeled && insertedValue(source, at, reads),
+          modeled !== undefined,
+        ),
       );
       return {
         ...base,
@@ -2178,11 +2387,49 @@ const recognizer = (codecs: ProfileCodecs) => {
         : undefined;
     });
 
+  /** The drop guard of a virtual table: its rows, or the count record of a shadow table. */
+  const virtualDropGuard = (statement: Insert, into: string, at: StatementStructure) =>
+    Effect.gen(function* () {
+      const query = statement.query;
+      const source = query?._tag === "SelectQuery" ? singleTable(query.from) : undefined;
+      if (source?.table.schema === undefined) {
+        return undefined;
+      }
+      const schema = foldIdentifier(source.table.schema);
+      const found = foldIdentifier(source.table.name);
+      const from = yield* qualified(source.table);
+      const relation = at.catalog.relation(found, schema);
+      if (relation?.kind === "virtual") {
+        return (yield* written(statement, into + dropGuardSelect(from)))
+          ? { kind: "drop" as const, table: { catalog: schema, name: found } }
+          : undefined;
+      }
+      if (relation?.kind !== "shadow") {
+        return undefined;
+      }
+      const owner = found.slice(0, found.lastIndexOf("_"));
+      const table = at.catalog.relation(owner, schema);
+      if (table?.kind !== "virtual" || !table.contentless) {
+        return undefined;
+      }
+      const record =
+        table.module === "fts4"
+          ? rowCountRecords.fts4
+          : table.module === "fts5"
+            ? rowCountRecords.fts5
+            : undefined;
+      return record &&
+        found === `${owner}_${record.suffix}` &&
+        (yield* written(statement, into + countRecordSelect(from, record.column, record.id)))
+        ? { kind: "drop" as const, table: { catalog: schema, name: owner } }
+        : undefined;
+    });
+
   const dropGuard = (statement: Insert, into: string, at: StatementStructure) =>
     Effect.gen(function* () {
       const counted = yield* guarded(statement, at);
       if (!counted) {
-        return undefined;
+        return yield* virtualDropGuard(statement, into, at);
       }
       const { column, from, table } = counted;
       const reference = column === undefined ? undefined : `${from}.${yield* name(column)}`;
@@ -2192,6 +2439,61 @@ const recognizer = (codecs: ProfileCodecs) => {
             table: table.model.identity,
             ...(column === undefined ? {} : { column: foldIdentifier(column) }),
           }
+        : undefined;
+    });
+
+  /** The guard of a virtual table's copy: the old rows that its replacement does not hold. */
+  const copyGuard = (statement: Insert, into: string, at: StatementStructure) =>
+    Effect.gen(function* () {
+      const query = statement.query;
+      const from = query?._tag === "SelectQuery" ? query.from : undefined;
+      if (query?._tag !== "SelectQuery" || !from || !("_tag" in from)) {
+        return undefined;
+      }
+      const [join] = from.joins;
+      if ("_tag" in from.head || !join || "_tag" in join.right) {
+        return undefined;
+      }
+      const names = (value: unknown) =>
+        taggedNodes(value, "ColumnReference").map((reference) =>
+          (reference["parts"] as readonly string[]).at(-1)!,
+        );
+      const [targetId, sourceId] = names(join.constraint);
+      const columns = names(query.where);
+      const sides = [from.head.table, join.right.table];
+      const [old, fresh] = sides.map((table) =>
+        table.schema === undefined
+          ? undefined
+          : { catalog: foldIdentifier(table.schema), name: foldIdentifier(table.name) },
+      );
+      if (
+        !old ||
+        !fresh ||
+        sourceId === undefined ||
+        columns.length === 0 ||
+        sides.some(
+          (table) =>
+            at.catalog.relation(foldIdentifier(table.name), foldIdentifier(table.schema!))?.kind !==
+            "virtual",
+        )
+      ) {
+        return undefined;
+      }
+      const pairs: { source: string; target: string }[] = [];
+      for (let index = 0; index + 1 < columns.length; index += 2) {
+        pairs.push({
+          source: yield* name(columns[index]!),
+          target: yield* name(columns[index + 1]!),
+        });
+      }
+      const select = copyGuardSelect(
+        yield* qualified(sides[0]!),
+        yield* qualified(sides[1]!),
+        { source: yield* name(sourceId), target: yield* name(targetId!) },
+        pairs,
+      );
+      return (yield* written(statement, into + select))
+        ? { column: foldIdentifier(columns[1]!), kind: "fit" as const, table: fresh }
         : undefined;
     });
 
@@ -2382,6 +2684,9 @@ const recognizer = (codecs: ProfileCodecs) => {
       if (scratch(statement.name, "drop_guard")) {
         return yield* dropGuard(statement, into, at);
       }
+      if (scratch(statement.name, "fit_guard")) {
+        return yield* copyGuard(statement, into, at);
+      }
       if (scratch(statement.name, "type_change_guard")) {
         return yield* typeChangeGuard(statement, into, at);
       }
@@ -2465,16 +2770,23 @@ const exists = (
       return [...at.triggers()].some(({ model }) => named(model));
     }
     default: {
-      return at.catalog.relation(name, schema)?.kind === kind;
+      const found = at.catalog.relation(name, schema)?.kind;
+      // A virtual table is a table: DROP TABLE drops it.
+      return found === kind || (kind === "table" && found === "virtual");
     }
   }
 };
 
+const attachedDrop = ({ schema }: { readonly schema?: string }, at: StatementStructure): boolean =>
+  schema !== undefined && at.attached(foldIdentifier(schema));
+
 /** Whether the statement writes to the database, and so needs its write lock. */
 const writes = (statement: Statement, at: StatementStructure): boolean => {
   switch (statement._tag) {
+    case "Attach":
     case "Begin":
     case "Commit":
+    case "Detach":
     case "Explain":
     case "Pragma":
     case "Release":
@@ -2494,23 +2806,27 @@ const writes = (statement: Statement, at: StatementStructure): boolean => {
     case "CreateView": {
       return !exists("view", tableIdentity(statement), at);
     }
+    case "CreateVirtualTable": {
+      return !exists("table", tableIdentity({ ...statement, temporary: false }), at);
+    }
     case "CreateTrigger": {
       return !exists("trigger", tableIdentity(statement), at);
     }
     case "CreateIndex": {
       return !exists("index", statement, at);
     }
+    // A DROP of an attached schema may remove an object that replay cannot see.
     case "DropTable": {
-      return exists("table", statement, at);
+      return attachedDrop(statement, at) || exists("table", statement, at);
     }
     case "DropView": {
-      return exists("view", statement, at);
+      return attachedDrop(statement, at) || exists("view", statement, at);
     }
     case "DropTrigger": {
-      return exists("trigger", statement, at);
+      return attachedDrop(statement, at) || exists("trigger", statement, at);
     }
     case "DropIndex": {
-      return exists("index", statement, at);
+      return attachedDrop(statement, at) || exists("index", statement, at);
     }
     default: {
       return true;

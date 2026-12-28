@@ -68,12 +68,13 @@ test("a view and a data statement report the table", () => {
   assert.deepEqual(
     reported(`CREATE VIEW v AS SELECT email FROM auth.users;
 INSERT INTO auth.users (id, name) SELECT auth.users.id, auth.users.name FROM auth.users;
+BEGIN;
 LOCK TABLE auth.users IN ACCESS EXCLUSIVE MODE;`),
     [
       [0, part([])],
       [1, part(["id", "name"])],
       [1, part([])],
-      [2, part([])],
+      [3, part([])],
     ],
   );
 });

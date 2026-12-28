@@ -1,0 +1,7 @@
+DECLARE EXTERNAL ROLE uncutsql_priv_r;
+DECLARE EXTERNAL ROLE uncutsql_priv_s;
+DECLARE EXTERNAL ROLE uncutsql_priv_o;
+CREATE EXTENSION citext;
+GRANT USAGE ON TYPE citext TO uncutsql_priv_r;
+CREATE EXTENSION hstore;
+REVOKE USAGE ON TYPE hstore FROM PUBLIC;

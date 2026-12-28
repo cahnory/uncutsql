@@ -381,10 +381,28 @@ const transitions: Readonly<
     before: "CREATE TABLE t (id INTEGER PRIMARY KEY)",
     emits: /ALTER TABLE/,
   },
+  "added virtual tables": {
+    after: `CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT);
+      CREATE VIRTUAL TABLE docs USING fts5(body, content = 't', content_rowid = 'id');
+      CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1);`,
+    before: "CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT)",
+    emits: /CREATE VIRTUAL TABLE/,
+  },
+  "changed virtual table": {
+    after: "CREATE VIRTUAL TABLE docs USING fts5(body, title);",
+    before: "CREATE VIRTUAL TABLE docs USING fts5(body);",
+    emits: /CREATE VIRTUAL TABLE/,
+  },
   "dropped view, index and trigger": {
     after: "CREATE TABLE t (id INTEGER); CREATE TABLE log (id INTEGER)",
     before: `CREATE TABLE t (id INTEGER); CREATE INDEX i ON t (id); CREATE VIEW v AS SELECT id FROM t; ${log}`,
     emits: /DROP TRIGGER/,
+  },
+  "dropped virtual tables": {
+    after: "CREATE TABLE kept (a)",
+    before: `CREATE TABLE kept (a); CREATE VIRTUAL TABLE docs USING fts5(body);
+      CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1);`,
+    emits: /DROP TABLE "main"\."boxes"/,
   },
   "guarded column drop": {
     after: "CREATE TABLE t (id INTEGER PRIMARY KEY)",
@@ -410,11 +428,23 @@ const transitions: Readonly<
       CREATE INDEX t_value ON t (value); CREATE VIEW v AS SELECT id FROM t; ${log}`,
     emits: /sqlite_sequence/,
   },
+  "renamed R*Tree table": {
+    after: "CREATE VIRTUAL TABLE areas USING rtree(id, x0, x1);",
+    answer: { renameTo: "areas" },
+    before: "CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1);",
+    emits: /RENAME TO "areas"/,
+  },
   "renamed table": {
     after: family("TEXT").replace(/\bparent\b(?!_)/g, "owner"),
     answer: { renameTo: "owner" },
     before: family("TEXT"),
     emits: /RENAME TO "owner"/,
+  },
+  "renamed virtual table": {
+    after: "CREATE VIRTUAL TABLE pages USING fts5(body);",
+    answer: { renameTo: "pages" },
+    before: "CREATE VIRTUAL TABLE docs USING fts5(body);",
+    emits: /RENAME TO "pages"/,
   },
 };
 
@@ -430,6 +460,78 @@ for (const [name, transition] of Object.entries(transitions)) {
       }),
     ));
 }
+
+// Scripts written by hand, for what a schema change does not write: `temp` tables, rows and FTS
+// commands.
+const body = (sql: string) => `BEGIN;\n${sql}\nCOMMIT;`;
+
+const virtualFixtures: Readonly<Record<string, readonly string[]>> = {
+  "a dropped temp virtual table": [
+    `CREATE VIRTUAL TABLE temp.scratch USING fts5(a);
+     INSERT INTO temp.scratch VALUES ('x');
+     DROP TABLE temp.scratch;
+     CREATE TABLE kept (a);`,
+  ],
+  "a renamed and a dropped virtual table": [
+    `CREATE VIRTUAL TABLE docs USING fts5(a);
+     CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1);
+     CREATE VIRTUAL TABLE words USING fts4(a);`,
+    `ALTER TABLE docs RENAME TO pages;
+     ALTER TABLE boxes RENAME TO areas;
+     DROP TABLE words;`,
+  ],
+  "a user table with a reserved name the module does not create": [
+    `CREATE VIRTUAL TABLE zz USING fts5(a);
+     CREATE TABLE docs_content (a);
+     CREATE TABLE words_docsize (a);
+     CREATE VIRTUAL TABLE docs USING fts5(a, content='');
+     CREATE VIRTUAL TABLE words USING fts4(a, matchinfo=fts3);
+     CREATE VIEW v AS SELECT a FROM docs_content;
+     CREATE INDEX docs_content_a ON docs_content (a);`,
+  ],
+  "each known module": [
+    `CREATE VIRTUAL TABLE t5 USING fts5(a, b UNINDEXED);
+     CREATE VIRTUAL TABLE t4 USING fts4(a, b);
+     CREATE VIRTUAL TABLE t3 USING fts3(a);
+     CREATE VIRTUAL TABLE r USING rtree(id, x0, x1, +label);
+     CREATE VIRTUAL TABLE ri USING rtree_i32(id, x0, x1);
+     CREATE VIRTUAL TABLE g USING geopoly(label);
+     CREATE VIRTUAL TABLE v5 USING fts5vocab(t5, row);
+     CREATE VIRTUAL TABLE v4 USING fts4aux(t4);
+     CREATE VIRTUAL TABLE tokens USING fts3tokenize(porter);
+     CREATE VIRTUAL TABLE pages USING dbstat;`,
+  ],
+  "external content and contentless full-text tables": [
+    `CREATE TABLE docs (id INTEGER PRIMARY KEY, title TEXT, text TEXT);
+     INSERT INTO docs VALUES (1, 'one', 'two');
+     CREATE VIRTUAL TABLE external5 USING fts5(title, text, content='docs', content_rowid='id');
+     CREATE VIRTUAL TABLE external4 USING fts4(content='docs', title, text);
+     CREATE VIRTUAL TABLE derived4 USING fts4(content=docs);
+     CREATE VIRTUAL TABLE none5 USING fts5(a, content='');
+     CREATE VIRTUAL TABLE none4 USING fts4(a, content='');
+     INSERT INTO external5(external5) VALUES ('rebuild');
+     INSERT INTO external4(external4) VALUES ('rebuild');
+     INSERT INTO none5(rowid, a) VALUES (1, 'x');`,
+  ],
+};
+
+for (const [name, fixture] of Object.entries(virtualFixtures)) {
+  test(`${name}: static replay equals native replay`, () => {
+    const scripts = fixture.map(body);
+    return Effect.runPromise(Effect.flatMap(replay(scripts), (target) => check(scripts, target)));
+  });
+}
+
+test("a changed virtual table definition is reported", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const actual = yield* native([body("CREATE VIRTUAL TABLE docs USING fts5(a);")]);
+      assert.equal(actual.virtualTables?.length, 1);
+      const altered = yield* model("CREATE VIRTUAL TABLE docs USING fts5(a, detail=none);");
+      const diff = yield* diffStructures(dialect, altered, actual);
+      assert.notDeepEqual(diff.changes, []);
+    }),
+  ));
 
 test("static replay of CREATE TABLE AS equals the schema the driver reads back", () => {
   const scripts = [

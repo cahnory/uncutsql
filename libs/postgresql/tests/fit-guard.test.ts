@@ -162,3 +162,20 @@ UPDATE t SET b = a;`);
     ["a", "b"],
   );
 });
+
+const castSetup = `CREATE TYPE e AS ENUM ('a', 'b');
+CREATE FUNCTION ef(e) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+CREATE CAST (e AS integer) WITH FUNCTION ef(e) AS ASSIGNMENT;
+CREATE TABLE s (id integer PRIMARY KEY, v e);
+CREATE TABLE t (id integer PRIMARY KEY, w integer NOT NULL);`;
+
+test("a value through a declared assignment cast is opaque and asks (ADR 0073 Decision 5.3)", () => {
+  const flow = lastFlow(`${castSetup}\nINSERT INTO t (id, w) SELECT id, v FROM s;`);
+  const value = flow.assignments.find((item) => item.column === "w")!.value;
+  assert.equal(value._tag, "Opaque");
+  assert.equal(verdict(flow, "w"), "MayNotFit");
+  assert.notEqual(guardAnswer(flow, "w"), undefined);
+  // The same statement through an explicit cast is opaque too, and is not asked about.
+  const explicit = lastFlow(`${castSetup}\nINSERT INTO t (id, w) SELECT id, v::integer FROM s;`);
+  assert.equal(explicit.assignments.find((item) => item.column === "w")!.value._tag, "Opaque");
+});

@@ -471,7 +471,13 @@ export type RowOfSelect<
  * that would cost the declaration's check.
  */
 export type RowOfTable<D extends Schema, T extends TableName<D>> = {
-  -readonly [C in StringKey<Columns<D["schema"], T>>]:
+  -readonly [
+    C in StringKey<Columns<D["schema"], T>> as Columns<D["schema"], T>[C] extends {
+      readonly hidden: true;
+    }
+      ? never
+      : C
+  ]:
     | (unknown extends ColumnTs<D["schema"], T, C>
         ? TsOf<KindOf<D["schema"], T, C>>
         : ColumnTs<D["schema"], T, C>)

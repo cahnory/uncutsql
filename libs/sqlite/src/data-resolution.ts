@@ -8,7 +8,7 @@ import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 // walks read shapes, so the expression forms of a derived grammar are covered.
 import { assignedColumns } from "./codecs/data-statements.ts";
 import type { DataStatement, Upsert } from "./codecs/data-statements.ts";
-import type { Expression } from "./codecs/expression/types.ts";
+import type { Expression, FunctionCall, PatternExpression } from "./codecs/expression/types.ts";
 import type {
   FromClause,
   IndexHint,
@@ -19,9 +19,40 @@ import type {
   WithClause,
 } from "./codecs/query/types.ts";
 import { foldIdentifier } from "./schema-identity.ts";
+import type { ExternalContent, VocabularySource } from "./virtual-tables.ts";
 
 /** A table, view or system relation, as a statement reads it. Names are folded. */
 export type Relation =
+  /** Its columns are not known: any column name resolves, `rowid` included. */
+  | { readonly columns: undefined; readonly kind: "opaque"; readonly schema: string }
+  /**
+   * A virtual table (ADR 0077 Decisions 7 and 8): the columns of a known module, and none for
+   * another, whose names are then not checked.
+   */
+  | {
+      readonly columns: readonly string[] | undefined;
+      /** `content=''`. */
+      readonly contentless: boolean;
+      /** The external content, which each read and write of the table reads. */
+      readonly external?: ExternalContent;
+      /** The columns that only their name reaches. */
+      readonly hidden: readonly string[];
+      readonly kind: "virtual";
+      /** Folded. */
+      readonly module: string;
+      readonly readsAnyTable: boolean;
+      readonly rowid: boolean;
+      readonly schema: string;
+      /** The FTS table that each read looks up. */
+      readonly searched?: VocabularySource;
+    }
+  /** A shadow table: known columns, rows that its module writes (ADR 0077 Decision 6.3). */
+  | {
+      readonly columns: readonly string[];
+      readonly kind: "shadow";
+      readonly rowid: boolean;
+      readonly schema: string;
+    }
   | {
       readonly columns: readonly string[];
       readonly kind: "table";
@@ -32,7 +63,11 @@ export type Relation =
 
 /** The structure at the statement. Names are folded. */
 export interface Catalog {
-  readonly hasIndex: (name: string, schema: string) => boolean;
+  /**
+   * Whether the schema has the index. `undefined`: an attached file may have it, and replay cannot
+   * see it.
+   */
+  readonly hasIndex: (name: string, schema: string) => boolean | undefined;
   /** The table, view or system relation that `name` denotes; unqualified, as SQLite searches. */
   readonly relation: (name: string, schema: string | undefined) => Relation | undefined;
 }
@@ -46,6 +81,8 @@ interface ResolutionFailure {
   readonly owner?: { readonly name: string; readonly schema?: string };
   /** Absent for a column. */
   readonly relation?: { readonly name: string; readonly schema?: string };
+  /** A relation named without a schema that no known schema has: an attached one may. */
+  readonly unqualified?: string;
 }
 
 /** What a data statement reads and writes, from the relations the resolver found. */
@@ -99,6 +136,10 @@ type Columns = readonly string[] | undefined;
 
 interface Source {
   readonly columns: Columns;
+  /** The columns that only their name reaches: `*`, NATURAL and INSERT leave them out. */
+  readonly hidden?: readonly string[];
+  /** What full-text search takes each column as. */
+  readonly marks?: ReadonlyMap<string, Mark>;
   /** The columns that NATURAL or USING merges into those of an earlier source. */
   readonly merged?: ReadonlySet<string>;
   /** The name that qualifies its columns: the alias, otherwise the table's. */
@@ -107,12 +148,87 @@ interface Source {
   readonly proposed?: true;
   /** `new` and `old` of a trigger, which only their name reaches. */
   readonly qualifiedOnly?: true;
+  /**
+   * The columns of a contentless `fts4` table, which only a `MATCH` query reads and no query
+   * reads the value of (ADR 0077 Decision 9.1).
+   */
+  readonly refused?: ReadonlySet<string>;
   readonly rowid: boolean;
   /** Absent for an aliased source, which only its alias qualifies. */
   readonly schema?: string;
   /** The relation read; absent for a query or a missing one. */
   readonly table?: { readonly name: string; readonly schema?: string };
 }
+
+/** A column that `MATCH` and the auxiliary functions treat as one of a module's. */
+interface FullText {
+  readonly module: string;
+  /** `geometry`: an R*Tree column, whose `MATCH` calls a function of the application. */
+  readonly role: "column" | "geometry" | "rank" | "rowid" | "table";
+}
+
+/** `unknown` is never refused; `undefined` is a column that is not full-text. */
+type Mark = FullText | "unknown" | undefined;
+
+/** What a column reference resolved to. */
+interface Reference {
+  readonly mark: Mark;
+  readonly source?: Source;
+}
+
+/** The auxiliary functions of the full-text modules, whose first argument is the table. */
+const auxiliaryFunctions: Readonly<Record<string, readonly string[]>> = {
+  bm25: ["fts5"],
+  highlight: ["fts5"],
+  matchinfo: ["fts3", "fts4"],
+  offsets: ["fts3", "fts4"],
+  optimize: ["fts3", "fts4"],
+  snippet: ["fts3", "fts4", "fts5"],
+};
+
+const markOf = (source: Source, column: string): Mark =>
+  source.columns === undefined ? "unknown" : source.marks?.get(column);
+
+/** A written table: the rules of reads of a contentless `fts4` table do not apply to it. */
+const writeTarget = ({ refused: _, ...source }: Source): Source => source;
+
+/** The full-text marks of a virtual table's columns; `undefined` for another module. */
+const virtualMarks = (
+  { columns, hidden, module }: Extract<Relation, { readonly kind: "virtual" }>,
+  table: string,
+): ReadonlyMap<string, Mark> | undefined => {
+  if (columns === undefined) {
+    return undefined;
+  }
+  if (module === "rtree" || module === "rtree_i32") {
+    const geometry: FullText = { module, role: "geometry" };
+    return new Map([...columns, ...hidden].map((column) => [column, geometry]));
+  }
+  if (module !== "fts3" && module !== "fts4" && module !== "fts5") {
+    return undefined;
+  }
+  const five = module === "fts5";
+  return new Map<string, Mark>([
+    // `rowid` of `fts5` has a refusal of its own.
+    ...(five
+      ? [...rowidNames].map((name): [string, Mark] => [name, { module, role: "rowid" }])
+      : []),
+    ...columns.map((name): [string, Mark] => [name, { module, role: "column" }]),
+    ...hidden.flatMap((name): [string, Mark][] =>
+      name === table
+        ? [[name, { module, role: "table" }]]
+        : five && name === "rank"
+          ? [[name, { module, role: "rank" }]]
+          : [],
+    ),
+  ]);
+};
+
+/** The operands of nested `AND` expressions. */
+const conjuncts = (value: unknown): readonly unknown[] =>
+  isRecord(value) && value["_tag"] === "BinaryExpression" && value["operator"] === "AND"
+    ? [...conjuncts(value["left"]), ...conjuncts(value["right"])]
+    : [value];
 
 interface Scope {
   readonly aliases: ReadonlySet<string>;
@@ -138,6 +254,7 @@ const written = (schema: string | undefined, name: string) =>
 const has = (source: Source, column: string) =>
   source.columns === undefined ||
   source.columns.includes(column) ||
+  source.hidden?.includes(column) === true ||
   (source.rowid && rowidNames.has(column));
 
 /** A column reference that is a whole ORDER BY term, COLLATE aside. */
@@ -199,6 +316,11 @@ const resolver = (
   watch?: WatchedColumn,
 ) => {
   const bound = new Set<unknown>();
+  /**
+   * A view or trigger body is resolved, not run: the lookups of its virtual tables and the
+   * refusals of a running query (`failRead`) do not apply, only the names that must resolve.
+   */
+  let inBody = false;
   /** The ORDER BY references that `observe` does not judge from the sources. */
   const ordering = new Set<unknown>();
   let problem: string | undefined;
@@ -223,7 +345,40 @@ const resolver = (
     const identity = identityOf(table);
     readTables.set(`${identity.catalog}.${identity.name}`, identity);
   };
-  const readColumn = (source: Source, column: string) => {
+  /** The marks of the columns that a query gives, aligned with them. */
+  const provenance = new WeakMap<readonly string[], readonly Mark[]>();
+  const references = new WeakMap<object, Reference>();
+  /** Whether the walk is in the left operand of `MATCH`, which reads no value. */
+  let matching = false;
+  const sourceColumns = (columns: Columns): Pick<Source, "columns" | "marks"> => {
+    const marks = columns && provenance.get(columns);
+    return {
+      columns,
+      ...(marks ? { marks: new Map(columns!.map((name, index) => [name, marks[index]])) } : {}),
+    };
+  };
+  /** `names` with the marks that `from` had at the same positions. */
+  const renamed = (names: Columns, from: Columns): Columns => {
+    if (names !== undefined && names !== from) {
+      provenance.set(
+        names,
+        from === undefined ? names.map(() => "unknown") : (provenance.get(from) ?? []),
+      );
+    }
+    return names;
+  };
+  /** Refusals that SQLite raises only when the query runs, so not in a view or trigger body. */
+  const failRead = (failure: ResolutionFailure) => {
+    if (!inBody) {
+      fail(failure);
+    }
+  };
+  const logicError = (env: Environment) =>
+    failRead({ code: "IncompatibleChange", message: `${env.verb}: SQL logic error` });
+  const readColumn = (source: Source, column: string, env: Environment) => {
+    if (!matching && source.refused?.has(column)) {
+      logicError(env);
+    }
     if (source.table === undefined || source.proposed) {
       return;
     }
@@ -310,7 +465,10 @@ const resolver = (
     scope: Scope | undefined,
     env: Environment,
     node?: unknown,
-  ) => {
+  ): Reference => {
+    const unknown: Reference = { mark: "unknown" };
+    const reference = (hit: readonly Source[], name: string): Reference =>
+      hit.length ? { mark: markOf(hit[0]!, name), source: hit[0]! } : unknown;
     const folded = parts.map(foldIdentifier);
     const name = folded.at(-1)!;
     const table = folded.at(-2);
@@ -323,9 +481,9 @@ const resolver = (
         if (hit.length || current.aliases.has(name)) {
           observe(node, hit, name, false);
           for (const source of hit) {
-            readColumn(source, name);
+            readColumn(source, name, env);
           }
-          return;
+          return reference(hit, name);
         }
         continue;
       }
@@ -339,9 +497,9 @@ const resolver = (
         const hit = named.filter((item) => has(item, name));
         observe(node, hit, name, true);
         for (const source of hit) {
-          readColumn(source, name);
+          readColumn(source, name, env);
         }
-        return;
+        return reference(hit, name);
       }
     }
     if (table === undefined) {
@@ -354,6 +512,7 @@ const resolver = (
         relation: { name: table, ...(schema === undefined ? {} : { schema }) },
       });
     }
+    return unknown;
   };
 
   /** The relation that a statement names, or `undefined` after reporting that none exists. */
@@ -362,7 +521,16 @@ const resolver = (
     schema: string | undefined,
     env: Environment,
     reads = true,
-  ): { readonly schema?: string; readonly source: Source; readonly view: boolean } | undefined => {
+  ):
+    | {
+        readonly opaque: boolean;
+        readonly schema?: string;
+        readonly source: Source;
+        readonly view: boolean;
+        /** A virtual table whose rows may follow from any table. */
+        readonly virtual: boolean;
+      }
+    | undefined => {
     const folded = foldIdentifier(name);
     const scope = schema === undefined ? env.home : foldIdentifier(schema);
     const requested = { name: folded, ...(scope === undefined ? {} : { schema: scope }) };
@@ -373,32 +541,144 @@ const resolver = (
         code: "UndeclaredTable",
         message: `${env.verb}: table ${written(schema, name)} is not declared`,
         relation: requested,
+        ...(scope === undefined ? { unqualified: `${env.verb}: table ${name}` } : {}),
       });
       return undefined;
     }
     const own = found.schema === undefined ? {} : { schema: found.schema };
     if (reads) {
       readTable({ name: folded, ...own });
+      opaque ||= readsUnknown(found);
+    }
+    if (found.kind === "virtual" && !inBody) {
+      moduleReads(found, env, new Set([`${found.schema}.${folded}`]));
+      if (reads) {
+        searchedTable(found, env);
+      }
     }
     return {
       ...own,
-      source:
-        found.kind === "table"
-          ? {
-              columns: found.columns,
-              name: folded,
-              rowid: found.rowid,
-              table: { name: folded, ...own },
-              ...own,
-            }
-          : {
-              columns: view(found.view, found.schema, env),
-              name: folded,
-              rowid: false,
-              table: { name: folded, ...own },
-              ...own,
-            },
+      opaque: found.kind === "opaque",
+      source: {
+        ...(found.kind === "view"
+          ? sourceColumns(view(found.view, found.schema, env))
+          : { columns: found.columns }),
+        name: folded,
+        ...(found.kind === "virtual" ? virtualSource(found, folded) : {}),
+        rowid: found.kind !== "view" && found.kind !== "opaque" && found.rowid,
+        table: { name: folded, ...own },
+        ...own,
+      },
       view: found.kind === "view",
+      virtual: found.kind === "virtual" && readsUnknown(found),
+    };
+  };
+
+  /**
+   * Whether a read of the relation may read tables that replay cannot tell. A shadow table's
+   * content follows from what its module reads.
+   */
+  const readsUnknown = (found: Relation) =>
+    found.kind === "shadow" || (found.kind === "virtual" && found.readsAnyTable && !found.external);
+
+  /**
+   * Each read and write of an FTS table with external content reads the source, which must have
+   * the columns it names (ADR 0077 Decision 7.2). `visited` holds the tables that led here.
+   */
+  const moduleReads = (
+    { external, module, schema }: Extract<Relation, { readonly kind: "virtual" }>,
+    env: Environment,
+    visited: ReadonlySet<string>,
+  ) => {
+    if (!external) {
+      return;
+    }
+    const { columns, rowid, source: name } = external;
+    const requested = { name, schema };
+    relations.push(requested);
+    // FTS3 and FTS4 have one message for what they cannot read.
+    const message = (reason: string) =>
+      `${env.verb}: ${module === "fts5" ? reason : "SQL logic error"}`;
+    const found = catalog.relation(name, schema);
+    if (found === undefined) {
+      fail({
+        code: "UndeclaredTable",
+        message: message(`no such table: ${schema}.${name}`),
+        relation: requested,
+      });
+      return;
+    }
+    readTable(requested);
+    opaque ||= readsUnknown(found);
+    if (found.kind === "virtual" && found.external) {
+      if (visited.has(`${schema}.${name}`)) {
+        fail({
+          code: "IncompatibleChange",
+          message: message("recursively defined fts5 content table"),
+        });
+        return;
+      }
+      moduleReads(found, env, new Set([...visited, `${schema}.${name}`]));
+    }
+    const source: Source = {
+      columns: found.kind === "view" ? view(found.view, found.schema, env) : found.columns,
+      ...(found.kind === "virtual" ? { hidden: found.hidden } : {}),
+      rowid: found.kind !== "view" && found.kind !== "opaque" && found.rowid,
+      table: requested,
+    };
+    const needed = [rowid, ...columns];
+    const missing = needed.find((column) => !has(source, column));
+    if (missing !== undefined) {
+      fail({
+        code: "UndeclaredColumn",
+        column: missing,
+        message: message(`no such column: T.${missing}`),
+        owner: requested,
+      });
+      return;
+    }
+    for (const column of needed) {
+      readColumn(source, column, env);
+    }
+  };
+
+  /** `fts5vocab` and `fts4aux` look their FTS table up at each read (ADR 0077 Decision 7.2). */
+  const searchedTable = (
+    found: Extract<Relation, { readonly kind: "virtual" }>,
+    env: Environment,
+  ) => {
+    if (!found.searched) {
+      return;
+    }
+    const { modules, schema = found.schema, table } = found.searched;
+    const requested = { name: table, schema };
+    relations.push(requested);
+    const target = catalog.relation(table, schema);
+    // The unknown part of an attached schema may have the table.
+    if (
+      target?.kind === "opaque" ||
+      (target?.kind === "virtual" && modules.includes(target.module))
+    ) {
+      return;
+    }
+    fail({
+      code: "UndeclaredTable",
+      message: `${env.verb}: ${found.module === "fts5vocab" ? `no such fts5 table: ${schema}.${table}` : "SQL logic error"}`,
+      ...(target === undefined ? { relation: requested } : {}),
+    });
+  };
+
+  const virtualSource = (
+    found: Extract<Relation, { readonly kind: "virtual" }>,
+    table: string,
+  ): Pick<Source, "hidden" | "marks" | "refused"> => {
+    const marks = virtualMarks(found, table);
+    return {
+      hidden: found.hidden,
+      ...(marks ? { marks } : {}),
+      ...(found.contentless && found.module === "fts4" && found.columns
+        ? { refused: new Set(found.columns) }
+        : {}),
     };
   };
 
@@ -413,7 +693,96 @@ const resolver = (
       verb: `${env.verb}: view ${written(statement.schema, statement.name)}`,
       views: new Set([...env.views, statement]),
     });
-    return statement.columns?.map(foldIdentifier) ?? columns;
+    return renamed(statement.columns?.map(foldIdentifier) ?? columns, columns);
+  };
+
+  /** Whether the columns of every source in scope are known. */
+  const allKnown = (scope: Scope | undefined): boolean =>
+    scope === undefined ||
+    (scope.sources.every((source) => source.columns !== undefined) && allKnown(scope.parent));
+
+  const unusable = (name: string, env: Environment) =>
+    failRead({
+      code: "IncompatibleChange",
+      message: `${env.verb}: unable to use function ${name} in the requested context`,
+    });
+
+  /** `left MATCH …`, refused where `left` cannot be a column that full-text search reads. */
+  const match = (left: Expression, scope: Scope | undefined, env: Environment) => {
+    const outer = matching;
+    matching = true;
+    walk(left, scope, env);
+    matching = outer;
+    if (left._tag !== "ColumnReference") {
+      if (allKnown(scope)) {
+        unusable("MATCH", env);
+      }
+      return;
+    }
+    const mark = references.get(left)?.mark;
+    if (mark === "unknown") {
+      return;
+    }
+    if (mark === undefined) {
+      unusable("MATCH", env);
+    } else if (mark.role === "rowid") {
+      failRead({ code: "IncompatibleChange", message: `${env.verb}: no query solution` });
+    }
+  };
+
+  /** The first argument of an auxiliary function of a full-text module. */
+  const auxiliary = (
+    name: string,
+    first: Expression,
+    scope: Scope | undefined,
+    env: Environment,
+  ) => {
+    walk(first, scope, env);
+    if (first._tag !== "ColumnReference") {
+      if (allKnown(scope)) {
+        unusable(name, env);
+      }
+      return;
+    }
+    const { mark, source } = references.get(first) ?? { mark: "unknown" as const };
+    if (mark === "unknown") {
+      return;
+    }
+    if (mark === undefined || !auxiliaryFunctions[name]!.includes(mark.module)) {
+      unusable(name, env);
+    } else if (mark.role === "column") {
+      failRead({
+        code: "IncompatibleChange",
+        message: `${env.verb}: ${mark.module === "fts5" ? "no such cursor: 0" : `illegal first argument to ${name}`}`,
+      });
+    } else if (mark.role !== "table") {
+      unusable(name, env);
+    } else if (source?.refused && (name === "snippet" || name === "offsets")) {
+      logicError(env);
+    }
+  };
+
+  /** A contentless `fts4` table is only read through `MATCH`, even where no column is named. */
+  const requireMatch = (
+    sources: readonly Source[],
+    conditions: readonly unknown[],
+    env: Environment,
+  ) => {
+    for (const source of sources) {
+      if (
+        source.refused &&
+        !conditions.flatMap(conjuncts).some((item) => {
+          const found = item as Expression | undefined;
+          return (
+            found?._tag === "PatternExpression" &&
+            found.operator === "MATCH" &&
+            references.get(found.left)?.source === source
+          );
+        })
+      ) {
+        logicError(env);
+      }
+    }
   };
 
   /** Walks expressions, resolving their columns, subqueries and `IN table` targets. */
@@ -437,7 +806,31 @@ const resolver = (
     }
     switch (value["_tag"]) {
       case "ColumnReference": {
-        column(value["parts"] as readonly string[], scope, env, value);
+        references.set(value, column(value["parts"] as readonly string[], scope, env, value));
+        return;
+      }
+      case "PatternExpression": {
+        const { escape, left, operator, right } = value as unknown as PatternExpression;
+        if (operator === "MATCH") {
+          match(left, scope, env);
+        } else {
+          walk(left, scope, env);
+        }
+        walk([right, escape], scope, env);
+        return;
+      }
+      case "FunctionCall": {
+        const call = value as unknown as FunctionCall;
+        const name = foldIdentifier(call.name);
+        const [first, ...rest] = call.arguments;
+        if (first === undefined || !Object.hasOwn(auxiliaryFunctions, name)) {
+          for (const item of Object.values(value)) {
+            walk(item, scope, env);
+          }
+          return;
+        }
+        auxiliary(name, first, scope, env);
+        walk([rest, call.filter, call.orderBy, call.over], scope, env);
         return;
       }
       case "CompoundQuery":
@@ -458,7 +851,10 @@ const resolver = (
           target.table.schema !== undefined ||
           !env.ctes.has(foldIdentifier(target.table.name))
         ) {
-          named(target.table.name, target.table.schema, env);
+          // It scans the table, without MATCH.
+          if (named(target.table.name, target.table.schema, env)?.source.refused) {
+            logicError(env);
+          }
         }
         return;
       }
@@ -493,7 +889,7 @@ const resolver = (
           }
           for (const source of [...sources, ...joined]) {
             if (has(source, folded)) {
-              readColumn(source, folded);
+              readColumn(source, folded, env);
             }
           }
         }
@@ -515,19 +911,29 @@ const resolver = (
     return sources;
   };
 
-  /** Reports the index of `INDEXED BY` that the schema of its table does not have. */
-  const hinted = (hint: IndexHint | undefined, schema: string | undefined, env: Environment) => {
-    if (hint?._tag !== "IndexedBy" || schema === undefined) {
+  /**
+   * Reports the index of `INDEXED BY` that the schema of its table does not have. An index that an
+   * attached file may have is accepted only on a table whose columns are not known.
+   */
+  const hinted = (
+    hint: IndexHint | undefined,
+    relation: { readonly opaque: boolean; readonly schema?: string } | undefined,
+    env: Environment,
+  ) => {
+    const schema = relation?.schema;
+    if (hint?._tag !== "IndexedBy" || relation === undefined || schema === undefined) {
       return;
     }
     const index = foldIdentifier(hint.name);
-    if (!catalog.hasIndex(index, schema)) {
-      fail({
-        code: "UndeclaredIndex",
-        message: `${env.verb}: index ${hint.name} is not declared`,
-        relation: { name: index, schema },
-      });
+    const has = catalog.hasIndex(index, schema);
+    if (has === true || (has === undefined && relation.opaque)) {
+      return;
     }
+    fail({
+      code: "UndeclaredIndex",
+      message: `${env.verb}: index ${hint.name} is not declared`,
+      relation: { name: index, schema },
+    });
   };
 
   const tableSource = (
@@ -540,16 +946,39 @@ const resolver = (
     const own = alias === undefined ? {} : { name: alias };
     if ("_tag" in item) {
       if (item._tag === "SubquerySource") {
-        return [{ columns: query(item.query, outer, env), rowid: false, ...own }];
+        return [{ ...sourceColumns(query(item.query, outer, env)), rowid: false, ...own }];
       }
       const inner = from(item.from, outer, env, deferred);
-      return alias === undefined
-        ? inner
-        : [{ columns: concat(inner.map((source) => source.columns)), rowid: false, ...own }];
+      if (alias === undefined) {
+        return inner;
+      }
+      const columns = concat(inner.map((source) => source.columns));
+      if (columns !== undefined) {
+        provenance.set(
+          columns,
+          inner.flatMap((source) => source.columns!.map((column) => markOf(source, column))),
+        );
+      }
+      return [{ ...sourceColumns(columns), rowid: false, ...own }];
     }
     const { name, schema } = item.table;
     const folded = foldIdentifier(name);
-    if (item.arguments !== undefined) {
+    const cte = schema === undefined ? env.ctes.get(folded) : undefined;
+    // `t(…)` over a virtual table reads it, its arguments equal to its hidden columns.
+    const relation =
+      item.arguments === undefined || cte !== undefined
+        ? undefined
+        : catalog.relation(folded, schema === undefined ? env.home : foldIdentifier(schema));
+    const called = relation?.kind === "virtual" && relation.columns !== undefined;
+    if (called) {
+      deferred.push(item.arguments);
+      if (item.arguments!.length > relation.hidden.length) {
+        failRead({
+          code: "IncompatibleChange",
+          message: `${env.verb}: too many arguments on ${name}() - max ${relation.hidden.length}`,
+        });
+      }
+    } else if (item.arguments !== undefined) {
       deferred.push(item.arguments);
       // Its rows are not those of a declared relation: it may read any table.
       opaque = true;
@@ -565,24 +994,18 @@ const resolver = (
         },
       ];
     }
-    const cte = schema === undefined ? env.ctes.get(folded) : undefined;
     if (cte !== undefined) {
-      return [{ columns: cte(), name: alias ?? folded, rowid: false }];
+      return [{ ...sourceColumns(cte()), name: alias ?? folded, rowid: false }];
     }
     const found = named(name, schema, env);
-    hinted(item.indexHint, found?.schema, env);
+    hinted(item.indexHint, found, env);
     // A missing relation stays a source, so that its columns are not reported too.
-    const source = found?.source ?? { columns: undefined, name: folded, rowid: false };
-    return [
-      alias === undefined
-        ? source
-        : {
-            columns: source.columns,
-            name: alias,
-            rowid: source.rowid,
-            ...("table" in source ? { table: source.table } : {}),
-          },
-    ];
+    const source: Source = found?.source ?? { columns: undefined, name: folded, rowid: false };
+    if (alias === undefined) {
+      return [source];
+    }
+    const { schema: _, ...unqualified } = source;
+    return [{ ...unqualified, name: alias }];
   };
 
   const core = (
@@ -613,6 +1036,7 @@ const resolver = (
       env,
     );
     walk([deferred, value.where, value.groupBy, value.having, value.windows], scope, env);
+    requireMatch(sources, [value.where, ...deferred], env);
     return { columns, scope };
   };
 
@@ -623,16 +1047,26 @@ const resolver = (
     env: Environment,
   ): Columns => {
     const { sources } = scope;
+    const marks: Mark[] = [];
+    const listed = (source: Source, names: Columns): Columns => {
+      marks.push(...(names ?? []).map((name) => markOf(source, name)));
+      return names;
+    };
     const columns = items.map((item): Columns => {
       if (item._tag === "StarColumn") {
         for (const source of sources) {
           for (const name of source.columns ?? []) {
-            readColumn(source, name);
+            readColumn(source, name, env);
           }
         }
         // `*` lists a column that NATURAL or USING merges once.
         return concat(
-          sources.map(({ columns, merged }) => columns?.filter((name) => !merged?.has(name))),
+          sources.map((source) =>
+            listed(
+              source,
+              source.columns?.filter((name) => !source.merged?.has(name)),
+            ),
+          ),
         );
       }
       if (item._tag === "TableStarColumn") {
@@ -648,15 +1082,43 @@ const resolver = (
         }
         for (const source of found) {
           for (const name of source.columns ?? []) {
-            readColumn(source, name);
+            readColumn(source, name, env);
           }
         }
-        return concat(found.map((source) => source.columns));
+        return concat(found.map((source) => listed(source, source.columns)));
       }
       walk(item.expression, scope, env);
+      marks.push(references.get(item.expression)?.mark);
       return [columnName(item)];
     });
-    return concat(columns);
+    const names = concat(columns);
+    if (names !== undefined) {
+      provenance.set(names, marks);
+    }
+    return names;
+  };
+
+  /** A column of a compound query is full-text where every query gives one. */
+  const compoundColumns = (all: readonly Columns[]): Columns => {
+    const [head] = all;
+    if (head === undefined) {
+      return head;
+    }
+    const names = [...head];
+    provenance.set(
+      names,
+      head.map((_name, index) => {
+        const marks = all.map((columns) =>
+          columns === undefined ? "unknown" : provenance.get(columns)?.[index],
+        );
+        return marks.includes("unknown")
+          ? "unknown"
+          : marks.includes(undefined)
+            ? undefined
+            : marks[0];
+      }),
+    );
+    return names;
   };
 
   /** The environment of what follows a WITH clause: its names are relations. */
@@ -676,7 +1138,7 @@ const resolver = (
           running = true;
           result = { columns: query(expression.query, outer, inner) };
         }
-        return expression.columns?.map(foldIdentifier) ?? result?.columns;
+        return renamed(expression.columns?.map(foldIdentifier) ?? result?.columns, result?.columns);
       };
       ctes.set(foldIdentifier(expression.name), columns);
       return columns;
@@ -728,7 +1190,7 @@ const resolver = (
       },
       inner,
     );
-    return head.columns;
+    return compoundColumns(all.map((item) => item.columns));
   };
 
   /**
@@ -769,7 +1231,7 @@ const resolver = (
     if (value.with !== undefined) {
       env = withNames(value.with, undefined, env);
     }
-    const target = resolved?.source;
+    const target = resolved && writeTarget(resolved.source);
     const schemaName =
       resolved?.schema ?? (value.schema === undefined ? undefined : foldIdentifier(value.schema));
     const identity = identityOf({
@@ -801,6 +1263,8 @@ const resolver = (
     // The table without an alias or a schema, which is how RETURNING reaches it.
     const unqualified: Source = {
       columns: own.columns,
+      ...("hidden" in own ? { hidden: own.hidden } : {}),
+      ...("marks" in own ? { marks: own.marks } : {}),
       name: foldIdentifier(value.name),
       rowid: own.rowid,
       ...(target?.table === undefined ? {} : { table: target.table }),
@@ -814,10 +1278,12 @@ const resolver = (
         resultColumns(value.returning, scopeOf([unqualified]), env);
       }
     };
+    // DELETE and UPDATE read the rows of the table, through its module.
+    opaque ||= value._tag !== "Insert" && resolved?.virtual === true;
     if (value._tag === "Delete") {
       readTable(identity);
       setWrite([], []);
-      hinted(value.indexed, resolved?.schema, env);
+      hinted(value.indexed, resolved, env);
       walk(value.where, scopeOf([aliased]), env);
       returning();
       return;
@@ -829,7 +1295,7 @@ const resolver = (
       // OR REPLACE deletes the rows that conflict, whatever their columns hold.
       setWrite(columns, value.or === "REPLACE" ? "every column" : columns);
       check(names);
-      hinted(value.indexed, resolved?.schema, env);
+      hinted(value.indexed, resolved, env);
       const deferred: unknown[] = [];
       const joined = value.from === undefined ? [] : from(value.from, undefined, env, deferred);
       walk(
@@ -837,6 +1303,7 @@ const resolver = (
         scopeOf([aliased, ...joined]),
         env,
       );
+      requireMatch(joined, [value.where, ...deferred], env);
       returning();
       return;
     }
@@ -897,6 +1364,7 @@ const resolver = (
    * lists or its UPDATE assigns; it resolves those of a conflict target.
    */
   const body = (value: SchemaBody) => {
+    inBody = true;
     const { schema } = value;
     if ("view" in value) {
       const { view: statement } = value;
@@ -955,7 +1423,7 @@ const resolver = (
       const scope: Scope = {
         aliases: new Set(),
         parent: rows,
-        sources: found === undefined ? [] : [found.source],
+        sources: found === undefined ? [] : [writeTarget(found.source)],
       };
       walk(
         action._tag === "TriggerUpdate"

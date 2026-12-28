@@ -1,0 +1,13 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "policies": [
+      {
+        "definition": { "command": "all" },
+        "identity": { "name": "tenant" },
+        "name": "tenant",
+        "target": { "name": "t" }
+      }
+    ]
+  }
+}

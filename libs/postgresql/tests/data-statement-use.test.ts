@@ -88,11 +88,13 @@ const forms: readonly (readonly [string, string])[] = [
 
 for (const [name, sql] of forms) {
   test(`${name}: an undeclared name is reported at its statement`, () => {
-    const found = diagnostics(`${sql};`);
+    // LOCK TABLE is refused outside a transaction block before its names are read.
+    const block = name === "LOCK" ? "BEGIN;\n" : "";
+    const found = diagnostics(`${block}${sql};`);
     assert.ok(found.length > 0, sql);
     // The structure above holds five statements: the data statement is the sixth.
     assert.ok(
-      found.every((item) => item.statement === 5),
+      found.every((item) => item.statement === (block === "" ? 5 : 6)),
       JSON.stringify(found),
     );
     assert.ok(
@@ -257,7 +259,7 @@ test("a view read expands to the tables its query reads, recursively", () => {
 });
 
 test("LOCK TABLE is reported with empty sets", () => {
-  const use = one("LOCK TABLE t IN ACCESS EXCLUSIVE MODE;");
+  const use = one("BEGIN; LOCK TABLE t IN ACCESS EXCLUSIVE MODE;");
   assert.equal(use.kind, "lock");
   assert.equal(use.target, undefined);
   assert.deepEqual(use.writes, { columns: [], tables: [] });
@@ -352,7 +354,7 @@ test("a data statement after COMMIT is diagnosed in every form", () => {
     const found = diagnostics(`BEGIN;\nCOMMIT;\n${sql};`);
     assert.deepEqual(
       found.map((item) => item.code),
-      ["DataStatementAfterCommit"],
+      ["StatementAfterCommit"],
       sql,
     );
   }

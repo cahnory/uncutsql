@@ -22,6 +22,7 @@ export const createTable: Section = {
     },
     {
       form: "CREATE TABLE schema.table",
+      oneDocument: true,
       probes: ["CREATE TABLE main.mt(a);", "CREATE TABLE temp.tmt(a);", "CREATE TABLE aux.at(a);"],
       reference: create,
       setup: attached,

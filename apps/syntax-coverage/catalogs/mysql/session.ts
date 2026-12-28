@@ -80,7 +80,7 @@ export const sessionSections: Section[] = [
           "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ WRITE",
         ],
         {
-          note: "Characteristics are comma-separated (commit.html). A successful probe leaves the transaction open on the probe session, which the server rolls back at disconnect; there is no setup, so openTransaction is not set. Rejection probes: specifying both READ WRITE and READ ONLY is not permitted (commit.html), and ISOLATION LEVEL is SET TRANSACTION syntax, not a START TRANSACTION characteristic — manual-sourced, to confirm natively.",
+          note: "Characteristics are comma-separated (commit.html). A successful probe leaves the transaction open on the probe session, which the server rolls back at disconnect; there is no setup, so oneDocument is not set. Rejection probes: specifying both READ WRITE and READ ONLY is not permitted (commit.html), and ISOLATION LEVEL is SET TRANSACTION syntax, not a START TRANSACTION characteristic — manual-sourced, to confirm natively.",
           rejects: [
             "START TRANSACTION READ WRITE, READ ONLY",
             "START TRANSACTION ISOLATION LEVEL SERIALIZABLE",
@@ -104,8 +104,8 @@ export const sessionSections: Section[] = [
           "COMMIT WORK AND CHAIN",
         ],
         {
-          note: "The setup leaves the transaction open, hence openTransaction (checked with DO 0). AND CHAIN opens a new transaction with the same characteristics and RELEASE disconnects the session after the commit (commit.html); both end at the probe session's close. COMMIT WORK AND CHAIN combines the optional keywords of the Synopsis; like AND CHAIN it leaves a new transaction open, which the probe session's close ends, so openTransaction is unchanged. Rejection probes: AND CHAIN RELEASE together is refused (MySQL bug #46527; ADR 0072 Decision 3.6) — to confirm natively on the pinned 8.4.13.1 server — and a dangling AND is a syntax error. COMMIT RELEASE terminates the probe session mid-probe; that mysql2 absorbs the server-initiated disconnect is to confirm natively.",
-          openTransaction: true,
+          note: "The setup leaves the transaction open, hence oneDocument (checked with DO 0). AND CHAIN opens a new transaction with the same characteristics and RELEASE disconnects the session after the commit (commit.html); both end at the probe session's close. COMMIT WORK AND CHAIN combines the optional keywords of the Synopsis; like AND CHAIN it leaves a new transaction open, which the probe session's close ends, so oneDocument is unchanged. Rejection probes: AND CHAIN RELEASE together is refused (MySQL bug #46527; ADR 0072 Decision 3.6) — to confirm natively on the pinned 8.4.13.1 server — and a dangling AND is a syntax error. COMMIT RELEASE terminates the probe session mid-probe; that mysql2 absorbs the server-initiated disconnect is to confirm natively.",
+          oneDocument: true,
           rejects: ["COMMIT AND CHAIN RELEASE", "COMMIT AND"],
           setup: "START TRANSACTION;",
         },
@@ -124,14 +124,14 @@ export const sessionSections: Section[] = [
         ],
         {
           note: "As for COMMIT above; ROLLBACK does not release table locks (lock-tables.html). ROLLBACK WORK NO RELEASE combines the optional keywords of the Synopsis and ends the transaction without chaining or releasing. Rejection probes as for COMMIT: AND CHAIN RELEASE is refused (to confirm natively) and a dangling AND is a syntax error.",
-          openTransaction: true,
+          oneDocument: true,
           rejects: ["ROLLBACK AND CHAIN RELEASE", "ROLLBACK AND"],
           setup: "START TRANSACTION;",
         },
       ),
       item("SAVEPOINT identifier", doc("savepoint"), ["SAVEPOINT cov_sp", "SAVEPOINT `cov_sp`"], {
-        note: "A second SAVEPOINT of the same name replaces the first (savepoint.html); the savepoint dies with the probe session's transaction, which the setup leaves open, hence openTransaction. Rejection probe: SAVEPOINT without a name is a syntax error (also listed by MYS-07).",
-        openTransaction: true,
+        note: "A second SAVEPOINT of the same name replaces the first (savepoint.html); the savepoint dies with the probe session's transaction, which the setup leaves open, hence oneDocument. Rejection probe: SAVEPOINT without a name is a syntax error (also listed by MYS-07).",
+        oneDocument: true,
         rejects: ["SAVEPOINT"],
         setup: "START TRANSACTION;",
       }),
@@ -145,15 +145,15 @@ export const sessionSections: Section[] = [
           "ROLLBACK WORK TO SAVEPOINT cov_sp",
         ],
         {
-          note: "The setup leaves the transaction and the savepoint open, hence openTransaction; the transaction stays open after the probe and dies at the session close. Rejection probe kept: a missing name is a syntax error. Removed in the ADR 0053 Decision 1.4 audit: `ROLLBACK TO cov_missing` — its refusal (error 1305) depended on a missing savepoint, i.e. mutable session state; it is an UnmatchedTransaction replay diagnostic (ADR 0072 Decisions 3.4, 4.4) and belongs to the MYS roadmap's replay/model tests, not catalog rejection coverage.",
-          openTransaction: true,
+          note: "The setup leaves the transaction and the savepoint open, hence oneDocument; the transaction stays open after the probe and dies at the session close. Rejection probe kept: a missing name is a syntax error. Removed in the ADR 0053 Decision 1.4 audit: `ROLLBACK TO cov_missing` — its refusal (error 1305) depended on a missing savepoint, i.e. mutable session state; it is an UnmatchedTransaction replay diagnostic (ADR 0072 Decisions 3.4, 4.4) and belongs to the MYS roadmap's replay/model tests, not catalog rejection coverage.",
+          oneDocument: true,
           rejects: ["ROLLBACK TO"],
           setup: "START TRANSACTION;\nSAVEPOINT cov_sp;",
         },
       ),
       item("RELEASE SAVEPOINT identifier", doc("savepoint"), ["RELEASE SAVEPOINT cov_sp"], {
-        note: "The setup leaves the transaction and the savepoint open, hence openTransaction. Rejection probe kept: dropping the SAVEPOINT keyword is a syntax error. Removed in the ADR 0053 Decision 1.4 audit: `RELEASE SAVEPOINT cov_missing` — its refusal (error 1305) depended on a missing savepoint, i.e. mutable session state; it is an UnmatchedTransaction replay diagnostic (ADR 0072 Decisions 3.4, 4.4) and belongs to the MYS roadmap's replay/model tests, not catalog rejection coverage.",
-        openTransaction: true,
+        note: "The setup leaves the transaction and the savepoint open, hence oneDocument. Rejection probe kept: dropping the SAVEPOINT keyword is a syntax error. Removed in the ADR 0053 Decision 1.4 audit: `RELEASE SAVEPOINT cov_missing` — its refusal (error 1305) depended on a missing savepoint, i.e. mutable session state; it is an UnmatchedTransaction replay diagnostic (ADR 0072 Decisions 3.4, 4.4) and belongs to the MYS roadmap's replay/model tests, not catalog rejection coverage.",
+        oneDocument: true,
         rejects: ["RELEASE cov_sp"],
         setup: "START TRANSACTION;\nSAVEPOINT cov_sp;",
       }),
@@ -194,8 +194,8 @@ export const sessionSections: Section[] = [
         doc("set-transaction"),
         ["SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ WRITE"],
         {
-          note: "The SESSION form is permitted within a transaction (set-transaction.html); the setup leaves the transaction open, hence openTransaction, and the positive probe is unchanged. Removed in the ADR 0053 Decision 1.4 audit: the rejection probe `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE` — its refusal (error 1568) depended on the open transaction, i.e. mutable session state, and the same statement is valid outside one; it is an InTransactionBlock replay diagnostic (ADR 0072 Decisions 3.5, 4.3) and belongs to the MYS roadmap's replay/model tests, not catalog rejection coverage. The probe text differs from the SESSION item above so that every probe text stays unique in the catalog.",
-          openTransaction: true,
+          note: "The SESSION form is permitted within a transaction (set-transaction.html); the setup leaves the transaction open, hence oneDocument, and the positive probe is unchanged. Removed in the ADR 0053 Decision 1.4 audit: the rejection probe `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE` — its refusal (error 1568) depended on the open transaction, i.e. mutable session state, and the same statement is valid outside one; it is an InTransactionBlock replay diagnostic (ADR 0072 Decisions 3.5, 4.3) and belongs to the MYS roadmap's replay/model tests, not catalog rejection coverage. The probe text differs from the SESSION item above so that every probe text stays unique in the catalog.",
+          oneDocument: true,
           setup: "START TRANSACTION;",
         },
       ),
@@ -256,15 +256,15 @@ export const sessionSections: Section[] = [
         doc("xa-statements"),
         ["XA START 'cov_xa_resume' RESUME", "XA BEGIN 'cov_xa_resume' RESUME"],
         {
-          note: "RESUME is supported only from the IDLE state with the same xid: the mysql-server 8.4 source (sql/xa/sql_xa_start.cc, Sql_cmd_xa_start::trans_xa_start; grammar sql_yacc.yy opt_join_or_resume) flips an IDLE branch with a matching xid back to ACTIVE — diverging from xa-statements.html, which says JOIN and RESUME « are recognized but have no effect ». The setup puts the branch in IDLE (START then END); run 1 proved this exact setup shape leaves SERVER_STATUS_IN_TRANS set (the XA PREPARE item below passed with openTransaction on it), hence openTransaction. Validate run5 accepted both positive probes; after any of them the branch, ACTIVE or IDLE, dies at the probe session's close, so no cleanup is needed. Rejection probe kept: `XA START 'cov_xa_resume' JOIN` — JOIN is a manual grammar alternative (sql_yacc.yy opt_join_or_resume), but the pinned engine refuses it unconditionally (« TODO: JOIN is not supported yet » → ER_XAER_INVAL, sql/xa/sql_xa_start.cc). That is a static unsupported-option rule, not mutable branch state; ADR 0072 Decision 5.5 excludes it from the positive target under ADR 0064 Decision 1.1 and keeps it as a rejection probe. Removed in the ADR 0053 Decision 1.4 audit: `XA START 'cov_xa_other' RESUME` — its refusal (ER_XAER_NOTA) depended on the existing branch's xid, i.e. mutable session state; it is part of the XA state machine (ADR 0072 Decision 5.3) and belongs to the MYS-02 replay/model tests, not catalog rejection coverage.",
-          openTransaction: true,
+          note: "RESUME is supported only from the IDLE state with the same xid: the mysql-server 8.4 source (sql/xa/sql_xa_start.cc, Sql_cmd_xa_start::trans_xa_start; grammar sql_yacc.yy opt_join_or_resume) flips an IDLE branch with a matching xid back to ACTIVE — diverging from xa-statements.html, which says JOIN and RESUME « are recognized but have no effect ». The setup puts the branch in IDLE (START then END); run 1 proved this exact setup shape leaves SERVER_STATUS_IN_TRANS set (the XA PREPARE item below passed with oneDocument on it), hence oneDocument. Validate run5 accepted both positive probes; after any of them the branch, ACTIVE or IDLE, dies at the probe session's close, so no cleanup is needed. Rejection probe kept: `XA START 'cov_xa_resume' JOIN` — JOIN is a manual grammar alternative (sql_yacc.yy opt_join_or_resume), but the pinned engine refuses it unconditionally (« TODO: JOIN is not supported yet » → ER_XAER_INVAL, sql/xa/sql_xa_start.cc). That is a static unsupported-option rule, not mutable branch state; ADR 0072 Decision 5.5 excludes it from the positive target under ADR 0064 Decision 1.1 and keeps it as a rejection probe. Removed in the ADR 0053 Decision 1.4 audit: `XA START 'cov_xa_other' RESUME` — its refusal (ER_XAER_NOTA) depended on the existing branch's xid, i.e. mutable session state; it is part of the XA state machine (ADR 0072 Decision 5.3) and belongs to the MYS-02 replay/model tests, not catalog rejection coverage.",
+          oneDocument: true,
           rejects: ["XA START 'cov_xa_resume' JOIN"],
           setup: "XA START 'cov_xa_resume';\nXA END 'cov_xa_resume';",
         },
       ),
       item("XA END xid [SUSPEND [FOR MIGRATE]]", doc("xa-statements"), ["XA END 'cov_xa_end'"], {
-        note: "Run 1 (the parent, pinned 8.4.13.1) accepted the plain probe and refused `XA END … SUSPEND` and `XA END … SUSPEND FOR MIGRATE` with XAER_INVAL even with the branch ACTIVE: the mysql-server 8.4 source (sql/xa/sql_xa_end.cc, Sql_cmd_xa_end::trans_xa_end) refuses any option unconditionally (« TODO: SUSPEND and FOR MIGRATE are not supported yet » → ER_XAER_INVAL) — diverging from xa-statements.html, which says SUSPEND [FOR MIGRATE] « is recognized but has no effect ». Rejection probes kept: those two forms — SUSPEND [FOR MIGRATE] is a manual grammar alternative (sql_yacc.yy opt_suspend), but the pinned engine refuses it unconditionally. That is a static unsupported-option rule, not mutable branch state; ADR 0072 Decision 5.5 excludes it from the positive target under ADR 0064 Decision 1.1 and keeps it as rejection coverage. The setup and openTransaction are unchanged from run 1 (the ACTIVE branch sets SERVER_STATUS_IN_TRANS) and the branch dies at the probe session's close. The keyword-order rejection probes (MSC-05) and FOR MIGRATE without SUSPEND were refused by run 1 and stay: they are properties of the statement text.",
-        openTransaction: true,
+        note: "Run 1 (the parent, pinned 8.4.13.1) accepted the plain probe and refused `XA END … SUSPEND` and `XA END … SUSPEND FOR MIGRATE` with XAER_INVAL even with the branch ACTIVE: the mysql-server 8.4 source (sql/xa/sql_xa_end.cc, Sql_cmd_xa_end::trans_xa_end) refuses any option unconditionally (« TODO: SUSPEND and FOR MIGRATE are not supported yet » → ER_XAER_INVAL) — diverging from xa-statements.html, which says SUSPEND [FOR MIGRATE] « is recognized but has no effect ». Rejection probes kept: those two forms — SUSPEND [FOR MIGRATE] is a manual grammar alternative (sql_yacc.yy opt_suspend), but the pinned engine refuses it unconditionally. That is a static unsupported-option rule, not mutable branch state; ADR 0072 Decision 5.5 excludes it from the positive target under ADR 0064 Decision 1.1 and keeps it as rejection coverage. The setup and oneDocument are unchanged from run 1 (the ACTIVE branch sets SERVER_STATUS_IN_TRANS) and the branch dies at the probe session's close. The keyword-order rejection probes (MSC-05) and FOR MIGRATE without SUSPEND were refused by run 1 and stay: they are properties of the statement text.",
+        oneDocument: true,
         rejects: [
           "XA END SUSPEND 'cov_xa_end'",
           "XA END 'cov_xa_end' FOR MIGRATE",
@@ -284,8 +284,8 @@ export const sessionSections: Section[] = [
         ],
         {
           cleanup: "XA ROLLBACK 'cov_xa_prepare';",
-          note: "A prepared branch survives its session — since 8.4 it is detached (xa_detach_on_prepare, ON by default) and can be rolled back by another connection (xa-states.html) — and the sweep compares XA RECOVER (mysql-state.ts), so cleanup rolls the branch back from the admin connection. All four probes spell the same xid value ('cov_xa_prepare', with the default bqual '' and formatID 1 made explicit, and the hex spelling), which is what XA ROLLBACK matches on (xa-statements.html: uniqueness is assessed on gtrid and bqual). The item carries no rejection probe: a failed probe would leave no prepared branch and the fixed cleanup text would then fail with error 1397, and no tolerant cleanup exists (XA statements are not permitted in stored programs, stored-program-restrictions.html). openTransaction marks the IDLE branch the setup leaves; whether SERVER_STATUS_IN_TRANS is still set after XA END is to confirm natively (MSC-02 confirmed the post-XA-START case only).",
-          openTransaction: true,
+          note: "A prepared branch survives its session — since 8.4 it is detached (xa_detach_on_prepare, ON by default) and can be rolled back by another connection (xa-states.html) — and the sweep compares XA RECOVER (mysql-state.ts), so cleanup rolls the branch back from the admin connection. All four probes spell the same xid value ('cov_xa_prepare', with the default bqual '' and formatID 1 made explicit, and the hex spelling), which is what XA ROLLBACK matches on (xa-statements.html: uniqueness is assessed on gtrid and bqual). The item carries no rejection probe: a failed probe would leave no prepared branch and the fixed cleanup text would then fail with error 1397, and no tolerant cleanup exists (XA statements are not permitted in stored programs, stored-program-restrictions.html). oneDocument marks the IDLE branch the setup leaves; whether SERVER_STATUS_IN_TRANS is still set after XA END is to confirm natively (MSC-02 confirmed the post-XA-START case only).",
+          oneDocument: true,
           setup: "XA START 'cov_xa_prepare';\nXA END 'cov_xa_prepare';",
         },
       ),
@@ -294,8 +294,8 @@ export const sessionSections: Section[] = [
         doc("xa-statements"),
         ["XA COMMIT 'cov_xa_commit1p' ONE PHASE"],
         {
-          note: "ONE PHASE prepares and commits an IDLE branch directly (xa-states.html), so nothing survives the probe and no cleanup is needed. Rejection probes: the XA keyword-order refusal demanded by MSC-05 (to validate natively) and an incomplete ONE PHASE. openTransaction as in the XA PREPARE item: the post-XA-END status flag is to confirm natively.",
-          openTransaction: true,
+          note: "ONE PHASE prepares and commits an IDLE branch directly (xa-states.html), so nothing survives the probe and no cleanup is needed. Rejection probes: the XA keyword-order refusal demanded by MSC-05 (to validate natively) and an incomplete ONE PHASE. oneDocument as in the XA PREPARE item: the post-XA-END status flag is to confirm natively.",
+          oneDocument: true,
           rejects: ["XA COMMIT ONE PHASE 'cov_xa_commit1p'", "XA COMMIT 'cov_xa_commit1p' ONE"],
           setup: "XA START 'cov_xa_commit1p';\nXA END 'cov_xa_commit1p';",
         },
@@ -305,7 +305,7 @@ export const sessionSections: Section[] = [
         doc("xa-statements"),
         ["XA COMMIT 'cov_xa_commit2p'"],
         {
-          note: "Two-phase commit of a PREPARED branch (xa-states.html); the probe terminates the branch, so nothing survives and no cleanup is needed. The item carries no rejection probe: a failed probe would leave the setup's prepared branch behind and fail the XA RECOVER sweep — the harness would report it as designed, but no catalog probe may depend on that. openTransaction is not set: since 8.4 a prepared branch is detached from the session (xa-states.html), which should clear SERVER_STATUS_IN_TRANS — to confirm natively (MSC-02 confirmed only the post-XA-START case).",
+          note: "Two-phase commit of a PREPARED branch (xa-states.html); the probe terminates the branch, so nothing survives and no cleanup is needed. The item carries no rejection probe: a failed probe would leave the setup's prepared branch behind and fail the XA RECOVER sweep — the harness would report it as designed, but no catalog probe may depend on that. oneDocument is not set: since 8.4 a prepared branch is detached from the session (xa-states.html), which should clear SERVER_STATUS_IN_TRANS — to confirm natively (MSC-02 confirmed only the post-XA-START case).",
           setup:
             "XA START 'cov_xa_commit2p';\nXA END 'cov_xa_commit2p';\nXA PREPARE 'cov_xa_commit2p';",
         },
@@ -315,8 +315,8 @@ export const sessionSections: Section[] = [
         doc("xa-statements"),
         ["XA ROLLBACK 'cov_xa_rb1p'"],
         {
-          note: "XA ROLLBACK terminates an IDLE branch directly (xa-states.html), so nothing survives and no cleanup is needed. openTransaction as in the XA PREPARE item (to confirm natively). The rejection probe is an invalid clause after the xid.",
-          openTransaction: true,
+          note: "XA ROLLBACK terminates an IDLE branch directly (xa-states.html), so nothing survives and no cleanup is needed. oneDocument as in the XA PREPARE item (to confirm natively). The rejection probe is an invalid clause after the xid.",
+          oneDocument: true,
           rejects: ["XA ROLLBACK 'cov_xa_rb1p' SUSPEND"],
           setup: "XA START 'cov_xa_rb1p';\nXA END 'cov_xa_rb1p';",
         },
@@ -326,7 +326,7 @@ export const sessionSections: Section[] = [
         doc("xa-statements"),
         ["XA ROLLBACK 'cov_xa_rb2p'"],
         {
-          note: "As for XA COMMIT xid of a PREPARED branch: the probe terminates the prepared branch, so no cleanup and no rejection probe (a failed probe would leak the setup's prepared branch into the XA RECOVER sweep), and openTransaction is not set because the prepared branch is detached — to confirm natively.",
+          note: "As for XA COMMIT xid of a PREPARED branch: the probe terminates the prepared branch, so no cleanup and no rejection probe (a failed probe would leak the setup's prepared branch into the XA RECOVER sweep), and oneDocument is not set because the prepared branch is detached — to confirm natively.",
           setup: "XA START 'cov_xa_rb2p';\nXA END 'cov_xa_rb2p';\nXA PREPARE 'cov_xa_rb2p';",
         },
       ),
@@ -357,7 +357,7 @@ export const sessionSections: Section[] = [
           "LOCK TABLES cov_lock_t READ, cov_lock_u WRITE",
         ],
         {
-          note: "lock_type is READ [LOCAL] | WRITE in the 8.4 Synopsis (lock-tables.html), and LOCK TABLE is a synonym of LOCK TABLES. The 8.4 Synopsis no longer lists [LOW_PRIORITY] WRITE, although ADR 0072 Decision 13.1 still does — the rejection probe marks the removal, to confirm natively on the pinned 8.4.13.1 server (a form the server runs after all joins the catalog, per the roadmap). Table locks are released at the probe session's close (lock-tables.html), so no cleanup is needed; LOCK TABLES commits an open transaction implicitly (implicit-commit.html), and none is open here, so openTransaction is not set.",
+          note: "lock_type is READ [LOCAL] | WRITE in the 8.4 Synopsis (lock-tables.html), and LOCK TABLE is a synonym of LOCK TABLES. The 8.4 Synopsis no longer lists [LOW_PRIORITY] WRITE, although ADR 0072 Decision 13.1 still does — the rejection probe marks the removal, to confirm natively on the pinned 8.4.13.1 server (a form the server runs after all joins the catalog, per the roadmap). Table locks are released at the probe session's close (lock-tables.html), so no cleanup is needed; LOCK TABLES commits an open transaction implicitly (implicit-commit.html), and none is open here, so oneDocument is not set.",
           rejects: [
             "LOCK TABLES cov_lock_t LOW_PRIORITY WRITE",
             "LOCK TABLES cov_lock_t",
@@ -367,7 +367,7 @@ export const sessionSections: Section[] = [
         },
       ),
       item("UNLOCK {TABLE | TABLES}", doc("lock-tables"), ["UNLOCK TABLES", "UNLOCK TABLE"], {
-        note: "UNLOCK TABLE is a synonym (lock-tables.html); the setup holds a read lock so the probe releases a real lock. Table locks do not open a transaction, so openTransaction is not set; the DO 0 the harness runs after the setup touches no table, which LOCK TABLES permits (lock-tables.html) — to confirm natively. Rejection probe: a missing TABLES keyword is a syntax error.",
+        note: "UNLOCK TABLE is a synonym (lock-tables.html); the setup holds a read lock so the probe releases a real lock. Table locks do not open a transaction, so oneDocument is not set; the DO 0 the harness runs after the setup touches no table, which LOCK TABLES permits (lock-tables.html) — to confirm natively. Rejection probe: a missing TABLES keyword is a syntax error.",
         rejects: ["UNLOCK cov_lock_t"],
         setup: "CREATE TABLE cov_lock_t (a INT);\nLOCK TABLES cov_lock_t READ;",
       }),

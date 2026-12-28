@@ -211,7 +211,10 @@ export const postgresqlTableConstraintMembers = ({
               `${yield* indexTerm.encode(element)} WITH ${yield* operatorRule.encode(element.operator)}`,
             );
           }
-          const method = value.method === undefined ? "" : ` USING ${value.method}`;
+          const method =
+            value.method === undefined
+              ? ""
+              : ` USING ${yield* names.columnId.encode(value.method)}`;
           const where =
             value.where === undefined
               ? ""

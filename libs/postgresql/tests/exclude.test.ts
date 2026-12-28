@@ -12,13 +12,14 @@ import type { Constraint, DatabaseSchema } from "@uncutsql/core";
 import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { tableConstraintNames } from "../src/migration/names.ts";
 import { trivia } from "../src/tokens.ts";
+import { parseWithRoles } from "./declared-roles.ts";
 import { script, upMigration } from "./workflow.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const modelOf = (sql: string): DatabaseSchema => {
@@ -108,7 +109,6 @@ test("the clauses keep PostgreSQL's order and refuse what its grammar refuses", 
     "CREATE TABLE t (a integer, EXCLUDE (a WITH =) WHERE a > 0)",
     "CREATE TABLE t (a integer, EXCLUDE (a WITH =) WHERE (a > 0) INCLUDE (a))",
     "CREATE TABLE t (a integer, EXCLUDE (a WITH =) WITH (fillfactor = 70) INCLUDE (a))",
-    "CREATE TABLE t (a integer, EXCLUDE USING nope (a WITH =))",
     "CREATE TABLE t (a integer, EXCLUDE (a WITH =) NOT VALID)",
     "CREATE TABLE t (a integer EXCLUDE (a WITH =))",
   ]) {

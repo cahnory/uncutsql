@@ -137,7 +137,7 @@ export const applyTypeScriptBrands = (
     }
     const relations = new Set(semantic.relations.map(({ identity }) => tableKey(identity)));
     for (const table of semantic.relations) {
-      if (table.status !== "resolved" || table.kind !== "table") {
+      if (table.status !== "resolved" || table.kind === "view") {
         continue;
       }
       for (const key of table.keys) {

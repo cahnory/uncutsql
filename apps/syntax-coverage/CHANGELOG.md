@@ -1,5 +1,49 @@
 # @uncutsql/syntax-coverage
 
+## 0.0.10
+
+### Patch Changes
+
+- Updated dependencies [70e063e]
+- Updated dependencies [70e063e]
+  - @uncutsql/postgresql-driver@0.14.0
+  - @uncutsql/postgresql@0.17.0
+
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies [2dc007d]
+- Updated dependencies [2dc007d]
+- Updated dependencies [2dc007d]
+- Updated dependencies [2dc007d]
+  - @uncutsql/sqlite@0.14.1
+  - @uncutsql/core@0.21.0
+  - @uncutsql/postgresql-driver@0.13.0
+  - @uncutsql/postgresql@0.16.0
+
+## 0.0.8
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+  - @uncutsql/sqlite@0.14.0
+  - @uncutsql/core@0.20.0
+  - @uncutsql/postgresql@0.15.0
+
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+- Updated dependencies [5311ad9]
+- Updated dependencies [5311ad9]
+  - @uncutsql/sqlite@0.13.0
+  - @uncutsql/core@0.19.0
+  - @uncutsql/postgresql@0.14.0
+
 ## 0.0.6
 
 ### Patch Changes

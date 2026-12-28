@@ -3,7 +3,7 @@
 > Maintainer notes: implementation details, contracts, tests and roadmap.
 > For installation and usage, see the [README](README.md).
 
-The named `generator` export accepts version 3 of the `@uncutsql/typescript`
+The named `generator` export accepts version 5 of the `@uncutsql/typescript`
 application contract. It returns one type-only artifact, `database.ts` by
 default. Set `options.fileName` to a relative path such as `types/db.ts` to
 choose its destination under the configured output directory. The generator

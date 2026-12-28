@@ -116,15 +116,15 @@ test("diagnostics of combined documents carry the document and the statement in 
 test("a failed statement applies nothing and silences later errors on what it names", () => {
   assert.deepEqual(
     located(
-      diagnosticsOf(`CREATE VIRTUAL TABLE t USING fts5(a);
+      diagnosticsOf(`CREATE TABLE s (a); CREATE TABLE t AS SELECT rowid FROM s;
         CREATE INDEX i ON t (a);
         CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; END;
         CREATE INDEX j ON missing (a);
         CREATE INDEX k ON missing (a);`),
     ),
     [
-      { code: "NotModelledYet", document: undefined, statement: 0 },
-      { code: "UndeclaredTable", document: undefined, statement: 3 },
+      { code: "NotModelledYet", document: undefined, statement: 1 },
+      { code: "UndeclaredTable", document: undefined, statement: 4 },
     ],
   );
   // The duplicate does not replace the first table, so its index still applies.

@@ -1,0 +1,5 @@
+{
+  "public.person": { "action": "rename", "target": "people" },
+  "public.person.first": { "action": "rename", "target": "given" },
+  "public.person.last": { "action": "rename", "target": "family" }
+}

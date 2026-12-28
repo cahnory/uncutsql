@@ -6,12 +6,20 @@ import {
   enumObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
   functionLabel,
   NotModelledYet,
+  operatorFamilyLabel,
+  operatorLabel,
+  publicationMemberLabel,
+  publicationMemberObjects,
   SchemaDiffError,
   schemaValueEqual,
+  securityLabelObjects,
   tableKey,
+  textSearchLabel,
   validateDatabase,
+  virtualTableObjects,
 } from "@uncutsql/core";
 import type {
   DatabaseExternals,
@@ -84,6 +92,7 @@ import type { ModelProfile, ModelRules } from "./model/profile.ts";
 import { renameReferences, renameTableModel } from "./model/renames.ts";
 import { tableModel, tableSyntax } from "./model/tables.ts";
 import { queryRelations, viewModel, viewsInDependencyOrder, viewSyntax } from "./model/views.ts";
+import { virtualTablesUnsupported } from "./model/virtual-tables.ts";
 
 type Side = DiffDiagnostic["side"];
 
@@ -2367,6 +2376,10 @@ const fromSchema = (
     if (!Array.isArray(model.tables)) {
       return yield* refuse("Database model contains malformed tables");
     }
+    const virtualTables = virtualTableObjects(model);
+    if (virtualTables.length) {
+      return yield* refuse(virtualTablesUnsupported(virtualTables, rules.subsetName));
+    }
     // The defensive shape gate runs before every core traversal below, none of which may defect
     // on a JSON-restored model's externals (MYF-03 S3 review).
     yield* checkExternalShape(model);
@@ -2418,6 +2431,197 @@ const fromSchema = (
           .map(
             (item) =>
               `UnsupportedComment: ${item.label}: comments are not supported in ${rules.subsetName} yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0061 Decision 2.1: event triggers are refused by name, never written without them.
+    if (model.eventTriggers?.length) {
+      return yield* refuse(
+        model.eventTriggers
+          .map(
+            (item) =>
+              `Event trigger ${item.name} cannot be written: the ${rules.subsetName} subset has no event triggers`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: languages, transforms, access methods and conversions are refused by name.
+    if (model.languages?.length) {
+      return yield* refuse(
+        model.languages
+          .map(
+            (item) =>
+              `Language ${item.name} cannot be written: the ${rules.subsetName} subset has no procedural languages`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.transforms?.length) {
+      return yield* refuse(
+        model.transforms
+          .map(
+            (item) =>
+              `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the ${rules.subsetName} subset has no transforms`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.accessMethods?.length) {
+      return yield* refuse(
+        model.accessMethods
+          .map(
+            (item) =>
+              `Access method ${item.name} cannot be written: the ${rules.subsetName} subset has no access methods`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.conversions?.length) {
+      return yield* refuse(
+        model.conversions
+          .map(
+            (item) =>
+              `Conversion ${item.name} cannot be written: the ${rules.subsetName} subset has no conversions`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.privileges?.length) {
+      return yield* refuse(`Database model declares privileges unsupported by ${rules.subsetName}`);
+    }
+    if (model.defaultPrivileges?.length) {
+      return yield* refuse(
+        `Database model declares default privileges unsupported by ${rules.subsetName}`,
+      );
+    }
+    // ADR 0073 Decision 13.6: security labels are refused by their object.
+    const labels = securityLabelObjects([model]);
+    if (labels.length) {
+      return yield* refuse(
+        labels
+          .map(
+            (item) =>
+              `Security label on ${item.description} cannot be written: the ${rules.subsetName} subset has no security labels yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: publications and subscriptions are refused by name.
+    if (model.publications?.length) {
+      return yield* refuse(
+        model.publications
+          .map(
+            (item) =>
+              `Publication ${item.name} cannot be written: the ${rules.subsetName} subset has no publications yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    const members = publicationMemberObjects([model]);
+    if (members.length) {
+      return yield* refuse(
+        members
+          .map(
+            (item) =>
+              `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the ${rules.subsetName} subset has no publications yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.subscriptions?.length) {
+      return yield* refuse(
+        model.subscriptions
+          .map(
+            (item) =>
+              `Subscription ${item.name} cannot be written: the ${rules.subsetName} subset has no subscriptions yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: operators and casts are refused by name.
+    if (model.operators?.length) {
+      return yield* refuse(
+        model.operators
+          .map(
+            (item) =>
+              `Operator ${operatorLabel(item)} cannot be written: the ${rules.subsetName} subset has no operators`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.casts?.length) {
+      return yield* refuse(
+        model.casts
+          .map(
+            (item) =>
+              `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the ${rules.subsetName} subset has no casts`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: operator families are refused by name.
+    if (model.operatorFamilies?.length) {
+      return yield* refuse(
+        model.operatorFamilies
+          .map(
+            (item) =>
+              `Operator family ${operatorFamilyLabel(item)} cannot be written: the ${rules.subsetName} subset has no operator families`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: foreign data is refused by name.
+    if (model.foreignData?.length) {
+      return yield* refuse(
+        model.foreignData
+          .map(
+            (item) =>
+              `${foreignDataLabel(item)} cannot be written: the ${rules.subsetName} subset has no foreign data yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: text search objects are refused by name.
+    if (model.textSearch?.length) {
+      return yield* refuse(
+        model.textSearch
+          .map(
+            (item) =>
+              `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the ${rules.subsetName} subset has no text search objects yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0061 Decision 2.1: rules are refused by name, never written without them.
+    if (model.rules?.length) {
+      return yield* refuse(
+        model.rules
+          .map(
+            (item) =>
+              `Rule ${item.name} on ${item.target.name} cannot be written: the ${rules.subsetName} subset has no rules`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0061 Decision 2.1: policies are refused by name, never written without them.
+    if (model.policies?.length) {
+      return yield* refuse(
+        model.policies
+          .map(
+            (item) =>
+              `Policy ${item.name} on ${item.target.name} cannot be written: the ${rules.subsetName} subset has no policies`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0061 Decision 14: extended statistics are refused by name, never written without them.
+    if (model.statistics?.length) {
+      return yield* refuse(
+        model.statistics
+          .map(
+            (item) =>
+              `Statistics ${item.name} on ${item.target.name} cannot be written: the ${rules.subsetName} subset has no extended statistics`,
           )
           .join("; "),
       );

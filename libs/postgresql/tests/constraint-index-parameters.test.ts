@@ -11,12 +11,13 @@ import type { Constraint, DatabaseSchema } from "@uncutsql/core";
 
 import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const modelOf = (sql: string): DatabaseSchema => {

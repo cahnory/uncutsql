@@ -14,7 +14,12 @@ import {
 } from "@uncutsql/postgresql-driver";
 import type { PostgresSession } from "@uncutsql/postgresql-driver";
 
-import { setUpSteps, withMigrationLock } from "../src/connection.ts";
+import {
+  createClient,
+  setUpSteps,
+  verifyReplicationRole,
+  withMigrationLock,
+} from "../src/connection.ts";
 
 const parse = (target: string) => Effect.runSync(parseTarget(target));
 const refusal = (target: string) => Effect.runSync(Effect.flip(parseTarget(target))).message;
@@ -270,4 +275,52 @@ test("session errors redact the target password", async () => {
   const error = await Effect.runPromise(Effect.flip(setUpTransaction(failing, target)));
   assert.doesNotMatch(error.message, /hunter2/);
   assert.match(error.message, /postgres:\/\/app:\*\*\*@localhost\/shop lost \(\*\*\*\)/);
+});
+
+const driverOptions =
+  "-c search_path=public -c standard_conforming_strings=on -c client_encoding=UTF8 -c row_security=on -c default_tablespace= -c default_table_access_method=heap";
+
+const startupOptions = (target: string) =>
+  (createClient(target) as unknown as { connectionParameters: { options: string } })
+    .connectionParameters.options;
+
+test("the startup options are the user's followed by the driver's", () => {
+  const ambient = process.env["PGOPTIONS"];
+  const plain = "postgres://app@localhost/shop";
+  const withOptions = `${plain}?options=-c%20lock_timeout%3D1s`;
+  try {
+    delete process.env["PGOPTIONS"];
+    assert.equal(startupOptions(plain), driverOptions);
+    assert.equal(startupOptions(withOptions), `-c lock_timeout=1s ${driverOptions}`);
+    process.env["PGOPTIONS"] = "-c statement_timeout=2s";
+    assert.equal(startupOptions(plain), `-c statement_timeout=2s ${driverOptions}`);
+    assert.equal(startupOptions(withOptions), `-c lock_timeout=1s ${driverOptions}`);
+  } finally {
+    if (ambient === undefined) {
+      delete process.env["PGOPTIONS"];
+    } else {
+      process.env["PGOPTIONS"] = ambient;
+    }
+  }
+});
+
+test("only a session_replication_role of origin is accepted", async () => {
+  const session = (role: string): PostgresSession => ({
+    query: async () => ({ rows: [{ session_replication_role: role }] }),
+  });
+  await Effect.runPromise(verifyReplicationRole(session("origin")));
+  for (const role of ["replica", "local"]) {
+    const error = await Effect.runPromise(Effect.flip(verifyReplicationRole(session(role))));
+    assert.ok(error.message.startsWith(`session_replication_role is "${role}", not "origin"`));
+    assert.match(error.message, /ALTER ROLE … RESET session_replication_role/);
+    assert.match(error.message, /ALTER DATABASE … RESET session_replication_role/);
+  }
+  const failing: PostgresSession = {
+    query: async () => {
+      throw new Error("lost postgres://app:hunter2@localhost/shop (hunter2)");
+    },
+  };
+  const target = parse("postgres://app:hunter2@localhost/shop");
+  const error = await Effect.runPromise(Effect.flip(verifyReplicationRole(failing, target)));
+  assert.doesNotMatch(error.message, /hunter2/);
 });

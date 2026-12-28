@@ -6,11 +6,19 @@ import {
   enumObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
   functionLabel,
+  operatorFamilyLabel,
+  operatorLabel,
+  publicationMemberLabel,
+  publicationMemberObjects,
   SchemaDiffError,
   schemaValueEqual,
+  securityLabelObjects,
   tableKey,
+  textSearchLabel,
   validateDatabase,
+  virtualTableObjects,
 } from "@uncutsql/core";
 import type {
   DatabaseColumn,
@@ -18,6 +26,7 @@ import type {
   DatabaseSchema,
   DatabaseTable,
   DatabaseView,
+  DatabaseVirtualTable,
   DataStatementUse,
   DiffDiagnostic,
   SchemaValue,
@@ -980,6 +989,15 @@ export const toDatabaseSchema = (
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
+/** The refusal of a model with virtual tables (ADR 0077 Decision 6.1), also given by the lowering. */
+export const virtualTablesUnsupported = (items: readonly DatabaseVirtualTable[]): string =>
+  items
+    .map(
+      (item) =>
+        `Virtual table ${item.name} cannot be written: the DuckDB subset has no virtual tables`,
+    )
+    .join("; ");
+
 /**
  * Whether two models are equal, namespaces as a set, tables in order and views by identity, since
  * they are written in dependency order.
@@ -1044,6 +1062,10 @@ export const fromDatabaseSchema = (
     if (model.views !== undefined && !Array.isArray(model.views)) {
       return yield* refuse("Database model contains malformed views");
     }
+    const virtualTables = virtualTableObjects(model);
+    if (virtualTables.length) {
+      return yield* refuse(virtualTablesUnsupported(virtualTables));
+    }
     // ADR 0022: sequences are refused by name, never written without them.
     if (model.sequences?.length) {
       return yield* refuse(
@@ -1087,6 +1109,195 @@ export const fromDatabaseSchema = (
         comments
           .map(
             (item) => `UnsupportedComment: ${item.label}: comments are not supported in DuckDB yet`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0061 Decision 2.1: event triggers are refused by name, never written without them.
+    if (model.eventTriggers?.length) {
+      return yield* refuse(
+        model.eventTriggers
+          .map(
+            (item) =>
+              `Event trigger ${item.name} cannot be written: the DuckDB subset has no event triggers`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: languages, transforms, access methods and conversions are refused by name.
+    if (model.languages?.length) {
+      return yield* refuse(
+        model.languages
+          .map(
+            (item) =>
+              `Language ${item.name} cannot be written: the DuckDB subset has no procedural languages`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.transforms?.length) {
+      return yield* refuse(
+        model.transforms
+          .map(
+            (item) =>
+              `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the DuckDB subset has no transforms`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.accessMethods?.length) {
+      return yield* refuse(
+        model.accessMethods
+          .map(
+            (item) =>
+              `Access method ${item.name} cannot be written: the DuckDB subset has no access methods`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.conversions?.length) {
+      return yield* refuse(
+        model.conversions
+          .map(
+            (item) =>
+              `Conversion ${item.name} cannot be written: the DuckDB subset has no conversions`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.privileges?.length) {
+      return yield* refuse("Database model declares privileges unsupported by DuckDB");
+    }
+    if (model.defaultPrivileges?.length) {
+      return yield* refuse("Database model declares default privileges unsupported by DuckDB");
+    }
+    // ADR 0073 Decision 13.6: security labels are refused by their object.
+    const labels = securityLabelObjects([model]);
+    if (labels.length) {
+      return yield* refuse(
+        labels
+          .map(
+            (item) =>
+              `Security label on ${item.description} cannot be written: the DuckDB subset has no security labels yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: publications and subscriptions are refused by name.
+    if (model.publications?.length) {
+      return yield* refuse(
+        model.publications
+          .map(
+            (item) =>
+              `Publication ${item.name} cannot be written: the DuckDB subset has no publications yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    const members = publicationMemberObjects([model]);
+    if (members.length) {
+      return yield* refuse(
+        members
+          .map(
+            (item) =>
+              `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the DuckDB subset has no publications yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.subscriptions?.length) {
+      return yield* refuse(
+        model.subscriptions
+          .map(
+            (item) =>
+              `Subscription ${item.name} cannot be written: the DuckDB subset has no subscriptions yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: operators and casts are refused by name.
+    if (model.operators?.length) {
+      return yield* refuse(
+        model.operators
+          .map(
+            (item) =>
+              `Operator ${operatorLabel(item)} cannot be written: the DuckDB subset has no operators`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.casts?.length) {
+      return yield* refuse(
+        model.casts
+          .map(
+            (item) =>
+              `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the DuckDB subset has no casts`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: operator families are refused by name.
+    if (model.operatorFamilies?.length) {
+      return yield* refuse(
+        model.operatorFamilies
+          .map(
+            (item) =>
+              `Operator family ${operatorFamilyLabel(item)} cannot be written: the DuckDB subset has no operator families`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: foreign data is refused by name.
+    if (model.foreignData?.length) {
+      return yield* refuse(
+        model.foreignData
+          .map(
+            (item) =>
+              `${foreignDataLabel(item)} cannot be written: the DuckDB subset has no foreign data yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: text search objects are refused by name.
+    if (model.textSearch?.length) {
+      return yield* refuse(
+        model.textSearch
+          .map(
+            (item) =>
+              `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the DuckDB subset has no text search objects yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0061 Decision 2.1: rules are refused by name, never written without them.
+    if (model.rules?.length) {
+      return yield* refuse(
+        model.rules
+          .map(
+            (item) =>
+              `Rule ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no rules`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0061 Decision 2.1: policies are refused by name, never written without them.
+    if (model.policies?.length) {
+      return yield* refuse(
+        model.policies
+          .map(
+            (item) =>
+              `Policy ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no policies`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0061 Decision 14: extended statistics are refused by name, never written without them.
+    if (model.statistics?.length) {
+      return yield* refuse(
+        model.statistics
+          .map(
+            (item) =>
+              `Statistics ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no extended statistics`,
           )
           .join("; "),
       );

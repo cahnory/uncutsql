@@ -19,12 +19,36 @@ import type {
 import type {
   AllColumns,
   AlterCollation,
+  AlterConversion,
+  AlterDatabaseStatement,
+  AlterDefaultPrivileges,
   AlterDomain,
-  AlterExtensionUpdate,
+  AlterEventTrigger,
+  AlterExtension,
+  AlterForeignDataWrapperStatement,
+  AlterFunctionStatement,
   AlterIndexStatement,
+  AlterLanguage,
+  AlterLargeObject,
+  AlterMaterializedViewStatement,
+  AlterOperator,
+  AlterOperatorClass,
+  AlterPolicyChange,
+  AlterPolicyRename,
+  AlterPublication,
+  AlterRoleStatement,
+  AlterRuleRename,
+  AlterSchema,
   AlterSequence,
+  AlterServerStatement,
+  AlterStatistics,
+  AlterSubscription,
+  AlterSystem,
   AlterTable,
   AlterTableMoveAll,
+  AlterTablespaceStatement,
+  AlterTextSearch,
+  AlterTrigger,
   AlterTypeAddValue,
   AlterTypeAttributes,
   AlterTypeOwner,
@@ -33,66 +57,152 @@ import type {
   AlterTypeRenameValue,
   AlterTypeSet,
   AlterTypeSetSchema,
+  AlterUserMapping,
+  AlterView,
+  Analyze,
   Begin,
+  Call,
+  Checkpoint,
+  CloseStatement,
+  Cluster,
   ColumnConstraint,
   ColumnDefinition,
   ColumnOptions,
   CommentOn,
-  Commit,
+  CommitStatement,
   CompoundSelect,
+  CopyStatement,
+  CreateAccessMethod,
+  CreateAggregate,
   CreateBaseType,
+  CreateCast,
   CreateCollationStatement,
   CreateCompositeType,
+  CreateConversion,
+  CreateDatabase,
   CreateDomain,
   CreateEnumType,
+  CreateEventTrigger,
   CreateExtension,
+  CreateForeignDataWrapper,
+  CreateForeignTable,
   CreateFunction,
   CreateIndex,
+  CreateLanguage,
+  CreateOperator,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  CreatePolicy,
+  CreatePublication,
   CreateRangeType,
+  CreateRole,
+  CreateRule,
   CreateSchema,
   CreateSequence,
+  CreateServer,
   CreateShellType,
+  CreateStatistics,
+  CreateSubscription,
   CreateTable,
   CreateTableAs,
+  CreateTablespace,
   CreateTemporaryTable,
+  CreateTextSearch,
+  CreateTransform,
   CreateTrigger,
+  CreateUserMapping,
   CreateView,
+  DeallocateStatement,
+  DeclareCursor,
+  DeclareExternalDatabase,
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalRole,
+  DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
   Delete,
   DerivedTable,
+  Discard,
+  Do,
+  DropAccessMethod,
+  DropCast,
   DropCollation,
+  DropConversion,
+  DropDatabase,
   DropDomain,
+  DropEventTrigger,
   DropExtension,
+  DropForeignDataWrapper,
+  DropForeignTable,
   DropFunction,
   DropIndex,
+  DropLanguage,
+  DropOperator,
+  DropOperatorClass,
+  DropOwned,
+  DropPolicy,
+  DropPublication,
+  DropRole,
+  DropRule,
   DropSchema,
   DropSequence,
+  DropServer,
+  DropStatistics,
+  DropSubscription,
   DropTable,
+  DropTablespace,
+  DropTextSearch,
+  DropTransform,
   DropTrigger,
   DropType,
+  DropUserMapping,
   DropView,
+  Execute,
+  Explain,
   Expression,
   ExpressionColumn,
+  Fetch,
   FromItem,
   FromList,
+  GrantPrivileges,
+  GrantRole,
+  ImportForeignSchema,
   Insert,
   Join,
   JsonTable,
+  Listen,
+  Load,
   LockTable,
   Merge,
+  Notify,
   PostgresqlColumnConstraintMembers,
   PostgresqlStatementMembers,
   PostgresqlTableConstraintMembers,
   Prepare,
+  PrepareTransaction,
   Query,
   QueryBody,
   QueryStatement,
+  ReassignOwned,
+  RefreshMaterializedView,
+  Reindex,
+  Release,
+  ResetSettingStatement,
   ResultColumn,
+  RevokePrivileges,
+  RevokeRole,
+  RollbackStatement,
+  Savepoint,
+  SecurityLabel,
   SelectCore,
   SequencePositionCopy,
+  SetSettingStatement,
+  SetTransactionStatement,
+  ShowSettingStatement,
   Statement,
   StatementMember,
   TableBody,
@@ -103,7 +213,9 @@ import type {
   TableLike,
   TableReference,
   Truncate,
+  Unlisten,
   Update,
+  Vacuum,
   ValuesBody,
   XmlTable,
 } from "../src/index.ts";
@@ -138,10 +250,67 @@ assertType<Equal<CreateView["query"], Query>>();
 assertType<
   Equal<
     Statement,
+    | AlterFunctionStatement
     | AlterIndexStatement
+    | AlterForeignDataWrapperStatement
+    | AlterLanguage
+    | AlterServerStatement
+    | AlterUserMapping
+    | AlterRoleStatement
+    | GrantRole
+    | RevokeRole
+    | GrantPrivileges
+    | RevokePrivileges
+    | CreateDatabase
+    | AlterDatabaseStatement
+    | DropDatabase
+    | CreateTablespace
+    | AlterTablespaceStatement
+    | DropTablespace
+    | AlterDefaultPrivileges
+    | AlterSystem
+    | AlterLargeObject
+    | ReassignOwned
+    | DropOwned
+    | SetSettingStatement
+    | ResetSettingStatement
+    | ShowSettingStatement
+    | Execute
+    | DeallocateStatement
+    | DeclareCursor
+    | Fetch
+    | CloseStatement
+    | Analyze
+    | Checkpoint
+    | Cluster
+    | Discard
+    | Do
+    | Call
+    | Explain
+    | Listen
+    | Load
+    | Notify
+    | Reindex
+    | Unlisten
+    | Vacuum
+    | CopyStatement
+    | CreateRole
+    | DropRole
+    | AlterMaterializedViewStatement
+    | AlterSchema
     | AlterSequence
+    | AlterView
     | AlterTable
     | AlterTableMoveAll
+    | AlterEventTrigger
+    | AlterPolicyChange
+    | AlterPolicyRename
+    | AlterPublication
+    | AlterSubscription
+    | AlterStatistics
+    | AlterRuleRename
+    | AlterTextSearch
+    | AlterTrigger
     | AlterTypeAddValue
     | AlterTypeAttributes
     | AlterTypeOwner
@@ -151,6 +320,7 @@ assertType<
     | AlterTypeSet
     | AlterTypeSetSchema
     | CommentOn
+    | SecurityLabel
     | SequencePositionCopy
     | Merge
     | AlterCollation
@@ -165,21 +335,69 @@ assertType<
     | CreateRangeType
     | CreateShellType
     | CreateExtension
+    | CreateAggregate
     | CreateFunction
     | CreateIndex
     | CreateSchema
     | CreateSequence
     | CreateTable
+    | CreateEventTrigger
+    | CreateForeignDataWrapper
+    | CreateForeignTable
+    | CreateLanguage
+    | CreateServer
+    | CreateUserMapping
+    | CreateAccessMethod
+    | DropAccessMethod
+    | CreateTextSearch
+    | CreateTransform
+    | DropTextSearch
+    | DropTransform
+    | AlterConversion
+    | AlterOperator
+    | AlterOperatorClass
+    | CreateCast
+    | DropCast
+    | CreateConversion
+    | CreateOperator
+    | CreateOperatorClass
+    | CreateOperatorFamily
+    | DropConversion
+    | DropOperator
+    | DropOperatorClass
+    | CreatePolicy
+    | CreatePublication
+    | CreateSubscription
+    | CreateStatistics
+    | CreateRule
     | CreateTrigger
     | CreateView
     | DeclareExternalExtension
+    | DeclareExternalForeignDataWrapper
+    | DeclareExternalDatabase
+    | DeclareExternalPublication
+    | DeclareExternalRole
+    | DeclareExternalTablespace
+    | DeclareExternalServer
     | DeclareExternalFunction
     | DeclareExternalTable
     | DeclareExternalType
-    | AlterExtensionUpdate
+    | AlterExtension
+    | DropEventTrigger
+    | DropForeignDataWrapper
+    | DropForeignTable
+    | ImportForeignSchema
+    | DropLanguage
+    | DropServer
+    | DropUserMapping
     | DropExtension
     | DropFunction
     | DropIndex
+    | DropPolicy
+    | DropPublication
+    | DropSubscription
+    | DropStatistics
+    | DropRule
     | DropSchema
     | DropSequence
     | DropTable
@@ -187,14 +405,20 @@ assertType<
     | DropType
     | DropView
     | Begin
-    | Commit
+    | CommitStatement
     | CreateTemporaryTable
     | CreateTableAs
     | Delete
     | Insert
     | LockTable
     | Prepare
+    | PrepareTransaction
+    | Release
+    | RollbackStatement
+    | Savepoint
+    | SetTransactionStatement
     | QueryStatement
+    | RefreshMaterializedView
     | Truncate
     | Update
   >

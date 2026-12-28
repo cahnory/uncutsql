@@ -28,6 +28,13 @@ export interface Refusal {
 export interface TypingStructure {
   readonly catalog: Catalog;
   readonly table: (schema: string, name: string) => { readonly statement: CreateTable } | undefined;
+  /** The columns of a virtual table with the types its module reports, when known. */
+  readonly virtual: (
+    schema: string,
+    name: string,
+  ) =>
+    | readonly { readonly hidden: boolean; readonly name: string; readonly type: string }[]
+    | undefined;
 }
 
 /** The affinity of an expression; `undefined` is none, and BLOB, which SQLite declares as none. */
@@ -35,6 +42,8 @@ type Typed = "integer" | "numeric" | "real" | "text" | undefined;
 
 interface Column {
   readonly affinity: Typed;
+  /** A hidden column of a virtual table, which only its name reaches. */
+  readonly hidden?: true;
   readonly name: string;
 }
 
@@ -192,7 +201,11 @@ const columnsOf = (query: Query, structure: TypingStructure) => {
       if (isRefusal(columns)) {
         return columns;
       }
-      lists.push(...columns.filter((column) => !source.merged?.has(foldIdentifier(column.name))));
+      lists.push(
+        ...columns.filter(
+          (column) => !column.hidden && !source.merged?.has(foldIdentifier(column.name)),
+        ),
+      );
     }
     return lists;
   };
@@ -220,7 +233,7 @@ const columnsOf = (query: Query, structure: TypingStructure) => {
         if (isRefusal(columns)) {
           return columns;
         }
-        lists.push(...columns);
+        lists.push(...columns.filter((column) => !column.hidden));
       }
       return lists;
     }
@@ -450,17 +463,21 @@ const columnsOf = (query: Query, structure: TypingStructure) => {
     }
     const { name, schema } = item.table;
     const folded = foldIdentifier(name);
-    if (item.arguments !== undefined) {
-      return refuse(`the columns of the table-valued function ${name}`);
-    }
     const cte = schema === undefined ? env.ctes.get(folded) : undefined;
     if (cte !== undefined) {
       return [{ columns: cte, name: alias ?? folded }];
     }
-    const found = structure.catalog.relation(
-      folded,
-      schema === undefined ? env.home : foldIdentifier(schema),
-    );
+    const found =
+      cte === undefined
+        ? structure.catalog.relation(
+            folded,
+            schema === undefined ? env.home : foldIdentifier(schema),
+          )
+        : undefined;
+    // `t(…)` over a virtual table reads it; over anything else it is a table-valued function.
+    if (item.arguments !== undefined && found?.kind !== "virtual") {
+      return refuse(`the columns of the table-valued function ${name}`);
+    }
     if (found === undefined) {
       return refuse(`the columns of ${name} (not declared)`);
     }
@@ -468,6 +485,20 @@ const columnsOf = (query: Query, structure: TypingStructure) => {
       name: alias ?? folded,
       ...(alias === undefined ? { schema: found.schema } : {}),
     };
+    const virtual = found.kind === "virtual" ? structure.virtual(found.schema, folded) : undefined;
+    if (virtual) {
+      const columns = virtual.map(({ hidden, name: column, type }) => ({
+        // SQLite gives a hidden column without a type a numeric affinity.
+        affinity: affinityOfType(type || (hidden ? "NUMERIC" : ""), false),
+        name: column,
+        ...(hidden ? { hidden } : {}),
+      }));
+      return [{ ...base, columns: () => columns }];
+    }
+    if (found.kind === "opaque" || found.kind === "virtual" || found.kind === "shadow") {
+      // Refused only when a column name or type is needed.
+      return [{ ...base, columns: () => refuse(`the columns of ${name} (not known)`) }];
+    }
     if (found.kind === "view") {
       const { view } = found;
       return [

@@ -63,6 +63,23 @@ const orPropagate = <E extends Error>(
 ): Effect.Effect<ProbeReplay, E> =>
   failure instanceof SchemaDiffError ? Effect.succeed(outcome(failure)) : Effect.fail(failure);
 
+/** The outcome of a replayed combined document: its probe flows, or its replay failure. */
+const probeOutcome = <E extends Error>(
+  replayed: Result.Result<readonly StatementFlow[], E>,
+): Effect.Effect<ProbeReplay, E> =>
+  Result.isFailure(replayed)
+    ? orPropagate(replayed.failure, split)
+    : Effect.succeed<ProbeReplay>({
+        _tag: "Replayed",
+        diagnostics: [],
+        flows: replayed.success.filter((flow) => (flow.document ?? 0) === 1),
+      });
+
+const unparsedProbe = (failure: Error): ProbeReplay => ({
+  _tag: "ProbeUnparsed",
+  message: failure.message,
+});
+
 /**
  * Replays `probe` after `setup` as the CLI replays a chain: the setup is schema document 0, the
  * probe migration document 1, data statements lowered to flows (ADR 0055 Decision 2). An empty
@@ -83,7 +100,7 @@ export const replayProbe = <Ast, Plan, E extends Error, R>(
     }
     const probeAst = yield* Effect.result(dialect.parse(probe));
     if (Result.isFailure(probeAst)) {
-      return { _tag: "ProbeUnparsed", message: probeAst.failure.message } as const;
+      return unparsedProbe(probeAst.failure);
     }
     if (!dialect.combineSchemas) {
       return yield* Effect.fail(
@@ -102,7 +119,7 @@ export const replayProbe = <Ast, Plan, E extends Error, R>(
       }
       const together = yield* Effect.result(dialect.parse(`${setup}\n${probe}`));
       if (Result.isFailure(together)) {
-        return { _tag: "ProbeUnparsed", message: together.failure.message } as const;
+        return unparsedProbe(together.failure);
       }
       const whole = yield* replayAst(dialect, dialect.combineSchemas([together.success]));
       if (Result.isFailure(whole)) {
@@ -124,13 +141,45 @@ export const replayProbe = <Ast, Plan, E extends Error, R>(
       } as const;
     }
     const combined = dialect.combineSchemas([setupAst.success, probeAst.success]);
-    const replayed = yield* replayAst(dialect, combined);
-    if (Result.isFailure(replayed)) {
-      return yield* orPropagate(replayed.failure, split);
-    }
-    return {
-      _tag: "Replayed",
-      diagnostics: [],
-      flows: replayed.success.filter((flow) => (flow.document ?? 0) === 1),
-    } as const;
+    return yield* probeOutcome(yield* replayAst(dialect, combined));
   });
+
+/**
+ * `replayProbe` for many probes of one setup: `(probe)` gives what `replayProbe(dialect, setup,
+ * probe, options)` gives. The setup is parsed once and replayed once through `dialect.replayAfter`
+ * (ADR 0061 Decision 16), then each probe replays on top of it. Without `replayAfter`,
+ * `combineSchemas`, or with `oneDocument`, each probe is `replayProbe`.
+ */
+export const replayProbesAfter = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+  setup: string,
+  options?: { readonly oneDocument?: boolean },
+): ((probe: string) => Effect.Effect<ProbeReplay, E | Error, R>) => {
+  const { combineSchemas, replayAfter } = dialect;
+  if (options?.oneDocument || !replayAfter || !combineSchemas) {
+    return (probe) => replayProbe(dialect, setup, probe, options);
+  }
+  type Replay = (probe: Ast) => Effect.Effect<readonly StatementFlow[], E, R>;
+  const prepare: Effect.Effect<Result.Result<Replay, E>, never, R> = Effect.gen(function* () {
+    const parsed = yield* Effect.result(dialect.parse(setup));
+    if (Result.isFailure(parsed)) {
+      return Result.fail(parsed.failure);
+    }
+    return Result.succeed(replayAfter(parsed.success));
+  });
+  // A plain memo, not `Effect.cached`, which is asynchronous: the measure runs probes with `runSync`.
+  let memo: { readonly prepared: Result.Result<Replay, E> } | undefined;
+  return (probe) =>
+    Effect.gen(function* () {
+      memo ??= { prepared: yield* prepare };
+      const { prepared } = memo;
+      if (Result.isFailure(prepared)) {
+        return { _tag: "SetupUnparsed", message: prepared.failure.message } as const;
+      }
+      const probeAst = yield* Effect.result(dialect.parse(probe));
+      if (Result.isFailure(probeAst)) {
+        return unparsedProbe(probeAst.failure);
+      }
+      return yield* probeOutcome(yield* Effect.result(prepared.success(probeAst.success)));
+    });
+};

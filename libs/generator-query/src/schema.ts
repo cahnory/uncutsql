@@ -4,6 +4,7 @@ import type { SemanticFact, SemanticValueDomain, TableIdentity } from "@uncutsql
 import type {
   TypeScriptApplicationSchema,
   TypeScriptColumn,
+  TypeScriptHiddenColumn,
   TypeScriptNamedType,
   TypeScriptTable,
   TypeScriptValueType,
@@ -51,35 +52,40 @@ const safeBounds = (minimum: string | undefined, maximum: string | undefined): b
 /**
  * A column of the contract, as the graph reads and writes it: its writes and nullability from the
  * mapper's decisions, its type from its declared domain (ADR 0059), its read representation from
- * the mapper's `select` when the graph applies the profile.
+ * the mapper's `select` when the graph applies the profile. A hidden column is read only; without
+ * a `select`, its type is opaque and it may be NULL.
  */
 const columnOf = (
   table: string,
-  column: TypeScriptColumn,
+  column: TypeScriptColumn | TypeScriptHiddenColumn,
   named: ReadonlyMap<string, TypeScriptNamedType> | undefined,
   diagnostics: GraphSchemaDiagnostic[],
 ): GraphColumn => {
+  const written = "insert" in column ? column : undefined;
+  const { select } = column;
   const domain = known(column.database.declared);
-  const atoms = column.select.kind === "union" ? column.select.members : [column.select];
   const type = typeOfDomain(domain);
   const base: GraphColumn = {
-    insert: column.insert.allowed
-      ? column.insert.omission === "allowed"
+    ...(written === undefined ? { hidden: true as const } : {}),
+    insert: written?.insert.allowed
+      ? written.insert.omission === "allowed"
         ? "optional"
         : "required"
       : "forbidden",
-    nullable: atoms.some((atom) => atom.kind === "null"),
+    nullable:
+      select === undefined ||
+      (select.kind === "union" ? select.members : [select]).some((atom) => atom.kind === "null"),
     type,
-    update: column.update.allowed,
+    update: written?.update.allowed ?? false,
     ...(domain?.kind === "integer" && !safeBounds(domain.minimum, domain.maximum)
       ? { wide: true as const }
       : {}),
   };
   // A json value is the parsed JSON: no representation applies to it.
-  if (named === undefined || type === "json") {
+  if (named === undefined || select === undefined || type === "json") {
     return base;
   }
-  const read = readOf(column.select, named);
+  const read = readOf(select, named);
   if (typeof read === "string") {
     diagnostics.push({
       message: `${table}.${column.propertyName}: the profile gives ${read}, which the graph cannot decode; it reads the column as the JSON value`,
@@ -128,7 +134,7 @@ interface PendingRelation {
 }
 
 /**
- * The graph schema of an application contract (`@uncutsql/typescript`, version 4): its columns,
+ * The graph schema of an application contract (`@uncutsql/typescript`, version 5): its columns,
  * keys and foreign keys, and the representations the mapper decided when `reads` is set. A
  * relation for each side of each foreign key: the side that holds the key is named after the
  * constraint (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or after its column
@@ -194,14 +200,12 @@ export const graphSchemaOf = (
       });
       continue;
     }
+    const all = [...relation.columns, ...(relation.hiddenColumns ?? [])];
     const columns = Object.fromEntries(
-      relation.columns.map((column) => [
-        column.propertyName,
-        columnOf(tableName, column, named, diagnostics),
-      ]),
+      all.map((column) => [column.propertyName, columnOf(tableName, column, named, diagnostics)]),
     );
-    for (const column of relation.columns) {
-      if (columns[column.propertyName]?.read !== undefined) {
+    for (const column of all) {
+      if (column.select !== undefined && columns[column.propertyName]?.read !== undefined) {
         typed.push({
           column: column.propertyName,
           table: tableName,

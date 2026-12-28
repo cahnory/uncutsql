@@ -1,12 +1,25 @@
 // `DROP TYPE` and the `ALTER TYPE` renames over the structure that the statements before them give
 // (ADR 0036 Decisions 3 and 4.5). Each change checks every precondition first, then applies whole.
-import { functionKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  operatorFamilyKey,
+  policyKey,
+  ruleKey,
+  statisticsKey,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
+  DatabaseOperatorClass,
+  DatabaseOperatorFamily,
+  DatabasePolicy,
+  DatabaseRule,
   DatabaseSchema,
+  DatabaseStatistics,
   DatabaseTable,
+  DatabaseTransform,
   DatabaseType,
   TableIdentity,
 } from "@uncutsql/core";
@@ -15,16 +28,26 @@ import { isUserTypeName } from "../codecs/type-name.ts";
 import { dropColumn, dropFunctions, dropTables } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { isUserDataType } from "./data-type.ts";
+import { castKey, castText } from "./declared-casts.ts";
 import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { forgetSlot, moveSlot } from "./label-slots.ts";
+import { removeClassWithUses } from "./operator-class-uses.ts";
+import { dropLooseMembers } from "./operator-family-members.ts";
+import { storageKey, typeKey } from "./operator-family-writing.ts";
+import { removeOperator } from "./operators.ts";
+import { policyParts } from "./policies.ts";
 import {
   multirangeIdentity,
   rangeOfMultirange,
   relocatedRange,
   subtypeKey,
 } from "./range-types.ts";
+import { transformId, transformText, transformUsers } from "./routine-transforms.ts";
+import { ruleParts } from "./rules.ts";
+import { statisticsExpressions } from "./statistics.ts";
 import { ofTypeEntry, ofTypeOf } from "./typed-tables.ts";
 import { attributesKey, attributesOf } from "./types.ts";
 
@@ -67,8 +90,20 @@ export type TypeUser =
   | { readonly domain: string; readonly kind: "domain" }
   | { readonly function: DatabaseFunction; readonly kind: "externalFunction" }
   | { readonly key: string; readonly kind: "function" }
+  | { readonly cast: string; readonly kind: "cast" }
+  | { readonly kind: "operator"; readonly operator: string }
+  | {
+      readonly class: DatabaseOperatorClass;
+      readonly family: DatabaseOperatorFamily;
+      readonly kind: "operatorClass";
+    }
   | { readonly kind: "range"; readonly type: string }
-  | { readonly kind: "typedTable"; readonly table: string };
+  | { readonly kind: "policy"; readonly policy: DatabasePolicy }
+  | { readonly kind: "rule"; readonly rule: DatabaseRule }
+  | { readonly kind: "statistics"; readonly statistics: DatabaseStatistics }
+  | { readonly kind: "transform"; readonly transform: DatabaseTransform }
+  | { readonly kind: "typedTable"; readonly table: string }
+  | { readonly key: string; readonly kind: "view" };
 
 /**
  * Each object that can use a type, as messages write it, with the part that would name it and, for
@@ -97,10 +132,36 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
     yield [`external table ${label(table.identity)}`, table];
   }
   for (const view of state.views.values()) {
-    yield [`view ${label(view.identity)}`, view.query];
+    yield [
+      `view ${label(view.identity)}`,
+      view.query,
+      { key: tableKey(view.identity), kind: "view" },
+    ];
   }
   for (const trigger of state.triggers.values()) {
     yield [`trigger ${trigger.name} on ${label(trigger.target)}`, trigger.definition];
+  }
+  for (const policy of state.policies?.values() ?? []) {
+    yield [
+      `policy ${policy.name} on table ${label(policy.target)}`,
+      policyParts(policy),
+      { kind: "policy", policy },
+    ];
+  }
+  for (const item of state.statistics?.values() ?? []) {
+    yield [
+      `statistics object ${label(item.identity)}`,
+      statisticsExpressions(item),
+      { kind: "statistics", statistics: item },
+    ];
+  }
+  for (const rule of state.rules?.values() ?? []) {
+    const on = state.views.has(tableKey(rule.target)) ? "view" : "table";
+    yield [
+      `rule ${rule.name} on ${on} ${label(rule.target)}`,
+      ruleParts(rule),
+      { kind: "rule", rule },
+    ];
   }
   for (const [key, type] of state.types) {
     for (const attribute of attributesOf(type)) {
@@ -126,6 +187,34 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
         { kind: "range", type: key },
       ];
     }
+  }
+  for (const [key, cast] of state.casts ?? []) {
+    yield [
+      castText(cast.source, cast.target),
+      [cast.source, cast.target],
+      { cast: key, kind: "cast" },
+    ];
+  }
+  for (const [key, operator] of state.operators ?? []) {
+    yield [
+      `operator ${operator.identity.schema}.${operator.identity.name}`,
+      [operator.left, operator.right],
+      { kind: "operator", operator: key },
+    ];
+  }
+  for (const family of state.operatorFamilies?.values() ?? []) {
+    // A class uses its input and storage types; the members of a family alone go with a type.
+    for (const item of family.classes ?? []) {
+      const where = item.identity.schema === "public" ? "" : `${item.identity.schema}.`;
+      yield [
+        `operator class ${where}${item.identity.name} for access method ${family.method}`,
+        [{ type: item.definition[typeKey] }, { type: item.definition[storageKey] }],
+        { class: item, family, kind: "operatorClass" },
+      ];
+    }
+  }
+  for (const transform of state.transforms?.values() ?? []) {
+    yield [transformText(transform), transform.type, { kind: "transform", transform }];
   }
   for (const [key, fn] of state.functions) {
     yield [
@@ -181,6 +270,16 @@ export const dropTypes = (
   const attributes: { readonly attribute: string; readonly type: string }[] = [];
   const typedTables = new Set<string>();
   const externals = new Set<DatabaseFunction>();
+  const rules: DatabaseRule[] = [];
+  const policies: DatabasePolicy[] = [];
+  const statistics: DatabaseStatistics[] = [];
+  const transforms: DatabaseTransform[] = [];
+  const operators = new Set<string>();
+  const casts = new Set<string>();
+  const classes: {
+    readonly class: DatabaseOperatorClass;
+    readonly family: DatabaseOperatorFamily;
+  }[] = [];
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (
@@ -201,6 +300,27 @@ export const dropTypes = (
         attributes.push(owner);
       } else if (owner?.kind === "range") {
         ranges.push(state.types.get(owner.type)!.identity);
+      } else if (owner?.kind === "policy") {
+        // The engine drops the policy; it is no column, default or constraint.
+        policies.push(owner.policy);
+      } else if (owner?.kind === "rule") {
+        // The engine drops the rule; it is no column, default or constraint.
+        rules.push(owner.rule);
+      } else if (owner?.kind === "statistics") {
+        // The engine drops the statistics object, as it does a policy.
+        statistics.push(owner.statistics);
+      } else if (owner?.kind === "cast") {
+        // The engine drops the cast that names the type.
+        casts.add(owner.cast);
+      } else if (owner?.kind === "operator") {
+        // The engine drops the operator that has the type as an operand.
+        operators.add(owner.operator);
+      } else if (owner?.kind === "operatorClass") {
+        // The engine drops the class with its members; the members of the family alone stay.
+        classes.push(owner);
+      } else if (owner?.kind === "transform") {
+        // The engine drops the transform, and the routines that use it.
+        transforms.push(owner.transform);
       } else if (owner?.kind === "function") {
         functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
       } else if (owner?.kind === "typedTable") {
@@ -217,6 +337,22 @@ export const dropTypes = (
     }
   }
   if (cascade) {
+    rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
+    policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
+    statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));
+    if (state.operators !== undefined) {
+      operators.forEach((key) => removeOperator(state.operators!, key));
+    }
+    casts.forEach((key) => state.casts?.delete(key));
+    for (const { class: item, family } of classes) {
+      removeClassWithUses(state, operatorFamilyKey(family), item.identity);
+    }
+    for (const transform of transforms) {
+      state.transforms?.delete(transformId(transform.type, transform.language));
+      for (const fn of transformUsers(state.functions.values(), transform)) {
+        functions.set(functionKey(fn), label(fn.identity));
+      }
+    }
     for (const { column, table } of columns) {
       // A typed table goes whole, with the columns it takes from the type.
       if (typedTables.has(table) || !state.relations.has(table)) {
@@ -232,7 +368,7 @@ export const dropTypes = (
     if (droppedTables !== undefined) {
       return droppedTables;
     }
-    const refused = functions.size > 0 ? dropFunctions(state, functions) : undefined;
+    const refused = functions.size > 0 ? dropFunctions(state, functions, true) : undefined;
     if (refused !== undefined) {
       return refused;
     }
@@ -261,23 +397,24 @@ export const dropTypes = (
       }
     }
   }
+  // A member of a family alone goes with the types it names, with or without `cascade`.
+  const names = (member: { readonly left?: unknown; readonly right?: unknown }) =>
+    keys.some((key) => usesType(member.left, key) || usesType(member.right, key));
+  dropLooseMembers(state.operatorFamilies, state.accessMethods ?? new Map(), {
+    function: names,
+    operator: names,
+  });
   for (const key of keys) {
     state.enums.delete(key);
     state.types.delete(key);
-    state.comments.delete(JSON.stringify(["enum", key]));
-    state.comments.delete(JSON.stringify(["type", key]));
+    forgetSlot(state.comments, JSON.stringify(["enum", key]));
+    forgetSlot(state.comments, JSON.stringify(["type", key]));
   }
   return undefined;
 };
 
-const moveComment = (state: Structure, kind: string, from: string, to: string) => {
-  const slot = JSON.stringify([kind, from]);
-  const text = state.comments.get(slot);
-  if (text !== undefined && from !== to) {
-    state.comments.delete(slot);
-    state.comments.set(JSON.stringify([kind, to]), text);
-  }
-};
+const moveComment = (state: Structure, kind: string, from: string, to: string) =>
+  moveSlot(state.comments, JSON.stringify([kind, from]), JSON.stringify([kind, to]));
 
 const refill = <T>(map: Map<string, T>, entries: readonly (readonly [string, T])[]) => {
   map.clear();
@@ -298,6 +435,11 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
         tables: state.declaredExternalTables,
       },
       functions: [...state.functions.values()],
+      ...(state.casts === undefined ? {} : { casts: [...state.casts.values()] }),
+      operatorFamilies: [...(state.operatorFamilies?.values() ?? [])],
+      policies: [...(state.policies?.values() ?? [])],
+      rules: [...(state.rules?.values() ?? [])],
+      statistics: [...(state.statistics?.values() ?? [])],
       tables: [...state.relations].map(([key, table]) => {
         const indexes = state.tableIndexes.get(key);
         return indexes === undefined ? table : { ...table, indexes };
@@ -308,6 +450,41 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
     }),
     renames,
   );
+  if (state.casts !== undefined) {
+    // The types of a cast, and of its function's arguments, follow a rename.
+    const renamed = model.casts ?? [];
+    state.casts.clear();
+    renamed.forEach((item) => state.casts!.set(castKey(item), item));
+  }
+  if (state.operatorFamilies !== undefined) {
+    // The types of the members and classes follow; the families keep their keys.
+    const familyKeys = [...state.operatorFamilies.keys()];
+    refill(
+      state.operatorFamilies,
+      (model.operatorFamilies ?? []).map((family, at) => [familyKeys[at]!, family]),
+    );
+  }
+  if (state.rules !== undefined) {
+    const ruleKeys = [...state.rules.keys()];
+    refill(
+      state.rules,
+      (model.rules ?? []).map((rule, at) => [ruleKeys[at]!, rule]),
+    );
+  }
+  if (state.policies !== undefined) {
+    const policyKeys = [...state.policies.keys()];
+    refill(
+      state.policies,
+      (model.policies ?? []).map((policy, at) => [policyKeys[at]!, policy]),
+    );
+  }
+  if (state.statistics !== undefined) {
+    const statisticsKeys = [...state.statistics.keys()];
+    refill(
+      state.statistics,
+      (model.statistics ?? []).map((item, at) => [statisticsKeys[at]!, item]),
+    );
+  }
   model.tables.forEach((item, at) => {
     const key = relationKeys[at]!;
     if (!state.tableIndexes.has(key)) {
@@ -434,6 +611,8 @@ export const relocateType = (
   }
   if (moved) {
     moveComment(state, state.types.has(tableKey(to)) ? "type" : "enum", key, tableKey(to));
+    // A domain holds its comment itself, but its labels are held apart.
+    moveComment(state, "domain", key, tableKey(to));
   }
   return undefined;
 };

@@ -1,5 +1,6 @@
 // `PREPARE`, positional parameters in replay, and the refusals of typed subscripts and field
-// selection (ADR 0057 Settled question 2, PGE-04-3).
+// selection (ADR 0057 Settled question 2, PGE-04-3). The syntax of `EXECUTE` and `DEALLOCATE` (ADR
+// 0075 Decision 6, PGS-04-2); their replay is in `prepared-statements.test.ts`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -8,6 +9,7 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 
 import { dialect, query, schema } from "../src/index.ts";
+import { commandTag } from "../src/model/command-tags.ts";
 import { analyseQuery } from "../src/model/query-result-types.ts";
 import { trivia } from "../src/tokens.ts";
 import { modelOf, resultLabels, structure } from "./fixtures/query-result-cases.ts";
@@ -165,4 +167,29 @@ test("typing problems are reported where the query is typed", () => {
   assert.deepEqual(diagnostics(`${structure} CREATE TABLE r AS SELECT n[1] AS x FROM sp;`), [
     "IncompatibleChange: CREATE TABLE public.r AS cannot subscript type integer because it does not support subscripting",
   ]);
+});
+
+test("EXECUTE and DEALLOCATE parse and print canonically", () => {
+  for (const [sql, printed = sql] of [
+    ["EXECUTE st_q0"],
+    ["EXECUTE st_q2 (1, 'x')", "EXECUTE st_q2(1, 'x')"],
+    ["DEALLOCATE st_q0"],
+    ["DEALLOCATE PREPARE st_q0", "DEALLOCATE st_q0"],
+    ["DEALLOCATE ALL"],
+    ["DEALLOCATE PREPARE ALL", "DEALLOCATE ALL"],
+    ['DEALLOCATE "all"'],
+    ["DEALLOCATE prepare"],
+    ["DEALLOCATE PREPARE prepare", "DEALLOCATE prepare"],
+  ] as const) {
+    roundTrip(sql, printed);
+  }
+  assert.equal(roundTrip('DEALLOCATE "all"')._tag, "Deallocate");
+  assert.equal(roundTrip("DEALLOCATE ALL")._tag, "DeallocateAll");
+  for (const sql of ["EXECUTE q ()", "EXECUTE", "DEALLOCATE", "DEALLOCATE PREPARE select"]) {
+    assert.ok(Result.isFailure(run(Effect.result(documentCodec.decode(sql)))), sql);
+  }
+  assert.deepEqual(
+    run(documentCodec.decode("EXECUTE q; DEALLOCATE q; DEALLOCATE ALL")).map(commandTag),
+    ["EXECUTE", "DEALLOCATE", "DEALLOCATE ALL"],
+  );
 });

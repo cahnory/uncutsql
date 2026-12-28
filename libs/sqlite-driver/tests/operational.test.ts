@@ -63,6 +63,63 @@ test("VACUUM is refused before any statement of its migration runs", async (cont
   assert.deepEqual(target.names(applied), ["1"]);
 });
 
+for (const statement of ["ATTACH 'other.sqlite' AS aux", "detach DATABASE aux"]) {
+  const verb = statement.split(" ")[0]!.toUpperCase();
+  test(`${verb} is refused before any statement of its migration runs`, async (context) => {
+    const target = database(context);
+    const first = "BEGIN; CREATE TABLE t (x); COMMIT;";
+    await target.apply(first);
+    // The first statement of the second migration would fail if it ran.
+    await assert.rejects(
+      target.apply(first, `BEGIN; CREATE TABLE t (y); -- then\n ${statement}; COMMIT;`),
+      {
+        message: `Execute migration 2: statement 3: UncutSQL checks the migration but does not run attached databases: ${statement}`,
+      },
+    );
+    assert.deepEqual(target.names(tables), ["__uncutsql_migrations", "t"]);
+    assert.deepEqual(target.names(applied), ["1"]);
+  });
+}
+
+test("a virtual table of a module the connection lacks is refused before any statement", async (context) => {
+  const target = database(context);
+  const first = "BEGIN; CREATE TABLE t (x); COMMIT;";
+  await target.apply(first);
+  const statement =
+    'CREATE VIRTUAL TABLE IF NOT EXISTS main."using" /* USING fts5 */ USING NoMod(a)';
+  await assert.rejects(target.apply(first, `BEGIN; CREATE TABLE a (y); ${statement}; COMMIT;`), {
+    message: `Execute migration 2: statement 3: UncutSQL checks the migration but this connection has no module \`NoMod\`: ${statement}`,
+  });
+  assert.deepEqual(target.names(tables), ["__uncutsql_migrations", "t"]);
+  assert.deepEqual(target.names(applied), ["1"]);
+});
+
+test("a known module applies in any case and quoting", async (context) => {
+  const target = database(context);
+  await target.apply(`BEGIN;
+    CREATE VIRTUAL TABLE a USING FtS5(x);
+    create virtual table if not exists main.[using] using "RTREE"(id, x0, x1);
+    CREATE VIRTUAL TABLE b USING -- module
+      [Fts4](x);
+    CREATE VIRTUAL TABLE c USING \`fts3\`(x);
+    CREATE VIRTUAL TABLE d USING 'Geopoly'(x);
+    COMMIT;`);
+  assert.deepEqual(
+    target.names(
+      "SELECT name FROM pragma_table_list WHERE type = 'virtual' AND schema = 'main' ORDER BY name",
+    ),
+    ["a", "b", "c", "d", "using"],
+  );
+});
+
+test("EXPLAIN ATTACH is left to the authorizer", async (context) => {
+  const target = database(context);
+  await assert.rejects(target.apply("BEGIN; EXPLAIN ATTACH '' AS aux; COMMIT;"), {
+    message:
+      "Execute migration 1: UncutSQL checks the migration but does not run attached databases",
+  });
+});
+
 test("semicolons in strings, names and trigger bodies do not split statements", async (context) => {
   const target = database(context);
   await assert.rejects(

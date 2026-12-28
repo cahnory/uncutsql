@@ -17,6 +17,7 @@ import { createTrigger } from "./codecs/create-trigger.ts";
 import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
 import { createView } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
+import type { CreateVirtualTable } from "./codecs/create-virtual-table.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { SqliteTableConstraintMembers } from "./codecs/table-constraint/table-constraint-rule.ts";
@@ -47,6 +48,7 @@ export interface ProfileCodecs {
   readonly createTable: StatementDocument<CreateTable>;
   readonly createTrigger: StatementDocument<CreateTrigger>;
   readonly createView: StatementDocument<CreateView>;
+  readonly createVirtualTable: StatementDocument<CreateVirtualTable>;
   /** Writes a data statement, without terminator: the print of ADR 0046 Decision 3. */
   readonly dataStatement: (statement: DataStatement) => Effect.Effect<string, EncodeError>;
   readonly expression: Codec<Expression>;
@@ -77,6 +79,10 @@ const parseDataStatementOf =
       );
     });
 
+/** A statement member's codec, read from CREATE, as a whole-source statement with terminator. */
+const statement = <A>(codec: unknown): StatementDocument<A> =>
+  document(followedBy(codec as Codec<A>, terminator), trivia);
+
 /** The default grammar's codecs: the published ones. */
 export const defaultCodecs: ProfileCodecs = {
   columnDefinition,
@@ -84,15 +90,12 @@ export const defaultCodecs: ProfileCodecs = {
   createTable,
   createTrigger,
   createView,
+  createVirtualTable: statement(defaultGrammar.statements["VIRTUAL"]!.codec),
   dataStatement: dataStatementOf(defaultGrammar),
   expression: defaultGrammar.expression,
   identifier: defaultGrammar.lexical.names.identifier,
   parseDataStatement: parseDataStatementOf(defaultGrammar),
 };
-
-/** A statement member's codec, read from CREATE, as a whole-source statement with terminator. */
-const statement = <A>(codec: unknown): StatementDocument<A> =>
-  document(followedBy(codec as Codec<A>, terminator), trivia);
 
 /** The codecs of a grammar. The default grammar gives `defaultCodecs`. */
 export const codecsOf = <Option extends string>(
@@ -107,6 +110,7 @@ export const codecsOf = <Option extends string>(
         createTable: grammar.createTable as unknown as StatementDocument<CreateTable>,
         createTrigger: statement(grammar.statements["TRIGGER"]!.codec),
         createView: statement(grammar.statements["VIEW"]!.codec),
+        createVirtualTable: statement(grammar.statements["VIRTUAL"]!.codec),
         dataStatement: dataStatementOf(grammar as unknown as SqliteProfileGrammar),
         expression: grammar.expression as unknown as Codec<Expression>,
         identifier: grammar.lexical.names.identifier,

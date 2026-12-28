@@ -54,6 +54,13 @@ itself as the message text.
 
 **Not supported yet:** `ALTER TABLE … ALTER COLUMN` and `CREATE FUNCTION … LANGUAGE wasm`.
 
+**Virtual table modules.** `CREATE VIRTUAL TABLE` is read as SQLite's, and libSQL has only the
+modules it ships: `carray`, `dbstat`, `fsdir`, `fts3`, `fts3tokenize`, `fts4`, `fts4aux`, `fts5`,
+`fts5vocab`, `generate_series`, `geopoly`, `json_each`, `json_tree`, `rtree`, `rtree_i32`,
+`sqlite_dbpage`, `sqlite_stmt` and `vector_top_k`. A migration that needs another module fails when
+it is applied, and is rolled back. SQLite 3.45.1 also refuses the FTS5 options `locale` and
+`contentless_unindexed` at that point.
+
 ## Schema rules
 
 Besides SQLite's rules, a statement is refused, with a message that says what to change, when the

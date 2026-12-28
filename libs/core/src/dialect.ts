@@ -10,6 +10,7 @@ import type {
   DatabaseSchema,
   DatabaseTable,
   DatabaseType,
+  DatabaseVirtualTable,
   SchemaValue,
   TableIdentity,
 } from "./model.ts";
@@ -141,6 +142,28 @@ export interface TypeChange {
   readonly typeRenames?: ReadonlyMap<string, TableIdentity>;
 }
 
+/** An answer to the data question of a virtual table (ADR 0077, Decisions recorded at SQV-07 A). */
+export type VirtualTableAnswer = "copy" | "drop" | "drop_if_empty" | "migrate" | "rebuild";
+
+/** What the dialect knows of its modules: core reads neither a `module` nor a `definition`. */
+export interface VirtualTableSupport {
+  /**
+   * The answers the question offers for a removed table, or for `before` recreated as `after`.
+   * Empty: the table holds no rows of its own, so there is no question and no guard.
+   */
+  readonly answers: (
+    before: DatabaseVirtualTable,
+    after?: DatabaseVirtualTable,
+  ) => readonly VirtualTableAnswer[];
+  /**
+   * The kept virtual tables with an equal definition that must still be dropped and created
+   * again (decision C).
+   */
+  readonly recreated: (before: DatabaseSchema, after: DatabaseSchema) => readonly TableIdentity[];
+  /** Whether the table's module supports `RENAME TO`. */
+  readonly renames: (table: DatabaseVirtualTable) => boolean;
+}
+
 /** Pure, synchronous operations that describe the dialect's value conversion. */
 export interface TypeChangeSupport {
   /** Returns undefined when there is no conversion to classify. */
@@ -151,6 +174,11 @@ export interface TypeChangeSupport {
    */
   readonly conversionKind: (change: TypeChange) => "explicit" | "implicit";
   readonly displayTypes: (change: TypeChange) => { source: string; target: string };
+  /**
+   * Whether the table holds no data of the database's own (a PostgreSQL foreign table): dropping,
+   * recreating, or retyping a column of it asks no loss or fit question.
+   */
+  readonly holdsNoData?: (table: DatabaseTable) => boolean;
   /**
    * The attribute names of a composite type, in order; undefined for any other type. Core never
    * reads a type's `definition`; it asks the attribute-rename question from these (ADR 0057
@@ -165,6 +193,8 @@ export interface TypeChangeSupport {
   ) => boolean;
   /** Returns undefined when the literal fits, or the reason it is refused. */
   readonly validateFallback: (change: TypeChange, literal: TypeChangeLiteral) => string | undefined;
+  /** Absent: a virtual table is offered `drop`, `drop_if_empty` and `migrate`, and never renamed. */
+  readonly virtualTables?: VirtualTableSupport;
 }
 
 /** One authored assignment whose value may not fit its column (ADR 0049 Decision 2). */
@@ -195,7 +225,7 @@ export type FitGuardAnswer =
 export interface SchemaKey {
   /** Folded identity: `tableKey` for a relation or type, the schema name for a schema. */
   readonly key: string;
-  /** PostgreSQL: `relation`, `type`, `schema`. */
+  /** PostgreSQL: `relation`, `type`, `schema`, `transform`. */
   readonly kind: string;
 }
 
@@ -313,6 +343,18 @@ export interface Dialect<
    */
   readonly normalizeSchema?: (schema: DatabaseSchema) => Effect.Effect<DatabaseSchema, E, R>;
   readonly parse: (source: string) => Effect.Effect<Ast, E, R>;
+  /**
+   * Replays a probe after a setup, as `replayProbesAfter` uses it (ADR 0061 Decision 16).
+   * `replayAfter(setup)(probe)` succeeds and fails exactly as `toDatabaseSchema(combineSchemas([setup,
+   * probe]), "after", { onDataStatement: () => {} })` followed, on success, by
+   * `toDataFlow(combineSchemas([setup, probe]))` (`[]` without `toDataFlow`): the same flows with
+   * the same document and statement indexes, and on failure a `SchemaDiffError` with the same
+   * diagnostics. The setup is replayed once per `replayAfter(setup)` call; each probe starts from
+   * the state after it. Absent means the probes replay as whole documents.
+   */
+  readonly replayAfter?: (
+    setup: Ast,
+  ) => (probe: Ast) => Effect.Effect<readonly StatementFlow[], E, R>;
   /** Derive semantic facts from a structural schema, including decoded snapshots. */
   readonly resolveSemanticSchema?: (
     schema: DatabaseSchema,

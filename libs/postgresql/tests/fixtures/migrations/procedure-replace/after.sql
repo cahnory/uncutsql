@@ -1,0 +1,2 @@
+CREATE PROCEDURE p(v integer, w integer DEFAULT 2) LANGUAGE sql SECURITY DEFINER AS $$ SELECT v + w $$;
+CREATE PROCEDURE r(w integer) LANGUAGE sql AS $$ SELECT w $$;

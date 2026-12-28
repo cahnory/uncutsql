@@ -357,7 +357,7 @@ test("ALTER SEQUENCE RENAME TO of an identity sequence works in any document, an
   );
   assert.equal(
     recorded(
-      `${table}BEGIN;\nALTER SEQUENCE t_a_seq RENAME TO n;\nCOMMIT;\nALTER SEQUENCE n RENAME TO m;`,
+      `${table}BEGIN;\nALTER SEQUENCE t_a_seq RENAME TO n;\nALTER SEQUENCE n RENAME TO m;\nCOMMIT;`,
       "t",
       "a",
     ),

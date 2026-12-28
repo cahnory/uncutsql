@@ -6,6 +6,7 @@ import type { Codec, Cursor } from "@uncutsql/codec";
 import type { Expression } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
+import { encodePreparedCall, readPreparedCall } from "../prepared.ts";
 import type { Query } from "../query/types.ts";
 import {
   closeParen,
@@ -119,18 +120,9 @@ export const createTableAsRule = ({
           if ((yield* take(state, words.execute)) === undefined) {
             source = yield* need(state, query);
           } else {
-            const name = yield* need(state, names.columnId);
-            const args: Expression[] = [];
-            if ((yield* take(state, openParen)) !== undefined) {
-              do {
-                args.push(yield* need(state, expression));
-              } while ((yield* take(state, comma)) !== undefined);
-              yield* need(state, closeParen);
-            }
             source = {
               _tag: "ExecutePrepared",
-              ...(args.length ? { arguments: args } : {}),
-              name,
+              ...(yield* readPreparedCall({ expression, names }, state)),
             };
           }
           const noData = (yield* take(state, words.noData)) !== undefined;
@@ -189,14 +181,7 @@ export const createTableAsRule = ({
           }
           const { query: source } = statement;
           if (source._tag === "ExecutePrepared") {
-            const call = yield* names.columnId.encode(source.name);
-            const args: string[] = [];
-            for (const item of source.arguments === undefined
-              ? []
-              : yield* nonEmpty(source.arguments, "argument")) {
-              args.push(yield* expression.encode(item));
-            }
-            parts.push(`AS EXECUTE ${call}${args.length ? `(${args.join(", ")})` : ""}`);
+            parts.push(`AS EXECUTE ${yield* encodePreparedCall({ expression, names }, source)}`);
           } else {
             parts.push(`AS ${yield* query.encode(source)}`);
           }

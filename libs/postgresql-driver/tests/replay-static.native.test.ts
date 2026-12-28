@@ -26,7 +26,7 @@ import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
 import { setUpTransaction } from "../src/connection.ts";
 import { applyMigrations, inspectDatabase } from "../src/index.ts";
-import { listUserNamespaces } from "../src/inspect.ts";
+import { wholeScope } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -54,7 +54,7 @@ for (const fixture of schemas) {
       await Effect.runPromise(applyMigrations(url, [source], target, () => Effect.void));
       await client.query("BEGIN");
       await Effect.runPromise(setUpTransaction(client));
-      const scope = await Effect.runPromise(listUserNamespaces(client));
+      const scope = await wholeScope(client);
       const native = await Effect.runPromise(inspectDatabase(client, scope));
       await client.query("COMMIT");
       // The catalog deparses expressions in its own spelling: the read-back model is canonical,
@@ -134,7 +134,7 @@ for (const [sourceType, targetType, fallback] of [
         await Effect.runPromise(applyMigrations(url, [base, up], target, () => Effect.void));
         await client.query("BEGIN");
         await Effect.runPromise(setUpTransaction(client));
-        const scope = await Effect.runPromise(listUserNamespaces(client));
+        const scope = await wholeScope(client);
         const native = await Effect.runPromise(inspectDatabase(client, scope));
         await client.query("COMMIT");
         assert.deepEqual(

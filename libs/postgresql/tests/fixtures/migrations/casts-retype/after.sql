@@ -1,0 +1,4 @@
+CREATE TYPE e AS ENUM ('a', 'b');
+CREATE FUNCTION fe(integer) RETURNS e LANGUAGE sql IMMUTABLE AS 'SELECT ''a''::e';
+CREATE CAST (integer AS e) WITH FUNCTION fe(integer) AS ASSIGNMENT;
+CREATE TABLE t (id integer PRIMARY KEY, v e);

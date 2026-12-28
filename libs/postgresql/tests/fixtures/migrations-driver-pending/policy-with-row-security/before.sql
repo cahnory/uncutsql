@@ -1,0 +1,3 @@
+CREATE TABLE notes (id integer);
+CREATE POLICY p ON notes USING (id > 0);
+ALTER TABLE notes ENABLE ROW LEVEL SECURITY;

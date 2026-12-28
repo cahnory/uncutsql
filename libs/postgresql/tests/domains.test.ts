@@ -16,6 +16,7 @@ import {
   toDatabaseSchema,
 } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const schemaDocument = document(schema, trivia);
 const parse = (sql: string) => Effect.runSync(schemaDocument.decode(sql));
@@ -27,16 +28,16 @@ const failed = (sql: string): string => {
 };
 
 const modelOf = (sql: string): DatabaseSchema =>
-  Effect.runSync(toDatabaseSchema(parse(sql), "after"));
+  Effect.runSync(toDatabaseSchema(parse(withRoles(sql)), "after"));
 const codesOf = (sql: string): readonly string[] => {
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(sql), "after")));
+  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(withRoles(sql)), "after")));
   assert.equal(result._tag, "Failure", `${sql} is refused`);
   return (
     (result as { failure: SchemaDiffError }).failure.diagnostics as readonly { code: string }[]
   ).map((item) => item.code);
 };
 const messagesOf = (sql: string): readonly string[] => {
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(sql), "after")));
+  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(withRoles(sql)), "after")));
   return (
     (result as { failure: SchemaDiffError }).failure.diagnostics as readonly { message: string }[]
   ).map((item) => item.message);

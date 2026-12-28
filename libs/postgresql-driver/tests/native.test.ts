@@ -49,6 +49,14 @@ import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase, listUserNamespaces } from "../src/inspect.ts";
 import { parseScript } from "../src/script.ts";
 import { baseTypeSql } from "./base-type.ts";
+import {
+  progressRows,
+  waitingBackend,
+  whileHeld,
+  withLockTimeout,
+  withSession,
+} from "./sessions.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -133,14 +141,14 @@ const declared = (text: string) =>
 const userNamespaces = (client: pg.Client) => Effect.runPromise(listUserNamespaces(client));
 
 const inspected = async (client: pg.Client) =>
-  inspectDatabase(client, await userNamespaces(client));
+  inspectDatabase(client, wholeObjects(await userNamespaces(client)));
 
 /** The live canonical model and fingerprint, read in one transaction as the driver does. */
 const read = async (client: pg.Client, managed?: readonly string[]) => {
   await client.query("BEGIN");
   try {
     await Effect.runPromise(setUpTransaction(client));
-    const scope = managed ?? (await userNamespaces(client));
+    const scope = wholeObjects(managed ?? (await userNamespaces(client)));
     const model = await Effect.runPromise(inspectDatabase(client, scope));
     const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
     // The previous search_path is restored.
@@ -215,11 +223,6 @@ const triggered = `${table} ${triggerFunction}
   CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();`;
 const unsupportedCases: readonly (readonly [string, string])[] = [
   [
-    "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
-    "index on materialized view public.mv.i",
-  ],
-  ["CREATE UNLOGGED SEQUENCE s", "unlogged sequence public.s"],
-  [
     "CREATE TABLE t (a integer DEFAULT 1); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT currval('s')",
     "default reading a sequence public.t.a",
   ],
@@ -245,11 +248,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${triggered} ALTER TABLE t ENABLE REPLICA TRIGGER x`, "replica trigger public.t.x"],
   [`${triggered} ALTER TABLE t ENABLE ALWAYS TRIGGER x`, "always-enabled trigger public.t.x"],
   [
-    `${table} CREATE TABLE r (a integer); ${triggerFunction}
-      CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t FROM r FOR EACH ROW EXECUTE FUNCTION f()`,
-    "constraint trigger with FROM public.t.x",
-  ],
-  [
     // A function of any extension; `plpgsql` is on every server.
     `${triggered} ALTER EXTENSION plpgsql ADD FUNCTION f()`,
     "trigger public.t.x calls function public.f owned by extension plpgsql",
@@ -257,36 +255,7 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING`, "rule public.t.r"],
   [`${table} CREATE POLICY pol ON t USING (true)`, "policy public.t.pol"],
   [`${table} ALTER TABLE t ENABLE ROW LEVEL SECURITY`, "row-level security public.t"],
-  ["CREATE PROCEDURE pr() LANGUAGE sql AS 'SELECT 1'", "procedure public.pr"],
   ["CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer)", "aggregate public.total"],
-  [
-    `CREATE FUNCTION w() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`,
-    "window function public.w",
-  ],
-  [
-    `CREATE FUNCTION c(integer, integer) RETURNS integer LANGUAGE internal AS 'int4pl'`,
-    "function public.c in language internal",
-  ],
-  [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql RETURN 1",
-    "function public.f with SQL-standard body",
-  ],
-  [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
-    "function public.f with SQL-standard body",
-  ],
-  [
-    "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql LEAKPROOF AS 'SELECT 1'",
-    "leakproof function public.f",
-  ],
-  [
-    "CREATE FUNCTION f(a text) RETURNS boolean LANGUAGE sql SUPPORT textlike_support AS 'SELECT true'",
-    "function public.f with a SUPPORT function",
-  ],
-  [
-    "CREATE FUNCTION f(VARIADIC a integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
-    "function public.f with a VARIADIC argument",
-  ],
   [
     "CREATE FUNCTION f(a anyelement) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
     "function public.f with polymorphic type anyelement",
@@ -316,10 +285,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "event_trigger function public.f",
   ],
   [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path = public SET work_mem = '1MB' AS 'SELECT 1'",
-    "function public.f with configuration work_mem",
-  ],
-  [
     "CREATE SEQUENCE s; CREATE FUNCTION f(a bigint DEFAULT nextval('s')) RETURNS bigint LANGUAGE sql AS 'SELECT a'",
     "function public.f with an argument default reading a sequence",
   ],
@@ -329,21 +294,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "type public.mood is owned by extension plpgsql",
   ],
   [
-    // An access method outside the six built-in ones, as an extension would add.
-    `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;
-      CREATE OPERATOR CLASS int4_hash2 DEFAULT FOR TYPE integer USING hash2 AS
-        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
-      CREATE INDEX h ON t USING hash2 (a)`,
-    "index public.h",
-  ],
-  [
-    // An operator class outside the built-in ones, as an extension or a user would add.
-    `${table} CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
-        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
-      CREATE INDEX o ON t USING hash (a int4_hash2)`,
-    "index public.o",
-  ],
-  [
     `${table} CREATE INDEX o ON t USING brin (a int4_bloom_ops(false_positive_rate = 0.05))`,
     "index public.o",
   ],
@@ -351,41 +301,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE INDEX i ON t (a) INCLUDE (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],
-  [
-    "CREATE OPERATOR public.=== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq)",
-    "operator public.===",
-  ],
-  [
-    `CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
-      OPERATOR 1 =, FUNCTION 1 hashint4(integer)`,
-    "operator class public.int4_hash2",
-  ],
-  ["CREATE OPERATOR FAMILY fam USING btree", "operator family public.fam"],
-  [
-    "CREATE TEXT SEARCH CONFIGURATION my_cfg (COPY = simple)",
-    "text search configuration public.my_cfg",
-  ],
-  [
-    "CREATE TEXT SEARCH DICTIONARY my_dict (TEMPLATE = simple)",
-    "text search dictionary public.my_dict",
-  ],
-  [
-    `CREATE TEXT SEARCH PARSER my_parser (START = prsd_start, GETTOKEN = prsd_nexttoken,
-      END = prsd_end, LEXTYPES = prsd_lextype)`,
-    "text search parser public.my_parser",
-  ],
-  [
-    "CREATE TEXT SEARCH TEMPLATE my_template (LEXIZE = dsimple_lexize)",
-    "text search template public.my_template",
-  ],
-  [
-    "CREATE CONVERSION my_conversion FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1",
-    "conversion public.my_conversion",
-  ],
-  [
-    "CREATE TABLE t (a integer, b integer); CREATE STATISTICS st ON a, b FROM t",
-    "extended statistics public.st",
-  ],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
 ];
 
@@ -458,10 +373,11 @@ native("introspection reads an UNLOGGED identity sequence of a logged table", ()
   }),
 );
 
-native("introspection ignores grants", async () => {
-  const text = "CREATE SCHEMA app; CREATE TABLE app.t (a integer PRIMARY KEY)";
-  const { model } = await live(`${text};
-    GRANT USAGE ON SCHEMA app TO PUBLIC; GRANT SELECT ON app.t TO PUBLIC`);
+native("introspection reads grants", async () => {
+  const text = `CREATE SCHEMA app; CREATE TABLE app.t (a integer PRIMARY KEY);
+    GRANT USAGE ON SCHEMA app TO PUBLIC; GRANT SELECT ON app.t TO PUBLIC`;
+  const { model } = await live(text);
+  assert.equal(model.privileges?.length, 2);
   assert.deepEqual(model, declared(text));
 });
 
@@ -726,7 +642,9 @@ native("the fingerprint uses ordinal positions and shows identity sequence names
 
 native("the fingerprint is read inside a transaction only", async () => {
   await server.withDatabase(async (client) => {
-    const error = await Effect.runPromise(Effect.flip(catalogFingerprint(client, ["public"])));
+    const error = await Effect.runPromise(
+      Effect.flip(catalogFingerprint(client, wholeObjects(["public"]))),
+    );
     assert.match(error.message, /inside a transaction/);
   });
 });
@@ -1012,6 +930,16 @@ const withExtensions = (
   });
 };
 
+/** `plpgsql`, in `pg_catalog`, is the model's default entry (ADR 0061 Decision 13.4). */
+const modelExtension = (name: string, versions: ReadonlyMap<string, string>) =>
+  name === "plpgsql" ? { name } : { name, schema: "public", version: versions.get(name)! };
+
+const fingerprintExtension = (name: string, versions: ReadonlyMap<string, string>) => ({
+  name,
+  schema: name === "plpgsql" ? "pg_catalog" : "public",
+  version: versions.get(name)!,
+});
+
 /** The installed version of each extension, by name. */
 const installedVersions = async (client: pg.Client): Promise<ReadonlyMap<string, string>> => {
   const { rows } = await client.query("SELECT extname, extversion FROM pg_extension");
@@ -1026,15 +954,15 @@ withExtensions(
     const { fingerprint, model } = await read(client, ["public"]);
     assert.deepEqual(model, {
       ...declared(""),
-      extensions: [...extensions]
+      extensions: [...extensions, "plpgsql"]
         .toSorted()
-        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+        .map((name) => modelExtension(name, versions)),
     });
     assert.deepEqual(fingerprint, {
       ...emptyFingerprint,
-      extensions: [...extensions]
+      extensions: [...extensions, "plpgsql"]
         .toSorted()
-        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+        .map((name) => fingerprintExtension(name, versions)),
     });
   },
 );
@@ -1058,17 +986,12 @@ withExtensions(
     assert.deepEqual(model.sequences, undefined);
     assert.deepEqual(
       model.extensions?.map((extension) => extension.name),
-      ["citext"],
+      ["citext", "plpgsql"],
     );
+    const versions = await installedVersions(client);
     assert.deepEqual(fingerprint, {
       ...emptyFingerprint,
-      extensions: [
-        {
-          name: "citext",
-          schema: "public",
-          version: (await installedVersions(client)).get("citext")!,
-        },
-      ],
+      extensions: ["citext", "plpgsql"].map((name) => fingerprintExtension(name, versions)),
     });
   },
 );
@@ -1081,7 +1004,12 @@ const unpinned = (model: DatabaseSchema): DatabaseSchema => ({
   ...model,
   ...(model.extensions === undefined
     ? {}
-    : { extensions: model.extensions.map(({ name, schema }) => ({ name, schema: schema! })) }),
+    : {
+        extensions: model.extensions.map(({ name, schema }) => ({
+          name,
+          ...(schema === undefined ? {} : { schema }),
+        })),
+      }),
 });
 
 /** The model of the statements `fromDatabaseSchema` writes for `model`, as formatted text. */
@@ -1144,7 +1072,7 @@ withExtensions(
     const { model } = await read(client, ["public"]);
     assert.deepEqual(
       model.extensions,
-      publicExtensions.map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+      [...publicExtensions, "plpgsql"].toSorted().map((name) => modelExtension(name, versions)),
     );
     assert.deepEqual(unpinned(model), declared(`${publicDeclarations}${typedSchema}`));
     assert.deepEqual(rewritten(model), model);
@@ -1198,7 +1126,7 @@ native("an external extension in an unmanaged schema types managed objects", asy
   await server.withDatabase(async (client) => {
     await client.query(`${setup}; ${managed}`);
     const typed = (await read(client, ["public"])).model;
-    assert.equal(typed.extensions, undefined);
+    assert.deepEqual(typed.extensions, [{ name: "plpgsql" }]);
     assert.deepEqual(typed, declared(`${declarations}${managed}`));
     assert.deepEqual(rewritten({ ...typed, externals }), typed);
     // Live spelling under the migrations' search_path.
@@ -1216,7 +1144,10 @@ native("an external extension in an unmanaged schema types managed objects", asy
     assert.deepEqual(rewritten(modelOf(text)), model);
     // Neither names nor classes depend on the search_path of the session.
     await client.query("SET search_path = public, extensions");
-    assert.deepEqual(await Effect.runPromise(inspectDatabase(client, ["public"])), model);
+    assert.deepEqual(
+      await Effect.runPromise(inspectDatabase(client, wholeObjects(["public"]))),
+      model,
+    );
   });
   // The generated migration of the same schema applies and verifies.
   await server.withDatabase(async (client) => {
@@ -1267,7 +1198,9 @@ for (const [name, text, object] of [
     [extension],
     async (client) => {
       await client.query(text);
-      const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+      const error = await Effect.runPromise(
+        Effect.flip(inspectDatabase(client, wholeObjects(["public"]))),
+      );
       assert.equal(error.message, `Unsupported live schema object ${object}`);
     },
   );
@@ -1294,7 +1227,7 @@ native("objects of unmanaged schemas are never read", async () => {
     await client.query("ALTER TABLE auth.users ADD COLUMN x integer; CREATE SCHEMA other");
     assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
     const [row] = await historyRows(client);
-    assert.deepEqual(JSON.parse(row.catalog_json).schemas, [{ name: "public" }]);
+    assert.deepEqual(JSON.parse(row.catalog_json).schemas, [{ name: "public", role: null }]);
     assert.deepEqual(
       await Effect.runPromise(
         rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
@@ -1760,7 +1693,9 @@ native("triggers: added, changed, disabled and dropped triggers are drift", asyn
     const disabled = "Unsupported live schema object disabled trigger public.t.x";
     assert.deepEqual(await failures(), [disabled, disabled]);
     await client.query("BEGIN");
-    const fingerprint = await Effect.runPromise(catalogFingerprint(client, ["public"]));
+    const fingerprint = await Effect.runPromise(
+      catalogFingerprint(client, wholeObjects(["public"])),
+    );
     await client.query("COMMIT");
     assert.equal(fingerprint.triggers[0]?.["enabled"], "D");
     await client.query("ALTER TABLE t ENABLE TRIGGER x");
@@ -2000,6 +1935,7 @@ withAvailableExtensions(
     const tip = (await historyRows(client)).at(-1)!;
     assert.deepEqual(JSON.parse(tip.catalog_json).extensions, [
       { name: "citext", schema: "public", version: "1.8" },
+      { name: "plpgsql", schema: "pg_catalog", version: versions.get("plpgsql") },
     ]);
     // The down script recreates the unpinned extension at the server's default version.
     await Effect.runPromise(
@@ -2099,10 +2035,10 @@ withAvailableExtensions(
     const target = await urlOf(client);
     await apply(target, files, models[1]!);
     await removeFingerprintEntries(client, ["extensions"]);
-    // Without an extension, the missing entry is empty, not drift.
-    assert.deepEqual(
-      await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel)),
-      { appliedIds: [], lastAppliedId: 1 },
+    // A missing entry is empty, so the default `plpgsql` is a hand-installed extension too.
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("unexpected extension plpgsql"),
     );
     await client.query("CREATE EXTENSION citext");
     assert.equal(
@@ -2111,10 +2047,13 @@ withAvailableExtensions(
     );
     assert.equal(
       await fingerprintFailure(target, files, models[1]!),
-      catalogDrift("unexpected extension citext"),
+      catalogDrift("unexpected extension citext", "unexpected extension plpgsql"),
     );
     await client.query("DROP EXTENSION citext");
-    await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel));
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("unexpected extension plpgsql"),
+    );
   },
 );
 
@@ -2271,7 +2210,7 @@ native(
     await server.withDatabase(async (client) => {
       const target = await urlOf(client);
       await apply(target, files.slice(0, 1), models[1]!);
-      await removeFingerprintEntries(client, ["extensions", "functions", "sequences"]);
+      await removeFingerprintEntries(client, ["functions", "sequences"]);
       // The row is read, not refused as malformed: the missing entries are drift, as documented.
       assert.equal(
         (await applyFailure(target, files, models[2]!)).message,
@@ -2438,7 +2377,7 @@ native("views with WITH queries apply with no drift and migrate on a changed CTE
   );
   assert.match(
     files[1]!.sql,
-    /DROP VIEW public\.v;[\s\S]*CREATE VIEW public\.v AS WITH c AS \(SELECT b AS a FROM public\.t\)/,
+    /CREATE OR REPLACE VIEW public\.v AS WITH c AS \(SELECT b AS a FROM public\.t\)/,
   );
   await server.withDatabase(async (client) => {
     const target = await urlOf(client);
@@ -2545,19 +2484,6 @@ native("drop guards abort on data with the DETAIL reason, and drop empty tables"
 
 // ---------------------------------------------------------------------------
 // Migration lock, invalid indexes and steps (ADR 0030 Decisions 4 and 6).
-
-const withLockTimeout = (target: string, timeout: string) =>
-  `${target}${target.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-c lock_timeout=${timeout}`)}`;
-
-/** Another connection to the database of `target` for the duration of `use`. */
-const withSession = async (target: string, use: (client: pg.Client) => Promise<void>) => {
-  const client = await Effect.runPromise(openClient(Effect.runSync(parseTarget(target))));
-  try {
-    await use(client);
-  } finally {
-    await client.end();
-  }
-};
 
 const migrationLock = "8461810105991786860";
 
@@ -2722,11 +2648,13 @@ native("an invalid index in the managed scope is refused by name", async () => {
       await writer.query("ROLLBACK");
     });
     assert.equal((await applyFailure(target, files, models[1]!)).message, refusal);
-    const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+    const error = await Effect.runPromise(
+      Effect.flip(inspectDatabase(client, wholeObjects(["public"]))),
+    );
     assert.equal(error.message, refusal);
     // The exemption that resumption needs.
     const model = await Effect.runPromise(
-      inspectDatabase(client, ["public"], {
+      inspectDatabase(client, wholeObjects(["public"]), {
         exemptInvalidIndexes: [{ name: "orders_created_idx", schema: "public" }],
       }),
     );
@@ -2746,13 +2674,6 @@ const progressTableName = '"__uncutsql_progress"';
 
 const stepsOf = (sql: string) => Effect.runSync(parseScript(sql)).steps.map(({ sql }) => sql);
 
-const progressRows = async (client: pg.Client) =>
-  (
-    await client.query(
-      `SELECT id, direction, steps_total, steps_done, last_error FROM public."__uncutsql_progress"`,
-    )
-  ).rows;
-
 /** `indisvalid` of an index, or undefined without one. */
 const indexValid = async (client: pg.Client, name: string) =>
   (
@@ -2765,41 +2686,6 @@ const indexValid = async (client: pg.Client, name: string) =>
 
 const indexOid = async (client: pg.Client, name: string) =>
   (await client.query("SELECT to_regclass($1)::oid AS oid", [name])).rows[0]?.oid as unknown;
-
-/** The pid of the backend running a statement that starts with `prefix` while it waits on a lock. */
-const waitingBackend = async (client: pg.Client, prefix: string): Promise<number> => {
-  for (let attempt = 0; attempt < 400; attempt++) {
-    const { rows } = await client.query(
-      `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'active'
-        AND wait_event_type = 'Lock' AND query LIKE $1`,
-      [`${prefix}%`],
-    );
-    if (rows[0] !== undefined) {
-      return rows[0].pid as number;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`No backend waits on ${prefix}`);
-};
-
-/** Runs `use` while another session holds an open transaction that ran `statement`. */
-const whileHeld = async <A>(
-  target: string,
-  statement: string,
-  use: () => Promise<A>,
-): Promise<A> => {
-  let result: A | undefined;
-  await withSession(target, async (holder) => {
-    await holder.query("BEGIN");
-    await holder.query(statement);
-    try {
-      result = await use();
-    } finally {
-      await holder.query("COMMIT");
-    }
-  });
-  return result!;
-};
 
 const heldWrite = "INSERT INTO orders SELECT max(id) + 1, max(id) + 1, 0 FROM orders";
 const heldRead = "SELECT count(*) FROM orders";
@@ -3545,8 +3431,17 @@ test(
       const available = new Set(rows.map((row) => row.name as string));
       const installed = extensionCatalog.filter(({ name }) => available.has(name));
       assert.ok(installed.length > 0);
+      // A procedural language whose library the server cannot load fails with 58P01 (ADR 0073 15.4).
+      const unloadable: string[] = [];
       for (const { name } of installed) {
-        await client.query(`CREATE EXTENSION IF NOT EXISTS "${name}" CASCADE`);
+        try {
+          await client.query(`CREATE EXTENSION IF NOT EXISTS "${name}" CASCADE`);
+        } catch (error) {
+          if ((error as { code?: string }).code !== "58P01") {
+            throw error;
+          }
+          unloadable.push(name);
+        }
       }
       const enums = await client.query(`SELECT t.typname FROM pg_type t
         JOIN pg_depend d ON d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e'
@@ -3554,7 +3449,7 @@ test(
       assert.deepEqual(enums.rows, []);
       const missing = extensionCatalog.filter(({ name }) => !available.has(name));
       context.diagnostic(
-        `catalog extensions checked: ${installed.length} of ${extensionCatalog.length}; unavailable: ${missing.map(({ name }) => name).join(", ")}`,
+        `catalog extensions checked: ${installed.length} of ${extensionCatalog.length}; unavailable: ${missing.map(({ name }) => name).join(", ")}; library not loadable: ${unloadable.join(", ")}`,
       );
     });
   },
@@ -3602,6 +3497,11 @@ native(
 
 const migrationCases = new URL("../../postgresql/tests/fixtures/migrations/", import.meta.url);
 const caseScript = (file: string): string => readFileSync(new URL(file, migrationCases), "utf8");
+/** A side of a pair as the server runs it: the case's `setup.sql` first, `DECLARE` statements not run. */
+const caseSide = (name: string, side: "after" | "before"): string => {
+  const setup = new URL(`${name}/setup.sql`, migrationCases);
+  return `${existsSync(setup) ? readFileSync(setup, "utf8") : ""}\n${caseScript(`${name}/${side}.sql`).replaceAll(/^DECLARE EXTERNAL\b[^;]*;/gim, "")}`;
+};
 
 const enumPair = "CREATE TYPE e AS ENUM (); CREATE TABLE t (a e)";
 const triggerPair = `CREATE TABLE t (a integer); ${triggerFunction}`;
@@ -3611,9 +3511,7 @@ const differingPairs: readonly (readonly [string, string, string])[] = [
   ...globSync("*/after.sql", { cwd: migrationCases })
     .map((file) => file.slice(0, -"/after.sql".length))
     .toSorted()
-    .map(
-      (name) => [name, caseScript(`${name}/before.sql`), caseScript(`${name}/after.sql`)] as const,
-    ),
+    .map((name) => [name, caseSide(name, "before"), caseSide(name, "after")] as const),
   ["comments", commented.replaceAll(/^COMMENT ON .*$/gm, ""), commented],
   ["enum labels", enumPair, enumPair.replace("()", "('x')")],
   [
@@ -3628,8 +3526,15 @@ interface ModelObject {
   readonly identity?: unknown;
   readonly indexes?: readonly { readonly name: string }[];
   readonly name: string;
+  readonly options?: { readonly [key: string]: unknown };
   readonly signature?: unknown;
 }
+
+/** The indexes of a table, or of a materialized view (ADR 0061 Decision 5, Keys). */
+const indexesOf = (item: ModelObject): readonly { readonly name: string }[] =>
+  item.indexes ??
+  (item.options?.["postgresql:indexes"] as readonly { name: string }[] | undefined) ??
+  [];
 
 const modelKinds = [
   "enums",
@@ -3637,6 +3542,7 @@ const modelKinds = [
   "functions",
   "namespaces",
   "sequences",
+  "statistics",
   "tables",
   "triggers",
   "views",
@@ -3659,7 +3565,7 @@ const differingObjects = (left: DatabaseSchema, right: DatabaseSchema) =>
         return [];
       }
       const names = found.flatMap((item) =>
-        item ? [item.name, ...(item.indexes ?? []).map((index) => index.name)] : [],
+        item ? [item.name, ...indexesOf(item).map((index) => index.name)] : [],
       );
       return [{ kind, names }];
     });

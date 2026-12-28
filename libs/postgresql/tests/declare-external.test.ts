@@ -139,12 +139,11 @@ test("excluded function forms are rejected by name", () => {
   }
 });
 
-test("other kinds and other DECLARE statements are rejected by name", () => {
+test("other kinds of external declarations are rejected by name", () => {
   for (const kind of ["VIEW", "MATERIALIZED VIEW", "SEQUENCE", "DOMAIN", "FOREIGN TABLE"]) {
     const message = failure(`DECLARE EXTERNAL ${kind} s.x`);
     assert.ok(message.includes(`DECLARE EXTERNAL ${kind} is not supported yet`), message);
   }
-  assert.match(failure("DECLARE c CURSOR FOR SELECT 1"), /other DECLARE statements/);
 });
 
 test("the language service accepts declarations", () => {

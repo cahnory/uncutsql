@@ -384,9 +384,15 @@ export class Compiler {
         }
         // A limit or an offset applies to the node's own rows: they become a derived table.
         const alias = this.fresh();
+        // `*` leaves hidden columns out: they are named, for the paths that read them.
+        const hidden = Object.entries(hop.inner.columns).flatMap(([name, column]) =>
+          "hidden" in column && column.hidden
+            ? [`, ${rows.alias}.${quote(name)} AS ${quote(name)}`]
+            : [],
+        );
         items.push(
           derivedTable(
-            `${rows.alias}.*`,
+            `${rows.alias}.*${hidden.join("")}`,
             `${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(hop.node)}`,
             alias,
           ),

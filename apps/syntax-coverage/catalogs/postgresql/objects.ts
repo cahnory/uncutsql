@@ -15,21 +15,6 @@ const item = (
   extra: Omit<Item, "form" | "reference" | "probes"> = {},
 ): Item => ({ form, probes, reference, ...extra });
 
-const literal = (sql: string) => `'${sql.replaceAll("'", "''")}'`;
-
-/**
- * Runs statements in their own sessions through dblink, outside the transaction of a setup or a
- * cleanup: CREATE DATABASE, CREATE TABLESPACE and their drops refuse transaction blocks.
- */
-const outside = (...statements: readonly string[]) =>
-  [
-    "CREATE EXTENSION IF NOT EXISTS dblink",
-    ...statements.map(
-      (statement) =>
-        `SELECT dblink_exec(format('host=%s port=%s dbname=%s user=%s options=''-c allow_in_place_tablespaces=on''', current_setting('unix_socket_directories'), current_setting('port'), current_database(), current_user), ${literal(statement)})`,
-    ),
-  ].join(";\n");
-
 /** Cluster-wide roles: created by a setup, dropped by the cleanup. */
 const roles = (...names: readonly string[]) => ({
   cleanup: names.map((name) => `DROP ROLE IF EXISTS ${name}`).join("; "),
@@ -56,13 +41,45 @@ const transforms = join(
 
 const createFunction: Section = {
   items: [
-    item("CREATE FUNCTION", fn, [
-      "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
-      "CREATE FUNCTION public.obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
-    ]),
-    item("CREATE OR REPLACE FUNCTION", fn, [
-      "CREATE OR REPLACE FUNCTION obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
-    ]),
+    item(
+      "CREATE FUNCTION",
+      fn,
+      [
+        "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        "CREATE FUNCTION public.obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+      ],
+      {
+        rejects: [
+          "CREATE FUNCTION select() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f RETURNS int LANGUAGE sql AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f(a int,) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() LANGUAGE sql AS 'SELECT 1' RETURNS int",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1' LANGUAGE sql",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql LANGUAGE plpgsql AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1' AS 'SELECT 2'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql IMMUTABLE STABLE AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql STRICT CALLED ON NULL INPUT AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SECURITY DEFINER SECURITY INVOKER AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql PARALLEL SAFE PARALLEL UNSAFE AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql COST 1 COST 2 AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SECURITY AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql COST AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS TABLE () LANGUAGE sql AS 'SELECT 1'",
+          "CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1 END",
+        ],
+      },
+    ),
+    item(
+      "CREATE OR REPLACE FUNCTION",
+      fn,
+      ["CREATE OR REPLACE FUNCTION obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1'"],
+      {
+        rejects: [
+          "CREATE OR REPLACE OR REPLACE FUNCTION obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+          "CREATE OR FUNCTION obj_f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        ],
+      },
+    ),
     item("CREATE FUNCTION … ( argtype [, ...] )", fn, [
       "CREATE FUNCTION obj_f(int) RETURNS int LANGUAGE sql AS 'SELECT $1'",
       "CREATE FUNCTION obj_f(int, text) RETURNS int LANGUAGE sql AS 'SELECT $1'",
@@ -200,10 +217,27 @@ const proc = doc("createprocedure");
 
 const createProcedure: Section = {
   items: [
-    item("CREATE PROCEDURE", proc, [
-      "CREATE PROCEDURE obj_p() LANGUAGE sql AS 'SELECT 1'",
-      "CREATE PROCEDURE public.obj_p() LANGUAGE sql AS 'SELECT 1'",
-    ]),
+    item(
+      "CREATE PROCEDURE",
+      proc,
+      [
+        "CREATE PROCEDURE obj_p() LANGUAGE sql AS 'SELECT 1'",
+        "CREATE PROCEDURE public.obj_p() LANGUAGE sql AS 'SELECT 1'",
+      ],
+      {
+        rejects: [
+          "CREATE PROCEDURE obj_p() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+          "CREATE PROCEDURE select() LANGUAGE sql AS 'SELECT 1'",
+          "CREATE PROCEDURE obj_p LANGUAGE sql AS 'SELECT 1'",
+          "CREATE PROCEDURE obj_p(a int,) LANGUAGE sql AS 'SELECT 1'",
+          "CREATE PROCEDURE obj_p() LANGUAGE sql LANGUAGE sql AS 'SELECT 1'",
+          "CREATE PROCEDURE obj_p() LANGUAGE sql AS 'SELECT 1' AS 'SELECT 2'",
+          "CREATE PROCEDURE obj_p() LANGUAGE sql SECURITY DEFINER SECURITY INVOKER AS 'SELECT 1'",
+          "CREATE OR REPLACE OR REPLACE PROCEDURE obj_p() LANGUAGE sql AS 'SELECT 1'",
+          "CREATE PROCEDURE obj_p() LANGUAGE sql BEGIN ATOMIC SELECT 1 END",
+        ],
+      },
+    ),
     item("CREATE OR REPLACE PROCEDURE", proc, [
       "CREATE OR REPLACE PROCEDURE obj_p() LANGUAGE sql AS 'SELECT 1'",
     ]),
@@ -276,7 +310,24 @@ const alterFunction: Section = {
         "ALTER FUNCTION public.obj_fn(IN int) IMMUTABLE",
         "ALTER FUNCTION obj_f0() IMMUTABLE",
       ],
-      { setup: join(fnSetup, "CREATE FUNCTION obj_f0() RETURNS int LANGUAGE sql AS 'SELECT 1'") },
+      {
+        rejects: [
+          "ALTER FUNCTION obj_fn(int)",
+          "ALTER FUNCTION select(int) IMMUTABLE",
+          "ALTER FUNCTION obj_fn(int,) IMMUTABLE",
+          "ALTER FUNCTION obj_fn(int) IMMUTABLE STABLE",
+          "ALTER FUNCTION obj_fn(int) STRICT CALLED ON NULL INPUT",
+          "ALTER FUNCTION obj_fn(int) SECURITY DEFINER SECURITY INVOKER",
+          "ALTER FUNCTION obj_fn(int) PARALLEL SAFE PARALLEL RESTRICTED",
+          "ALTER FUNCTION obj_fn(int) COST 1 COST 2",
+          "ALTER FUNCTION obj_fn(int) LANGUAGE sql",
+          "ALTER FUNCTION obj_fn(int) AS 'SELECT 1'",
+          "ALTER FUNCTION obj_fn(int) RETURNS int",
+          "ALTER FUNCTION obj_fn(int) WINDOW",
+          "ALTER FUNCTION obj_fn(int) IMMUTABLE RESTRICT RESTRICT",
+        ],
+        setup: join(fnSetup, "CREATE FUNCTION obj_f0() RETURNS int LANGUAGE sql AS 'SELECT 1'"),
+      },
     ),
     item(
       "ALTER FUNCTION … { CALLED ON NULL INPUT | RETURNS NULL ON NULL INPUT | STRICT }",
@@ -424,7 +475,20 @@ const alterProcedure: Section = {
         "ALTER PROCEDURE obj_pr(int) SECURITY DEFINER",
         "ALTER PROCEDURE obj_pr(IN a int) SECURITY DEFINER",
       ],
-      { setup: procSetup },
+      {
+        rejects: [
+          "ALTER PROCEDURE obj_pr(int)",
+          "ALTER PROCEDURE select(int) SECURITY DEFINER",
+          "ALTER PROCEDURE obj_pr(int,) SECURITY DEFINER",
+          "ALTER PROCEDURE obj_pr(int) SECURITY DEFINER SECURITY INVOKER",
+          "ALTER PROCEDURE obj_pr(int) SECURITY",
+          "ALTER PROCEDURE obj_pr(int) LANGUAGE sql",
+          "ALTER PROCEDURE obj_pr(int) AS 'SELECT 1'",
+          "ALTER PROCEDURE obj_pr(int) RETURNS int",
+          "ALTER PROCEDURE obj_pr(int) SECURITY DEFINER RESTRICT RESTRICT",
+        ],
+        setup: procSetup,
+      },
     ),
     item(
       "ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER | DEFINER }",
@@ -539,7 +603,21 @@ const alterRoutine: Section = {
         "ALTER ROUTINE obj_fn(int) RESET ALL",
         "ALTER ROUTINE obj_fn(int) IMMUTABLE PARALLEL SAFE RESTRICT",
       ],
-      { setup: join(fnSetup, srfSetup) },
+      {
+        rejects: [
+          "ALTER ROUTINE obj_fn(int)",
+          "ALTER ROUTINE select(int) IMMUTABLE",
+          "ALTER ROUTINE obj_fn(int,) IMMUTABLE",
+          "ALTER ROUTINE obj_fn(int) IMMUTABLE VOLATILE",
+          "ALTER ROUTINE obj_fn(int) SECURITY DEFINER SECURITY INVOKER",
+          "ALTER ROUTINE obj_fn(int) COST 1 COST 2",
+          "ALTER ROUTINE obj_fn(int) LANGUAGE sql",
+          "ALTER ROUTINE obj_fn(int) AS 'SELECT 1'",
+          "ALTER ROUTINE obj_fn(int) RETURNS int",
+          "ALTER ROUTINE obj_fn(int) RENAME obj_fn3",
+        ],
+        setup: join(fnSetup, srfSetup),
+      },
     ),
     item(
       "ALTER ROUTINE … RENAME TO",
@@ -599,12 +677,29 @@ const moving = "MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int";
 
 const createAggregate: Section = {
   items: [
-    item("CREATE AGGREGATE name ( arg_data_type ) ( SFUNC, STYPE )", agg, [
-      "CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int)",
-      "CREATE AGGREGATE public.obj_agg(int) (SFUNC = int4pl, STYPE = int)",
-      "CREATE AGGREGATE obj_agg(a int) (SFUNC = int4pl, STYPE = int)",
-      "CREATE AGGREGATE obj_agg(IN a int) (SFUNC = int4pl, STYPE = int)",
-    ]),
+    item(
+      "CREATE AGGREGATE name ( arg_data_type ) ( SFUNC, STYPE )",
+      agg,
+      [
+        "CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int)",
+        "CREATE AGGREGATE public.obj_agg(int) (SFUNC = int4pl, STYPE = int)",
+        "CREATE AGGREGATE obj_agg(a int) (SFUNC = int4pl, STYPE = int)",
+        "CREATE AGGREGATE obj_agg(IN a int) (SFUNC = int4pl, STYPE = int)",
+      ],
+      {
+        rejects: [
+          "CREATE AGGREGATE obj_agg(int) ()",
+          "CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int,)",
+          "CREATE AGGREGATE obj_agg(int) SFUNC = int4pl, STYPE = int",
+          "CREATE AGGREGATE obj_agg(int) (SFUNC int4pl, STYPE int)",
+          "CREATE AGGREGATE obj_agg() (SFUNC = int4pl, STYPE = int)",
+          "CREATE AGGREGATE obj_agg(int,) (SFUNC = int4pl, STYPE = int)",
+          "CREATE AGGREGATE select(int) (SFUNC = int4pl, STYPE = int)",
+          "CREATE AGGREGATE obj_agg (int) (SFUNC = int4pl, STYPE = int) (SFUNC = int4pl)",
+          "CREATE OR REPLACE OR REPLACE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int)",
+        ],
+      },
+    ),
     item("CREATE OR REPLACE AGGREGATE", agg, [
       "CREATE OR REPLACE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int)",
     ]),
@@ -724,7 +819,23 @@ const alterAggregate: Section = {
         "ALTER AGGREGATE obj_ag_star(*) RENAME TO obj_ag_star2",
         "ALTER AGGREGATE obj_ag_os(float8 ORDER BY anyelement) RENAME TO obj_ag_os2",
       ],
-      { setup: aggSetup },
+      {
+        rejects: [
+          "ALTER AGGREGATE obj_ag RENAME TO obj_ag2",
+          "ALTER AGGREGATE obj_ag() RENAME TO obj_ag2",
+          "ALTER AGGREGATE obj_ag(int,) RENAME TO obj_ag2",
+          "ALTER AGGREGATE obj_ag(int)",
+          "ALTER AGGREGATE obj_ag(int) RENAME obj_ag2",
+          "ALTER AGGREGATE obj_ag(int) OWNER cov_obj_owner",
+          "ALTER AGGREGATE obj_ag(int) SET SCHEMA",
+          "ALTER AGGREGATE obj_ag(int) RENAME TO select",
+          "ALTER AGGREGATE select(int) RENAME TO obj_ag2",
+          "DROP AGGREGATE obj_ag",
+          "DROP AGGREGATE obj_ag(int),",
+          "DROP AGGREGATE IF EXISTS",
+        ],
+        setup: aggSetup,
+      },
     ),
     item(
       "ALTER AGGREGATE … OWNER TO",
@@ -768,11 +879,26 @@ const opSetup = join(
 
 const operators: Section = {
   items: [
-    item("CREATE OPERATOR name ( { FUNCTION | PROCEDURE } = function_name, … )", op, [
-      "CREATE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
-      "CREATE OPERATOR === (PROCEDURE = int4eq, LEFTARG = int, RIGHTARG = int)",
-      "CREATE OPERATOR public.=== (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
-    ]),
+    item(
+      "CREATE OPERATOR name ( { FUNCTION | PROCEDURE } = function_name, … )",
+      op,
+      [
+        "CREATE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+        "CREATE OPERATOR === (PROCEDURE = int4eq, LEFTARG = int, RIGHTARG = int)",
+        "CREATE OPERATOR public.=== (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+      ],
+      {
+        rejects: [
+          "CREATE OPERATOR === ()",
+          "CREATE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int,)",
+          "CREATE OPERATOR === FUNCTION = int4eq",
+          "CREATE OPERATOR === (FUNCTION int4eq, LEFTARG = int)",
+          "CREATE OPERATOR select (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+          "CREATE OPERATOR IF NOT EXISTS === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+          "CREATE OR REPLACE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+        ],
+      },
+    ),
     item("CREATE OPERATOR … RIGHTARG only (prefix operator)", op, [
       "CREATE OPERATOR !!! (FUNCTION = int4um, RIGHTARG = int)",
     ]),
@@ -828,7 +954,15 @@ const operators: Section = {
         "ALTER OPERATOR ===(int, int) SET (MERGES)",
         "ALTER OPERATOR ===(int, int) SET (RESTRICT = eqsel, JOIN = eqjoinsel)",
       ],
-      { setup: opSetup },
+      {
+        rejects: [
+          "ALTER OPERATOR ===(int, int) SET ()",
+          "ALTER OPERATOR ===(int, int) SET (RESTRICT = eqsel,)",
+          "ALTER OPERATOR ===(int, int) SET RESTRICT = eqsel",
+          "ALTER OPERATOR ===(int, int) SET (RESTRICT eqsel)",
+        ],
+        setup: opSetup,
+      },
     ),
     item(
       "DROP OPERATOR",
@@ -841,7 +975,18 @@ const operators: Section = {
         "DROP OPERATOR ===(int, int) CASCADE",
         "DROP OPERATOR ===(int, int) RESTRICT",
       ],
-      { setup: opSetup },
+      {
+        rejects: [
+          "DROP OPERATOR ===(int, NONE)",
+          "DROP OPERATOR ===(int)",
+          "DROP OPERATOR ===()",
+          "DROP OPERATOR ===(int, int),",
+          "DROP OPERATOR ===(int, int) CASCADE RESTRICT",
+          "DROP OPERATOR select(int, int)",
+          "DROP OPERATOR ===",
+        ],
+        setup: opSetup,
+      },
     ),
   ],
   title: "OPERATOR",
@@ -857,10 +1002,26 @@ const opfSetup = "CREATE OPERATOR FAMILY obj_opf USING btree";
 
 const operatorClasses: Section = {
   items: [
-    item("CREATE OPERATOR CLASS … OPERATOR strategy_number operator_name", opc, [
-      "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 <",
-      "CREATE OPERATOR CLASS public.obj_opc FOR TYPE int USING btree AS OPERATOR 1 <, OPERATOR 5 >",
-    ]),
+    item(
+      "CREATE OPERATOR CLASS … OPERATOR strategy_number operator_name",
+      opc,
+      [
+        "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 <",
+        "CREATE OPERATOR CLASS public.obj_opc FOR TYPE int USING btree AS OPERATOR 1 <, OPERATOR 5 >",
+      ],
+      {
+        rejects: [
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree",
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS",
+          "CREATE OPERATOR CLASS obj_opc USING btree AS OPERATOR 1 <",
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int AS OPERATOR 1 <",
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 <,",
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR <",
+          "CREATE OPERATOR CLASS select FOR TYPE int USING btree AS OPERATOR 1 <",
+          "CREATE OPERATOR CLASS obj_opc FOR int USING btree AS OPERATOR 1 <",
+        ],
+      },
+    ),
     item(
       "CREATE OPERATOR CLASS … DEFAULT",
       opc,
@@ -927,7 +1088,16 @@ const operatorClasses: Section = {
         "DROP OPERATOR CLASS obj_opc USING btree CASCADE",
         "DROP OPERATOR CLASS obj_opc USING btree RESTRICT",
       ],
-      { setup: opcSetup },
+      {
+        rejects: [
+          "DROP OPERATOR CLASS obj_opc",
+          "DROP OPERATOR CLASS obj_opc USING",
+          "DROP OPERATOR CLASS USING btree",
+          "DROP OPERATOR CLASS obj_opc USING btree CASCADE RESTRICT",
+          "DROP OPERATOR CLASS obj_opc, obj_opc2 USING btree",
+        ],
+        setup: opcSetup,
+      },
     ),
     item("CREATE OPERATOR FAMILY", doc("createopfamily"), [
       "CREATE OPERATOR FAMILY obj_opf USING btree",
@@ -1007,7 +1177,16 @@ const operatorClasses: Section = {
         "DROP OPERATOR FAMILY obj_opf USING btree CASCADE",
         "DROP OPERATOR FAMILY obj_opf USING btree RESTRICT",
       ],
-      { setup: opfSetup },
+      {
+        rejects: [
+          "DROP OPERATOR FAMILY obj_opf",
+          "DROP OPERATOR FAMILY obj_opf USING btree CASCADE RESTRICT",
+          "DROP OPERATOR FAMILY obj_opf USING btree,",
+          "CREATE OPERATOR FAMILY obj_opf",
+          "CREATE OPERATOR FAMILY select USING btree",
+        ],
+        setup: opfSetup,
+      },
     ),
   ],
   title: "OPERATOR CLASS and OPERATOR FAMILY",
@@ -1046,6 +1225,19 @@ const casts: Section = {
       },
     ),
     item("CREATE CAST … WITH INOUT", cast, ["CREATE CAST (obj_enum AS int) WITH INOUT"], {
+      rejects: [
+        "CREATE CAST (obj_enum AS int)",
+        "CREATE CAST (obj_enum AS int) WITH FUNCTION obj_enum_int(obj_enum) WITHOUT FUNCTION",
+        "CREATE CAST (obj_enum AS int) WITH FUNCTION obj_enum_int(obj_enum) WITH INOUT",
+        "CREATE CAST (obj_enum AS int) WITH FUNCTION",
+        "CREATE CAST (obj_enum AS int) WITHOUT INOUT",
+        "CREATE CAST (obj_enum int) WITH INOUT",
+        "CREATE CAST (obj_enum AS) WITH INOUT",
+        "CREATE CAST obj_enum AS int WITH INOUT",
+        "CREATE CAST (obj_enum AS int, text) WITH INOUT",
+        "CREATE CAST IF NOT EXISTS (obj_enum AS int) WITH INOUT",
+        "CREATE OR REPLACE CAST (obj_enum AS int) WITH INOUT",
+      ],
       setup: castTypes,
     }),
     item(
@@ -1057,7 +1249,18 @@ const casts: Section = {
         "CREATE CAST (obj_int4 AS int) WITHOUT FUNCTION AS IMPLICIT",
         "CREATE CAST (obj_enum AS int) WITH INOUT AS ASSIGNMENT",
       ],
-      { setup: castTypes },
+      {
+        rejects: [
+          "CREATE CAST (obj_enum AS int) WITH FUNCTION obj_enum_int(obj_enum) AS ASSIGNMENT AS IMPLICIT",
+          "CREATE CAST (obj_enum AS int) WITH FUNCTION obj_enum_int(obj_enum) AS IMPLICIT AS IMPLICIT",
+          "CREATE CAST (obj_enum AS int) WITH INOUT AS EXPLICIT",
+          "CREATE CAST (obj_enum AS int) WITH INOUT AS",
+          "CREATE CAST (obj_enum AS int) WITH INOUT ASSIGNMENT",
+          "CREATE CAST (obj_enum AS int) AS IMPLICIT WITH INOUT",
+          "CREATE CAST (obj_int4 AS int) WITHOUT FUNCTION AS ASSIGNMENT AS IMPLICIT",
+        ],
+        setup: castTypes,
+      },
     ),
     item(
       "DROP CAST",
@@ -1068,7 +1271,17 @@ const casts: Section = {
         "DROP CAST (obj_enum AS int) CASCADE",
         "DROP CAST (obj_enum AS int) RESTRICT",
       ],
-      { setup: join(castTypes, "CREATE CAST (obj_enum AS int) WITH INOUT") },
+      {
+        rejects: [
+          "DROP CAST obj_enum AS int",
+          "DROP CAST (obj_enum, int)",
+          "DROP CAST (obj_enum AS int) CASCADE RESTRICT",
+          "DROP CAST (obj_enum AS int),",
+          "DROP CAST (obj_enum AS int), (int AS text)",
+          "DROP CAST (obj_enum AS)",
+        ],
+        setup: join(castTypes, "CREATE CAST (obj_enum AS int) WITH INOUT"),
+      },
     ),
   ],
   title: "CAST",
@@ -1202,10 +1415,28 @@ const convSetup = "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso885
 
 const conversions: Section = {
   items: [
-    item("CREATE CONVERSION", doc("createconversion"), [
-      "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
-      "CREATE CONVERSION public.obj_conv FOR 'LATIN1' TO 'UTF8' FROM pg_catalog.iso8859_1_to_utf8",
-    ]),
+    item(
+      "CREATE CONVERSION",
+      doc("createconversion"),
+      [
+        "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+        "CREATE CONVERSION public.obj_conv FOR 'LATIN1' TO 'UTF8' FROM pg_catalog.iso8859_1_to_utf8",
+      ],
+      {
+        rejects: [
+          "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8'",
+          "CREATE CONVERSION obj_conv TO 'UTF8' FROM iso8859_1_to_utf8",
+          "CREATE CONVERSION obj_conv FOR 'LATIN1' FROM iso8859_1_to_utf8",
+          "CREATE CONVERSION obj_conv FOR LATIN1 TO UTF8 FROM iso8859_1_to_utf8",
+          "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM",
+          "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8,",
+          "CREATE CONVERSION select FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+          "CREATE CONVERSION obj_conv FROM iso8859_1_to_utf8 FOR 'LATIN1' TO 'UTF8'",
+          "CREATE CONVERSION IF NOT EXISTS obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+          "CREATE OR REPLACE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+        ],
+      },
+    ),
     item("CREATE DEFAULT CONVERSION", doc("createconversion"), [
       "CREATE DEFAULT CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
     ]),
@@ -1243,7 +1474,15 @@ const conversions: Section = {
         "DROP CONVERSION obj_conv CASCADE",
         "DROP CONVERSION obj_conv RESTRICT",
       ],
-      { setup: convSetup },
+      {
+        rejects: [
+          "DROP CONVERSION obj_conv CASCADE RESTRICT",
+          "DROP CONVERSION",
+          "DROP CONVERSION obj_conv,",
+          "DROP DEFAULT CONVERSION obj_conv",
+        ],
+        setup: convSetup,
+      },
     ),
   ],
   title: "CONVERSION",
@@ -1257,10 +1496,29 @@ const langSetup = "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler";
 
 const languages: Section = {
   items: [
-    item("CREATE LANGUAGE … HANDLER call_handler", lang, [
-      "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler",
-      "CREATE LANGUAGE obj_lang HANDLER pg_catalog.plpgsql_call_handler",
-    ]),
+    item(
+      "CREATE LANGUAGE … HANDLER call_handler",
+      lang,
+      [
+        "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler",
+        "CREATE LANGUAGE obj_lang HANDLER pg_catalog.plpgsql_call_handler",
+      ],
+      {
+        rejects: [
+          "CREATE LANGUAGE obj_lang HANDLER",
+          "CREATE LANGUAGE obj_lang INLINE plpgsql_inline_handler",
+          "CREATE LANGUAGE obj_lang VALIDATOR plpgsql_validator",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler INLINE",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler VALIDATOR",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler VALIDATOR plpgsql_validator INLINE plpgsql_inline_handler",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler HANDLER plpgsql_call_handler",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler,",
+          "CREATE LANGUAGE select HANDLER plpgsql_call_handler",
+          "CREATE TRUSTED OR REPLACE LANGUAGE obj_lang HANDLER plpgsql_call_handler",
+          "CREATE LANGUAGE IF NOT EXISTS obj_lang HANDLER plpgsql_call_handler",
+        ],
+      },
+    ),
     item("CREATE LANGUAGE … INLINE inline_handler", lang, [
       "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler INLINE plpgsql_inline_handler",
     ]),
@@ -1305,7 +1563,16 @@ const languages: Section = {
         "DROP LANGUAGE obj_lang CASCADE",
         "DROP LANGUAGE obj_lang RESTRICT",
       ],
-      { setup: langSetup },
+      {
+        rejects: [
+          "DROP LANGUAGE obj_lang CASCADE RESTRICT",
+          "DROP LANGUAGE",
+          "DROP PROCEDURAL obj_lang",
+          "DROP LANGUAGE obj_lang,",
+          "DROP TRUSTED LANGUAGE obj_lang",
+        ],
+        setup: langSetup,
+      },
     ),
   ],
   title: "LANGUAGE",
@@ -1328,7 +1595,21 @@ const transformsSection: Section = {
         "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal), TO SQL WITH FUNCTION obj_to_sql(internal))",
         "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql, TO SQL WITH FUNCTION obj_to_sql)",
       ],
-      { setup: transformFunctions },
+      {
+        rejects: [
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql ()",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal),)",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL obj_from_sql(internal))",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITHOUT FUNCTION)",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION)",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql FROM SQL WITH FUNCTION obj_from_sql(internal)",
+          "CREATE TRANSFORM FOR int (FROM SQL WITH FUNCTION obj_from_sql(internal))",
+          "CREATE TRANSFORM int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal))",
+          "CREATE TRANSFORM FOR int LANGUAGE (FROM SQL WITH FUNCTION obj_from_sql(internal))",
+          "CREATE TRANSFORM IF NOT EXISTS FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal))",
+        ],
+        setup: transformFunctions,
+      },
     ),
     item(
       "CREATE OR REPLACE TRANSFORM",
@@ -1347,7 +1628,17 @@ const transformsSection: Section = {
         "DROP TRANSFORM FOR int LANGUAGE plpgsql CASCADE",
         "DROP TRANSFORM FOR int LANGUAGE plpgsql RESTRICT",
       ],
-      { setup: transforms },
+      {
+        rejects: [
+          "DROP TRANSFORM FOR int plpgsql",
+          "DROP TRANSFORM int LANGUAGE plpgsql",
+          "DROP TRANSFORM FOR int",
+          "DROP TRANSFORM FOR int LANGUAGE",
+          "DROP TRANSFORM FOR int LANGUAGE plpgsql CASCADE RESTRICT",
+          "DROP TRANSFORM FOR int LANGUAGE plpgsql,",
+        ],
+        setup: transforms,
+      },
     ),
   ],
   title: "TRANSFORM",
@@ -1358,9 +1649,26 @@ const transformsSection: Section = {
 
 const accessMethods: Section = {
   items: [
-    item("CREATE ACCESS METHOD … TYPE INDEX", doc("create-access-method"), [
-      "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler",
-    ]),
+    item(
+      "CREATE ACCESS METHOD … TYPE INDEX",
+      doc("create-access-method"),
+      ["CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler"],
+      {
+        rejects: [
+          "CREATE ACCESS METHOD obj_am HANDLER bthandler",
+          "CREATE ACCESS METHOD obj_am TYPE INDEX",
+          "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER",
+          "CREATE ACCESS METHOD obj_am TYPE FUNCTION HANDLER bthandler",
+          "CREATE ACCESS METHOD obj_am TYPE INDEX, TABLE HANDLER bthandler",
+          "CREATE ACCESS METHOD obj_am TYPE HANDLER bthandler",
+          "CREATE ACCESS METHOD obj_am HANDLER bthandler TYPE INDEX",
+          "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler,",
+          "CREATE ACCESS METHOD select TYPE INDEX HANDLER bthandler",
+          "CREATE ACCESS METHOD IF NOT EXISTS obj_am TYPE INDEX HANDLER bthandler",
+          "CREATE OR REPLACE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler",
+        ],
+      },
+    ),
     item("CREATE ACCESS METHOD … TYPE TABLE", doc("create-access-method"), [
       "CREATE ACCESS METHOD obj_am TYPE TABLE HANDLER heap_tableam_handler",
     ]),
@@ -1373,7 +1681,15 @@ const accessMethods: Section = {
         "DROP ACCESS METHOD obj_am CASCADE",
         "DROP ACCESS METHOD obj_am RESTRICT",
       ],
-      { setup: "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler" },
+      {
+        rejects: [
+          "DROP ACCESS METHOD obj_am CASCADE RESTRICT",
+          "DROP ACCESS METHOD",
+          "DROP ACCESS METHOD obj_am,",
+          "DROP ACCESS METHOD public.obj_am",
+        ],
+        setup: "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler",
+      },
     ),
   ],
   title: "ACCESS METHOD",
@@ -1391,10 +1707,26 @@ const altCfg = doc("altertsconfig");
 
 const textSearch: Section = {
   items: [
-    item("CREATE TEXT SEARCH CONFIGURATION … ( PARSER = parser_name )", doc("createtsconfig"), [
-      "CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER = default)",
-      "CREATE TEXT SEARCH CONFIGURATION public.obj_cfg (PARSER = pg_catalog.default)",
-    ]),
+    item(
+      "CREATE TEXT SEARCH CONFIGURATION … ( PARSER = parser_name )",
+      doc("createtsconfig"),
+      [
+        "CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER = default)",
+        "CREATE TEXT SEARCH CONFIGURATION public.obj_cfg (PARSER = pg_catalog.default)",
+      ],
+      {
+        rejects: [
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg ()",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER = default,)",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg PARSER = default",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER default)",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg (OPTION = default)",
+          "CREATE TEXT SEARCH CONFIGURATION select (PARSER = default)",
+          "CREATE TEXT SEARCH CONFIGURATION IF NOT EXISTS obj_cfg (PARSER = default)",
+        ],
+      },
+    ),
     item("CREATE TEXT SEARCH CONFIGURATION … ( COPY = source_config )", doc("createtsconfig"), [
       "CREATE TEXT SEARCH CONFIGURATION obj_cfg (COPY = english)",
     ]),
@@ -1405,7 +1737,19 @@ const textSearch: Section = {
         "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH simple",
         "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, asciiword WITH english_stem, simple",
       ],
-      { setup: tsConfig },
+      {
+        rejects: [
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH simple,",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH select",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING IF NOT EXISTS FOR word WITH simple",
+        ],
+        setup: tsConfig,
+      },
     ),
     item(
       "ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]",
@@ -1415,6 +1759,13 @@ const textSearch: Section = {
         "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word, asciiword WITH english_stem, simple",
       ],
       {
+        rejects: [
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING REPLACE simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING REPLACE WITH english_stem",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word REPLACE simple WITH english_stem, simple",
+        ],
         setup: join(
           tsConfig,
           "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, asciiword WITH simple",
@@ -1444,6 +1795,13 @@ const textSearch: Section = {
         "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING IF EXISTS FOR word, asciiword",
       ],
       {
+        rejects: [
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR word,",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR word WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR IF EXISTS word",
+        ],
         setup: join(
           tsConfig,
           "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, asciiword WITH simple",
@@ -1482,12 +1840,26 @@ const textSearch: Section = {
       ],
       { setup: tsConfig },
     ),
-    item("CREATE TEXT SEARCH DICTIONARY", doc("createtsdictionary"), [
-      "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple)",
-      "CREATE TEXT SEARCH DICTIONARY public.obj_dict (TEMPLATE = pg_catalog.simple)",
-      "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple, STOPWORDS = english)",
-      "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple, STOPWORDS = english, ACCEPT = false)",
-    ]),
+    item(
+      "CREATE TEXT SEARCH DICTIONARY",
+      doc("createtsdictionary"),
+      [
+        "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple)",
+        "CREATE TEXT SEARCH DICTIONARY public.obj_dict (TEMPLATE = pg_catalog.simple)",
+        "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple, STOPWORDS = english)",
+        "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple, STOPWORDS = english, ACCEPT = false)",
+      ],
+      {
+        rejects: [
+          "CREATE TEXT SEARCH DICTIONARY obj_dict",
+          "CREATE TEXT SEARCH DICTIONARY obj_dict ()",
+          "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple,)",
+          "CREATE TEXT SEARCH DICTIONARY obj_dict TEMPLATE = simple",
+          "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE simple)",
+          "CREATE TEXT SEARCH DICTIONARY select (TEMPLATE = simple)",
+        ],
+      },
+    ),
     item(
       "ALTER TEXT SEARCH DICTIONARY … ( option [ = value ] [, ...] )",
       doc("altertsdictionary"),
@@ -1530,10 +1902,24 @@ const textSearch: Section = {
       ],
       { setup: tsDict },
     ),
-    item("CREATE TEXT SEARCH PARSER", doc("createtsparser"), [
-      "CREATE TEXT SEARCH PARSER obj_prs (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype)",
-      "CREATE TEXT SEARCH PARSER public.obj_prs (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype, HEADLINE = prsd_headline)",
-    ]),
+    item(
+      "CREATE TEXT SEARCH PARSER",
+      doc("createtsparser"),
+      [
+        "CREATE TEXT SEARCH PARSER obj_prs (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype)",
+        "CREATE TEXT SEARCH PARSER public.obj_prs (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype, HEADLINE = prsd_headline)",
+      ],
+      {
+        rejects: [
+          "CREATE TEXT SEARCH PARSER obj_prs",
+          "CREATE TEXT SEARCH PARSER obj_prs ()",
+          "CREATE TEXT SEARCH PARSER obj_prs (START = prsd_start,)",
+          "CREATE TEXT SEARCH PARSER obj_prs (START = prsd_start, FOO = prsd_end)",
+          "CREATE TEXT SEARCH PARSER obj_prs (START prsd_start)",
+          "CREATE TEXT SEARCH PARSER select (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype)",
+        ],
+      },
+    ),
     item(
       "ALTER TEXT SEARCH PARSER … RENAME TO",
       doc("altertsparser"),
@@ -1557,10 +1943,24 @@ const textSearch: Section = {
       ],
       { setup: tsParser },
     ),
-    item("CREATE TEXT SEARCH TEMPLATE", doc("createtstemplate"), [
-      "CREATE TEXT SEARCH TEMPLATE obj_tmpl (LEXIZE = dsimple_lexize)",
-      "CREATE TEXT SEARCH TEMPLATE public.obj_tmpl (INIT = dsimple_init, LEXIZE = dsimple_lexize)",
-    ]),
+    item(
+      "CREATE TEXT SEARCH TEMPLATE",
+      doc("createtstemplate"),
+      [
+        "CREATE TEXT SEARCH TEMPLATE obj_tmpl (LEXIZE = dsimple_lexize)",
+        "CREATE TEXT SEARCH TEMPLATE public.obj_tmpl (INIT = dsimple_init, LEXIZE = dsimple_lexize)",
+      ],
+      {
+        rejects: [
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl",
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl ()",
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl (LEXIZE = dsimple_lexize,)",
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl (LEXIZE = dsimple_lexize, FOO = dsimple_init)",
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl LEXIZE = dsimple_lexize",
+          "CREATE TEXT SEARCH TEMPLATE select (LEXIZE = dsimple_lexize)",
+        ],
+      },
+    ),
     item(
       "ALTER TEXT SEARCH TEMPLATE … RENAME TO",
       doc("altertstemplate"),
@@ -1610,7 +2010,34 @@ const triggers: Section = {
         "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
         "CREATE TRIGGER obj_trig INSTEAD OF INSERT ON obj_view FOR EACH ROW EXECUTE FUNCTION obj_trg()",
       ],
-      { setup: join(trgSetup, "CREATE VIEW obj_view AS SELECT 1 AS a") },
+      {
+        rejects: [
+          "CREATE TRIGGER select AFTER INSERT ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig FOR EACH ROW AFTER INSERT ON obj_tab EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig INSERT ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT OR ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER UPDATE OF ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT OF a ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT FOR EACH ROW ON obj_tab EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab FOR EACH ROW",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab EXECUTE obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab WHEN true EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab EXECUTE FUNCTION obj_trg() FOR EACH ROW",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab FOR EACH ROW WHEN (true) FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab DEFERRABLE FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg(,)",
+          "CREATE OR REPLACE OR REPLACE TRIGGER obj_trig AFTER INSERT ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE TRIGGER obj_trig AFTER INSERT ON obj_tab REFERENCING NEW TABLE FOR EACH STATEMENT EXECUTE FUNCTION obj_trg()",
+          "DROP TRIGGER obj_trig",
+          "DROP TRIGGER obj_trig ON obj_tab,",
+          "DROP TRIGGER obj_trig, obj_trig2 ON obj_tab",
+          "ALTER TRIGGER obj_trig ON obj_tab RENAME obj_trig2",
+          "ALTER TRIGGER obj_trig RENAME TO obj_trig2",
+        ],
+        setup: join(trgSetup, "CREATE VIEW obj_view AS SELECT 1 AS a"),
+      },
     ),
     item(
       "CREATE TRIGGER … ON table_name (without FOR EACH)",
@@ -1658,6 +2085,15 @@ const triggers: Section = {
       ],
       {
         note: "CREATE OR REPLACE CONSTRAINT TRIGGER parses but the engine refuses it.",
+        rejects: [
+          "CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab FOR EACH STATEMENT EXECUTE FUNCTION obj_trg()",
+          "CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab EXECUTE FUNCTION obj_trg()",
+          "CREATE CONSTRAINT TRIGGER obj_trig BEFORE INSERT ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE CONSTRAINT TRIGGER obj_trig INSTEAD OF INSERT ON obj_tab FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab FOR ROW EXECUTE FUNCTION obj_trg()",
+          "CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab FOR EACH ROW DEFERRABLE EXECUTE FUNCTION obj_trg()",
+          "CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab INITIALLY FOR EACH ROW EXECUTE FUNCTION obj_trg()",
+        ],
         setup: trgSetup,
       },
     ),
@@ -1776,7 +2212,26 @@ const eventTriggers: Section = {
         "CREATE EVENT TRIGGER obj_evt_trg ON table_rewrite EXECUTE FUNCTION obj_evt()",
         "CREATE EVENT TRIGGER obj_evt_trg ON login EXECUTE FUNCTION obj_evt()",
       ],
-      { setup: evtFunction },
+      {
+        rejects: [
+          "CREATE EVENT TRIGGER obj_evt_trg ON unknown_event EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start1 EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON 'ddl_command_start' EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER select ON ddl_command_start EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER from ON ddl_command_start EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start EXECUTE FUNCTION obj_evt",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start EXECUTE obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start, ddl_command_end EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start EXECUTE FUNCTION obj_evt() WHEN TAG IN ('CREATE TABLE')",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start FOR EACH ROW EXECUTE FUNCTION obj_evt()",
+          "CREATE OR REPLACE EVENT TRIGGER obj_evt_trg ON ddl_command_start EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER IF NOT EXISTS obj_evt_trg ON ddl_command_start EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start EXECUTE FUNCTION obj_evt(1)",
+        ],
+        setup: evtFunction,
+      },
     ),
     item(
       "CREATE EVENT TRIGGER … WHEN filter_variable IN ( filter_value [, ...] )",
@@ -1787,6 +2242,16 @@ const eventTriggers: Section = {
       ],
       {
         note: "`[ AND ... ]` is left out: tag is the only filter variable and the engine refuses it twice.",
+        rejects: [
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN TAG IN ('CREATE TABLE') AND TAG IN ('DROP TABLE') EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN unknown_var IN ('CREATE TABLE') EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN TAG IN () EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN TAG IN ('CREATE TABLE',) EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN TAG IN (CREATE TABLE) EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN TAG = 'CREATE TABLE' EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN (TAG IN ('CREATE TABLE')) EXECUTE FUNCTION obj_evt()",
+          "CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN TAG IN ('CREATE TABLE') AND EXECUTE FUNCTION obj_evt()",
+        ],
         setup: evtFunction,
       },
     ),
@@ -1805,7 +2270,21 @@ const eventTriggers: Section = {
         "ALTER EVENT TRIGGER obj_evt_trg ENABLE REPLICA",
         "ALTER EVENT TRIGGER obj_evt_trg ENABLE ALWAYS",
       ],
-      { setup: evtExisting },
+      {
+        rejects: [
+          "ALTER EVENT TRIGGER obj_evt_trg",
+          "ALTER EVENT TRIGGER obj_evt_trg ENABLE DISABLE",
+          "ALTER EVENT TRIGGER obj_evt_trg ENABLE REPLICA ALWAYS",
+          "ALTER EVENT TRIGGER obj_evt_trg DISABLE REPLICA",
+          "ALTER EVENT TRIGGER obj_evt_trg ENABLE ENABLE",
+          "ALTER EVENT TRIGGER obj_evt_trg RENAME obj_evt_trg2",
+          "ALTER EVENT TRIGGER obj_evt_trg OWNER cov_obj_owner",
+          "ALTER EVENT TRIGGER select DISABLE",
+          "DROP EVENT TRIGGER",
+          "DROP EVENT TRIGGER obj_evt_trg,",
+        ],
+        setup: evtExisting,
+      },
     ),
     item(
       "ALTER EVENT TRIGGER … OWNER TO",
@@ -1856,7 +2335,34 @@ const rules: Section = {
         "CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSERT INTO obj_log VALUES (NEW.a)",
         "CREATE RULE obj_rule AS ON INSERT TO public.obj_tab DO INSERT INTO obj_log VALUES (NEW.a)",
       ],
-      { setup: ruleSetup },
+      {
+        rejects: [
+          "CREATE RULE select AS ON INSERT TO obj_tab DO NOTHING",
+          "CREATE RULE from AS ON INSERT TO obj_tab DO NOTHING",
+          "CREATE RULE obj_rule ON INSERT TO obj_tab DO NOTHING",
+          "CREATE RULE obj_rule AS INSERT TO obj_tab DO NOTHING",
+          "CREATE RULE obj_rule AS ON INSERT obj_tab DO NOTHING",
+          "CREATE RULE obj_rule AS ON INSERT TO DO NOTHING",
+          "CREATE RULE obj_rule AS ON INSERT TO obj_tab",
+          "CREATE RULE obj_rule AS ON INSERT TO obj_tab DO",
+          "CREATE RULE obj_rule AS ON TRUNCATE TO obj_tab DO NOTHING",
+          "CREATE RULE obj_rule AS ON INSERT OR UPDATE TO obj_tab DO NOTHING",
+          "CREATE RULE obj_rule AS ON INSERT TO obj_tab DO NOTHING WHERE NEW.a > 0",
+          "CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSTEAD ALSO NOTHING",
+          "CREATE RULE obj_rule AS ON INSERT TO obj_tab DO (NOTIFY obj_chan; NOTHING)",
+          "CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO TRUNCATE obj_log",
+          "CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO CREATE TABLE obj_x (a int)",
+          "CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO INSERT INTO obj_log VALUES (NEW.a) INSERT INTO obj_log VALUES (0)",
+          "CREATE OR REPLACE OR REPLACE RULE obj_rule AS ON INSERT TO obj_tab DO NOTHING",
+          "CREATE RULE IF NOT EXISTS obj_rule AS ON INSERT TO obj_tab DO NOTHING",
+          "ALTER RULE obj_rule ON obj_tab RENAME obj_rule2",
+          "ALTER RULE obj_rule RENAME TO obj_rule2",
+          "DROP RULE obj_rule",
+          "DROP RULE obj_rule ON obj_tab,",
+          "DROP RULE obj_rule, obj_rule2 ON obj_tab",
+        ],
+        setup: ruleSetup,
+      },
     ),
     item(
       "CREATE OR REPLACE RULE",
@@ -1950,8 +2456,13 @@ const rules: Section = {
 
 const policy = doc("createpolicy");
 const policyRole = roles("cov_obj_pol");
-const policySetup = join("CREATE TABLE obj_tab (a int)", policyRole.setup);
-const policyExisting = join(policySetup, "CREATE POLICY obj_pol ON obj_tab USING (true)");
+const policyTable = "CREATE TABLE obj_tab (a int)";
+const policyCreate = "CREATE POLICY obj_pol ON obj_tab USING (true)";
+// Only the two `TO` forms name the role; the other forms do not need it.
+const policyRoleSetup = join(policyTable, policyRole.setup);
+const policyRoleExisting = join(policyRoleSetup, policyCreate);
+const policySetup = policyTable;
+const policyExisting = join(policyTable, policyCreate);
 
 const policies: Section = {
   items: [
@@ -1959,7 +2470,47 @@ const policies: Section = {
       "CREATE POLICY … ON table_name",
       policy,
       ["CREATE POLICY obj_pol ON obj_tab", "CREATE POLICY obj_pol ON public.obj_tab"],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      {
+        rejects: [
+          "CREATE POLICY obj_pol ON obj_tab FOR INSERT USING (true)",
+          "CREATE POLICY obj_pol ON obj_tab FOR INSERT USING (true) WITH CHECK (true)",
+          "CREATE POLICY obj_pol ON obj_tab FOR SELECT WITH CHECK (true)",
+          "CREATE POLICY obj_pol ON obj_tab FOR DELETE WITH CHECK (true)",
+          "CREATE POLICY obj_pol ON obj_tab FOR SELECT USING (true) WITH CHECK (true)",
+          "CREATE POLICY select ON obj_tab",
+          "CREATE POLICY from ON obj_tab",
+          "CREATE POLICY order ON obj_tab",
+          "CREATE OR REPLACE POLICY obj_pol ON obj_tab",
+          "CREATE POLICY IF NOT EXISTS obj_pol ON obj_tab",
+          "CREATE POLICY obj_pol",
+          "CREATE POLICY ON obj_tab",
+          "CREATE POLICY obj_pol obj_tab",
+          "CREATE POLICY obj_pol FOR SELECT ON obj_tab",
+          "CREATE POLICY obj_pol AS PERMISSIVE ON obj_tab",
+          "CREATE POLICY obj_pol ON obj_tab FOR ALL AS PERMISSIVE",
+          "CREATE POLICY obj_pol ON obj_tab TO PUBLIC AS PERMISSIVE",
+          "CREATE POLICY obj_pol ON obj_tab TO PUBLIC FOR ALL",
+          "CREATE POLICY obj_pol ON obj_tab USING (true) FOR ALL",
+          "CREATE POLICY obj_pol ON obj_tab USING (true) TO PUBLIC",
+          "CREATE POLICY obj_pol ON obj_tab WITH CHECK (true) USING (true)",
+          "CREATE POLICY obj_pol ON obj_tab AS PERMISSIVE AS RESTRICTIVE",
+          "CREATE POLICY obj_pol ON obj_tab FOR ALL FOR SELECT",
+          "CREATE POLICY obj_pol ON obj_tab TO PUBLIC TO PUBLIC",
+          "CREATE POLICY obj_pol ON obj_tab AS",
+          "CREATE POLICY obj_pol ON obj_tab AS RESTRICTED",
+          "CREATE POLICY obj_pol ON obj_tab FOR",
+          "CREATE POLICY obj_pol ON obj_tab FOR TRUNCATE",
+          "CREATE POLICY obj_pol ON obj_tab FOR SELECT, INSERT",
+          "CREATE POLICY obj_pol ON obj_tab TO",
+          "CREATE POLICY obj_pol ON obj_tab TO PUBLIC,",
+          "CREATE POLICY obj_pol ON obj_tab USING true",
+          "CREATE POLICY obj_pol ON obj_tab USING ()",
+          "CREATE POLICY obj_pol ON obj_tab WITH (true)",
+          "CREATE POLICY obj_pol ON obj_tab WITH CHECK true",
+          "CREATE POLICY obj_pol ON obj_tab FOR ALL USING (true) USING (true)",
+        ],
+        setup: policySetup,
+      },
     ),
     item(
       "CREATE POLICY … AS { PERMISSIVE | RESTRICTIVE }",
@@ -1968,7 +2519,7 @@ const policies: Section = {
         "CREATE POLICY obj_pol ON obj_tab AS PERMISSIVE",
         "CREATE POLICY obj_pol ON obj_tab AS RESTRICTIVE",
       ],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "CREATE POLICY … FOR { ALL | SELECT | INSERT | UPDATE | DELETE }",
@@ -1980,7 +2531,7 @@ const policies: Section = {
         "CREATE POLICY obj_pol ON obj_tab FOR UPDATE",
         "CREATE POLICY obj_pol ON obj_tab FOR DELETE",
       ],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "CREATE POLICY … TO { role_name | PUBLIC | CURRENT_ROLE | CURRENT_USER | SESSION_USER } [, ...]",
@@ -1993,13 +2544,13 @@ const policies: Section = {
         "CREATE POLICY obj_pol ON obj_tab TO SESSION_USER",
         "CREATE POLICY obj_pol ON obj_tab TO cov_obj_pol, CURRENT_USER",
       ],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { cleanup: policyRole.cleanup, setup: policyRoleSetup },
     ),
     item(
       "CREATE POLICY … USING ( using_expression )",
       policy,
       ["CREATE POLICY obj_pol ON obj_tab USING (a > 0)"],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "CREATE POLICY … WITH CHECK ( check_expression )",
@@ -2008,13 +2559,30 @@ const policies: Section = {
         "CREATE POLICY obj_pol ON obj_tab FOR INSERT WITH CHECK (a > 0)",
         "CREATE POLICY obj_pol ON obj_tab AS RESTRICTIVE FOR UPDATE TO PUBLIC USING (a > 0) WITH CHECK (a > 1)",
       ],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "ALTER POLICY … RENAME TO",
       doc("alterpolicy"),
       ["ALTER POLICY obj_pol ON obj_tab RENAME TO obj_pol2"],
-      { cleanup: policyRole.cleanup, setup: policyExisting },
+      {
+        rejects: [
+          "ALTER POLICY obj_pol ON obj_tab RENAME obj_pol2",
+          "ALTER POLICY obj_pol RENAME TO obj_pol2",
+          "ALTER POLICY obj_pol ON obj_tab RENAME TO select",
+          "ALTER POLICY obj_pol ON obj_tab AS RESTRICTIVE",
+          "ALTER POLICY obj_pol ON obj_tab FOR SELECT",
+          "ALTER POLICY obj_pol ON obj_tab USING (true) TO PUBLIC",
+          "ALTER POLICY obj_pol ON obj_tab WITH CHECK (true) USING (true)",
+          "ALTER POLICY obj_pol ON obj_tab TO PUBLIC,",
+          "ALTER POLICY obj_pol ON obj_tab USING true",
+          "DROP POLICY obj_pol",
+          "DROP POLICY obj_pol ON obj_tab,",
+          "DROP POLICY obj_pol, obj_pol2 ON obj_tab",
+          "DROP POLICY IF EXISTS",
+        ],
+        setup: policyExisting,
+      },
     ),
     item(
       "ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]",
@@ -2026,7 +2594,7 @@ const policies: Section = {
         "ALTER POLICY obj_pol ON obj_tab WITH CHECK (a > 2)",
         "ALTER POLICY obj_pol ON public.obj_tab TO CURRENT_ROLE USING (a > 2) WITH CHECK (a > 3)",
       ],
-      { cleanup: policyRole.cleanup, setup: policyExisting },
+      { cleanup: policyRole.cleanup, setup: policyRoleExisting },
     ),
     item(
       "DROP POLICY",
@@ -2037,7 +2605,7 @@ const policies: Section = {
         "DROP POLICY obj_pol ON obj_tab CASCADE",
         "DROP POLICY obj_pol ON obj_tab RESTRICT",
       ],
-      { cleanup: policyRole.cleanup, setup: policyExisting },
+      { setup: policyExisting },
     ),
   ],
   title: "POLICY",
@@ -2121,10 +2689,30 @@ const altExt = doc("alterextension");
 
 const extensions: Section = {
   items: [
-    item("CREATE EXTENSION", ext, [
-      "CREATE EXTENSION fuzzystrmatch",
-      `CREATE EXTENSION "fuzzystrmatch"`,
-    ]),
+    item(
+      "CREATE EXTENSION",
+      ext,
+      ["CREATE EXTENSION fuzzystrmatch", `CREATE EXTENSION "fuzzystrmatch"`],
+      {
+        rejects: [
+          "CREATE EXTENSION",
+          "CREATE EXTENSION select",
+          "CREATE EXTENSION fuzzystrmatch, pg_trgm",
+          "CREATE EXTENSION 'fuzzystrmatch'",
+          "CREATE OR REPLACE EXTENSION fuzzystrmatch",
+          "CREATE EXTENSION IF EXISTS fuzzystrmatch",
+          "CREATE EXTENSION NOT EXISTS fuzzystrmatch",
+          "CREATE EXTENSION fuzzystrmatch VERSION",
+          "CREATE EXTENSION fuzzystrmatch VERSION 1.1",
+          "CREATE EXTENSION fuzzystrmatch SCHEMA",
+          "CREATE EXTENSION fuzzystrmatch SCHEMA 'public'",
+          "CREATE EXTENSION fuzzystrmatch WITH WITH SCHEMA public",
+          "CREATE EXTENSION fuzzystrmatch CASCADE CASCADE",
+          "CREATE EXTENSION fuzzystrmatch SCHEMA public,",
+          "CREATE EXTENSION IF NOT EXISTS",
+        ],
+      },
+    ),
     item("CREATE EXTENSION IF NOT EXISTS", ext, ["CREATE EXTENSION IF NOT EXISTS fuzzystrmatch"]),
     item(
       "CREATE EXTENSION … [ WITH ] SCHEMA schema_name",
@@ -2148,7 +2736,24 @@ const extensions: Section = {
       "ALTER EXTENSION … UPDATE [ TO new_version ]",
       altExt,
       ["ALTER EXTENSION fuzzystrmatch UPDATE", "ALTER EXTENSION fuzzystrmatch UPDATE TO '1.2'"],
-      { setup: "CREATE EXTENSION fuzzystrmatch VERSION '1.1'" },
+      {
+        rejects: [
+          "ALTER EXTENSION fuzzystrmatch",
+          "ALTER EXTENSION fuzzystrmatch UPDATE TO",
+          "ALTER EXTENSION fuzzystrmatch UPDATE TO 1.2",
+          "ALTER EXTENSION fuzzystrmatch UPDATE '1.2'",
+          "ALTER EXTENSION fuzzystrmatch UPDATE UPDATE",
+          "ALTER EXTENSION fuzzystrmatch SET SCHEMA",
+          "ALTER EXTENSION fuzzystrmatch ADD",
+          "ALTER EXTENSION fuzzystrmatch ADD TABLE",
+          "ALTER EXTENSION select UPDATE",
+          "DROP EXTENSION",
+          "DROP EXTENSION fuzzystrmatch,",
+          "DROP EXTENSION IF EXISTS",
+          "DROP EXTENSION fuzzystrmatch CASCADE RESTRICT",
+        ],
+        setup: "CREATE EXTENSION fuzzystrmatch VERSION '1.1'",
+      },
     ),
     item(
       "ALTER EXTENSION … SET SCHEMA",
@@ -2219,7 +2824,18 @@ const mappingRole = roles("cov_obj_um");
 
 const foreignDataWrappers: Section = {
   items: [
-    item("CREATE FOREIGN DATA WRAPPER", fdw, ["CREATE FOREIGN DATA WRAPPER obj_fdw"]),
+    item("CREATE FOREIGN DATA WRAPPER", fdw, ["CREATE FOREIGN DATA WRAPPER obj_fdw"], {
+      rejects: [
+        "CREATE FOREIGN DATA WRAPPER select",
+        "CREATE FOREIGN DATA WRAPPER",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw HANDLER",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw OPTIONS (obj_opt 'a') HANDLER file_fdw_handler",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw OPTIONS ()",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw OPTIONS (obj_opt)",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw OPTIONS (ADD obj_opt 'a')",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw VALIDATOR",
+      ],
+    }),
     item(
       "CREATE FOREIGN DATA WRAPPER … HANDLER handler_function | NO HANDLER",
       fdw,
@@ -2287,7 +2903,18 @@ const foreignDataWrappers: Section = {
       "ALTER FOREIGN DATA WRAPPER … RENAME TO",
       altFdw,
       ["ALTER FOREIGN DATA WRAPPER obj_fdw RENAME TO obj_fdw2"],
-      { setup: fdwExisting },
+      {
+        rejects: [
+          "ALTER FOREIGN DATA WRAPPER obj_fdw",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw RENAME TO",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw OPTIONS (obj_opt2 'b') HANDLER file_fdw_handler",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw OPTIONS ()",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw OPTIONS (DROP obj_opt 'a')",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw OWNER TO",
+          "ALTER FOREIGN DATA WRAPPER select RENAME TO obj_fdw2",
+        ],
+        setup: fdwExisting,
+      },
     ),
     item(
       "DROP FOREIGN DATA WRAPPER",
@@ -2299,7 +2926,14 @@ const foreignDataWrappers: Section = {
         "DROP FOREIGN DATA WRAPPER obj_fdw CASCADE",
         "DROP FOREIGN DATA WRAPPER obj_fdw RESTRICT",
       ],
-      { setup: join(fdwExisting, "CREATE FOREIGN DATA WRAPPER obj_fdw2") },
+      {
+        rejects: [
+          "DROP FOREIGN DATA WRAPPER",
+          "DROP FOREIGN DATA WRAPPER obj_fdw CASCADE RESTRICT",
+          "DROP FOREIGN DATA WRAPPER IF obj_fdw",
+        ],
+        setup: join(fdwExisting, "CREATE FOREIGN DATA WRAPPER obj_fdw2"),
+      },
     ),
     item(
       "CREATE SERVER",
@@ -2308,7 +2942,20 @@ const foreignDataWrappers: Section = {
         "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw",
         "CREATE SERVER IF NOT EXISTS obj_srv FOREIGN DATA WRAPPER obj_fdw",
       ],
-      { setup: "CREATE FOREIGN DATA WRAPPER obj_fdw" },
+      {
+        rejects: [
+          "CREATE SERVER obj_srv",
+          "CREATE SERVER select FOREIGN DATA WRAPPER obj_fdw",
+          "CREATE SERVER obj_srv OPTIONS (obj_opt 'a') FOREIGN DATA WRAPPER obj_fdw",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw TYPE 'obj'",
+          "CREATE SERVER obj_srv VERSION '1.0' TYPE 'obj' FOREIGN DATA WRAPPER obj_fdw",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw OPTIONS (obj_opt 'a') VERSION '1.0'",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw OPTIONS ()",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw VERSION",
+        ],
+        setup: "CREATE FOREIGN DATA WRAPPER obj_fdw",
+      },
     ),
     item(
       "CREATE SERVER … TYPE 'server_type' VERSION 'server_version'",
@@ -2345,6 +2992,15 @@ const foreignDataWrappers: Section = {
       { cleanup: superOwner.cleanup, setup: join(srvExisting, superOwner.setup) },
     ),
     item("ALTER SERVER … RENAME TO", altSrv, ["ALTER SERVER obj_srv RENAME TO obj_srv2"], {
+      rejects: [
+        "ALTER SERVER obj_srv",
+        "ALTER SERVER obj_srv RENAME TO",
+        "ALTER SERVER obj_srv OPTIONS (SET obj_opt 'c') VERSION '2.0'",
+        "ALTER SERVER obj_srv TYPE 'obj'",
+        "ALTER SERVER obj_srv OPTIONS ()",
+        "ALTER SERVER obj_srv OWNER TO",
+        "ALTER SERVER select VERSION '2.0'",
+      ],
       setup: srvExisting,
     }),
     item(
@@ -2357,7 +3013,10 @@ const foreignDataWrappers: Section = {
         "DROP SERVER obj_srv CASCADE",
         "DROP SERVER obj_srv RESTRICT",
       ],
-      { setup: join(srvExisting, "CREATE SERVER obj_srv2 FOREIGN DATA WRAPPER obj_fdw") },
+      {
+        rejects: ["DROP SERVER", "DROP SERVER obj_srv CASCADE RESTRICT"],
+        setup: join(srvExisting, "CREATE SERVER obj_srv2 FOREIGN DATA WRAPPER obj_fdw"),
+      },
     ),
     item(
       "CREATE USER MAPPING FOR { user_name | USER | CURRENT_ROLE | CURRENT_USER | PUBLIC } SERVER",
@@ -2369,7 +3028,20 @@ const foreignDataWrappers: Section = {
         "CREATE USER MAPPING FOR CURRENT_USER SERVER obj_srv",
         "CREATE USER MAPPING FOR PUBLIC SERVER obj_srv",
       ],
-      { cleanup: mappingRole.cleanup, setup: join(srvExisting, mappingRole.setup) },
+      {
+        cleanup: mappingRole.cleanup,
+        rejects: [
+          "CREATE USER MAPPING FOR PUBLIC",
+          "CREATE USER MAPPING FOR SERVER obj_srv",
+          "CREATE USER MAPPING SERVER obj_srv",
+          "CREATE USER MAPPING FOR select SERVER obj_srv",
+          "CREATE USER MAPPING FOR PUBLIC OPTIONS (obj_user 'u') SERVER obj_srv",
+          "CREATE USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS ()",
+          "CREATE USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS (obj_user)",
+          "CREATE USER MAPPING IF EXISTS FOR PUBLIC SERVER obj_srv",
+        ],
+        setup: join(srvExisting, mappingRole.setup),
+      },
     ),
     item(
       "CREATE USER MAPPING IF NOT EXISTS … OPTIONS ( option 'value' [, ...] )",
@@ -2393,6 +3065,15 @@ const foreignDataWrappers: Section = {
       ],
       {
         cleanup: mappingRole.cleanup,
+        rejects: [
+          "ALTER USER MAPPING FOR PUBLIC SERVER obj_srv",
+          "ALTER USER MAPPING FOR PUBLIC OPTIONS (SET obj_opt 'b')",
+          "ALTER USER MAPPING FOR SERVER obj_srv OPTIONS (SET obj_opt 'b')",
+          "ALTER USER MAPPING SERVER obj_srv OPTIONS (SET obj_opt 'b')",
+          "ALTER USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS ()",
+          "ALTER USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS (DROP obj_opt 'a')",
+          "ALTER USER MAPPING IF EXISTS FOR PUBLIC SERVER obj_srv OPTIONS (SET obj_opt 'b')",
+        ],
         setup: join(
           srvExisting,
           mappingRole.setup,
@@ -2415,6 +3096,14 @@ const foreignDataWrappers: Section = {
       ],
       {
         cleanup: mappingRole.cleanup,
+        rejects: [
+          "DROP USER MAPPING FOR PUBLIC",
+          "DROP USER MAPPING FOR SERVER obj_srv",
+          "DROP USER MAPPING SERVER obj_srv",
+          "DROP USER MAPPING FOR PUBLIC SERVER obj_srv CASCADE",
+          "DROP USER MAPPING FOR select SERVER obj_srv",
+          "DROP USER MAPPING IF EXISTS FOR PUBLIC",
+        ],
         setup: join(
           srvExisting,
           mappingRole.setup,
@@ -2449,7 +3138,28 @@ const foreignTables: Section = {
         "CREATE FOREIGN TABLE public.obj_ft (a int, b text) SERVER obj_srv",
         "CREATE FOREIGN TABLE obj_ft () SERVER obj_srv",
       ],
-      { setup: fdwServer },
+      {
+        rejects: [
+          "CREATE FOREIGN TABLE obj_ft (a int)",
+          "CREATE FOREIGN TABLE obj_ft () OPTIONS (obj_opt 'a')",
+          "CREATE FOREIGN TABLE obj_ft (a int) OPTIONS (obj_opt 'a') SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int) PARTITION BY RANGE (a) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv PARTITION BY RANGE (a)",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv INHERITS (obj_parent)",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv WITH (fillfactor = 10)",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv TABLESPACE pg_default",
+          "CREATE FOREIGN TABLE select (a int) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER select",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER",
+          "CREATE UNLOGGED FOREIGN TABLE obj_ft (a int) SERVER obj_srv",
+          "CREATE TEMPORARY FOREIGN TABLE obj_ft (a int) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int,) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft PARTITION OF obj_parent SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft PARTITION OF obj_parent DEFAULT",
+          "CREATE FOREIGN TABLE obj_ft (a int) PARTITION OF obj_parent DEFAULT SERVER obj_srv",
+        ],
+        setup: fdwServer,
+      },
     ),
     item(
       "CREATE FOREIGN TABLE IF NOT EXISTS",
@@ -2546,7 +3256,18 @@ const foreignTables: Section = {
         "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt 'a')",
         "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt 'a', obj_opt2 'b')",
       ],
-      { setup: fdwServer },
+      {
+        rejects: [
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS ()",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt)",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (SET obj_opt 'a')",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt 'a',)",
+          "CREATE FOREIGN TABLE obj_ft (a int OPTIONS ()) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int OPTIONS (obj_column)) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int OPTIONS (ADD obj_column 'x')) SERVER obj_srv",
+        ],
+        setup: fdwServer,
+      },
     ),
     item(
       "CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec",
@@ -2698,7 +3419,29 @@ const foreignTables: Section = {
         "ALTER FOREIGN TABLE obj_ft ADD CONSTRAINT obj_ck CHECK (a > 0)",
         "ALTER FOREIGN TABLE obj_ft ADD CHECK (a > 0) NOT VALID",
       ],
-      { setup: ftExisting },
+      {
+        rejects: [
+          "ALTER FOREIGN TABLE obj_ft",
+          "ALTER FOREIGN TABLE obj_ft OPTIONS ()",
+          "ALTER FOREIGN TABLE obj_ft OPTIONS (obj_opt)",
+          "ALTER FOREIGN TABLE obj_ft ADD COLUMN",
+          "ALTER FOREIGN TABLE obj_ft ADD COLUMN c",
+          "ALTER FOREIGN TABLE obj_ft ATTACH PARTITION obj_part DEFAULT",
+          "ALTER FOREIGN TABLE obj_ft DETACH PARTITION obj_part",
+          "ALTER FOREIGN TABLE obj_ft RENAME CONSTRAINT obj_ck TO obj_ck2",
+          "ALTER FOREIGN TABLE obj_ft RENAME COLUMN a",
+          "ALTER FOREIGN TABLE obj_ft RENAME TO",
+          "ALTER FOREIGN TABLE obj_ft SET SCHEMA",
+          "ALTER FOREIGN TABLE obj_ft OWNER TO",
+          "ALTER FOREIGN TABLE obj_ft ALTER COLUMN a OPTIONS",
+          "ALTER FOREIGN TABLE obj_ft ALTER COLUMN a OPTIONS (ADD obj_column)",
+          "ALTER FOREIGN TABLE obj_ft ADD CHECK (a > 0) NOT VALID NOT VALID NO",
+          "ALTER FOREIGN TABLE obj_ft ADD COLUMN c int,",
+          "ALTER FOREIGN TABLE IF EXISTS",
+          "ALTER FOREIGN TABLE select ADD COLUMN c int",
+        ],
+        setup: ftExisting,
+      },
     ),
     item(
       "ALTER FOREIGN TABLE … VALIDATE CONSTRAINT constraint_name",
@@ -2825,7 +3568,15 @@ const foreignTables: Section = {
         "DROP FOREIGN TABLE obj_ft CASCADE",
         "DROP FOREIGN TABLE obj_ft RESTRICT",
       ],
-      { setup: join(ftExisting, "CREATE FOREIGN TABLE obj_ft2 (a int) SERVER obj_srv") },
+      {
+        rejects: [
+          "DROP FOREIGN TABLE",
+          "DROP FOREIGN TABLE obj_ft CASCADE RESTRICT",
+          "DROP FOREIGN TABLE IF obj_ft",
+          "DROP FOREIGN TABLE obj_ft,",
+        ],
+        setup: join(ftExisting, "CREATE FOREIGN TABLE obj_ft2 (a int) SERVER obj_srv"),
+      },
     ),
   ],
   title: "FOREIGN TABLE",
@@ -2848,7 +3599,19 @@ const importForeignSchema: Section = {
       "IMPORT FOREIGN SCHEMA … FROM SERVER … INTO",
       doc("importforeignschema"),
       ["IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local"],
-      { setup: importSetup },
+      {
+        rejects: [
+          "IMPORT FOREIGN SCHEMA obj_remote INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA select FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER select INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO",
+          "IMPORT FOREIGN SCHEMA obj_remote INTO obj_local FROM SERVER obj_pg",
+        ],
+        setup: importSetup,
+      },
     ),
     item(
       "IMPORT FOREIGN SCHEMA … { LIMIT TO | EXCEPT } ( table_name [, ...] )",
@@ -2858,7 +3621,17 @@ const importForeignSchema: Section = {
         "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt, obj_rt2) FROM SERVER obj_pg INTO obj_local",
         "IMPORT FOREIGN SCHEMA obj_remote EXCEPT (obj_rt) FROM SERVER obj_pg INTO obj_local",
       ],
-      { setup: importSetup },
+      {
+        rejects: [
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local LIMIT TO (obj_rt)",
+          "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO () FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO obj_rt FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt) EXCEPT (obj_rt2) FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote EXCEPT () FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt,) FROM SERVER obj_pg INTO obj_local",
+        ],
+        setup: importSetup,
+      },
     ),
     item(
       "IMPORT FOREIGN SCHEMA … OPTIONS ( option 'value' [, ...] )",
@@ -2867,7 +3640,16 @@ const importForeignSchema: Section = {
         "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default 'true')",
         "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default 'true', import_not_null 'false')",
       ],
-      { setup: importSetup },
+      {
+        rejects: [
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS ()",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default)",
+          "IMPORT FOREIGN SCHEMA obj_remote OPTIONS (import_default 'true') FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg OPTIONS (import_default 'true') INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (ADD import_default 'true')",
+        ],
+        setup: importSetup,
+      },
     ),
   ],
   title: "IMPORT FOREIGN SCHEMA",
@@ -2888,11 +3670,32 @@ const pubExisting = join(pubTables, "CREATE PUBLICATION obj_pub FOR TABLE obj_ta
 
 const publications: Section = {
   items: [
-    item("CREATE PUBLICATION", pub, ["CREATE PUBLICATION obj_pub"]),
+    item("CREATE PUBLICATION", pub, ["CREATE PUBLICATION obj_pub"], {
+      rejects: [
+        "CREATE PUBLICATION",
+        "CREATE PUBLICATION select",
+        "CREATE PUBLICATION obj_pub FOR",
+        "CREATE PUBLICATION obj_pub WITH (publish = 'insert') FOR TABLE obj_tab",
+        "CREATE PUBLICATION obj_pub WITH ()",
+        "CREATE PUBLICATION obj_pub WITH publish = 'insert'",
+        "CREATE PUBLICATION obj_pub WITH (publish = 'insert',)",
+        "CREATE PUBLICATION IF NOT EXISTS obj_pub",
+        "CREATE PUBLICATION obj_pub, obj_pub2",
+      ],
+    }),
     item(
       "CREATE PUBLICATION … FOR ALL TABLES",
       doc("createpublication", "SQL-CREATEPUBLICATION-PARAMS-FOR-ALL-TABLES"),
       ["CREATE PUBLICATION obj_pub FOR ALL TABLES"],
+      {
+        rejects: [
+          "CREATE PUBLICATION obj_pub FOR ALL",
+          "CREATE PUBLICATION obj_pub FOR ALL TABLES, TABLE obj_tab",
+          "CREATE PUBLICATION obj_pub FOR ALL TABLES FOR TABLE obj_tab",
+          "CREATE PUBLICATION obj_pub FOR ALL TABLES IN SCHEMA obj_s",
+          "CREATE PUBLICATION obj_pub FOR ALL TABLE",
+        ],
+      },
     ),
     item(
       "CREATE PUBLICATION … FOR TABLE [ ONLY ] table_name [ * ] [, ...]",
@@ -2903,7 +3706,21 @@ const publications: Section = {
         "CREATE PUBLICATION obj_pub FOR TABLE ONLY obj_tab",
         "CREATE PUBLICATION obj_pub FOR TABLE obj_tab *",
       ],
-      { setup: pubTables },
+      {
+        rejects: [
+          "CREATE PUBLICATION obj_pub FOR TABLE",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab,",
+          "CREATE PUBLICATION obj_pub FOR TABLE select",
+          "CREATE PUBLICATION obj_pub FOR ONLY obj_tab",
+          "CREATE PUBLICATION obj_pub FOR TABLE ONLY",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab WHERE a > 0",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab WHERE ()",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab () WHERE (a > 0)",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab (a,)",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab WHERE (a > 0) (a)",
+        ],
+        setup: pubTables,
+      },
     ),
     item(
       "CREATE PUBLICATION … FOR TABLE table_name ( column_name [, ...] )",
@@ -2931,7 +3748,20 @@ const publications: Section = {
         "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s, obj_s2",
         "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA CURRENT_SCHEMA",
       ],
-      { setup: pubTables },
+      {
+        rejects: [
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s WHERE (a > 0)",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA CURRENT_SCHEMA WHERE (a > 0)",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s (a)",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA select",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN obj_s",
+          "CREATE PUBLICATION obj_pub FOR TABLES SCHEMA obj_s",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s,",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s.obj_t",
+        ],
+        setup: pubTables,
+      },
     ),
     item(
       "CREATE PUBLICATION … FOR publication_object [, ...]",
@@ -2965,7 +3795,21 @@ const publications: Section = {
         "ALTER PUBLICATION obj_pub ADD TABLES IN SCHEMA CURRENT_SCHEMA",
         "ALTER PUBLICATION obj_pub ADD TABLE obj_tab2, TABLES IN SCHEMA obj_s",
       ],
-      { setup: pubExisting },
+      {
+        rejects: [
+          "ALTER PUBLICATION obj_pub ADD",
+          "ALTER PUBLICATION obj_pub ADD TABLE",
+          "ALTER PUBLICATION obj_pub ADD TABLES IN SCHEMA",
+          "ALTER PUBLICATION obj_pub ADD TABLES IN SCHEMA obj_s WHERE (a > 0)",
+          "ALTER PUBLICATION obj_pub ADD ALL TABLES",
+          "ALTER PUBLICATION obj_pub ADD obj_tab2,",
+          "ALTER PUBLICATION obj_pub ADD TABLE obj_tab2 WHERE a > 0",
+          "ALTER PUBLICATION obj_pub",
+          "ALTER PUBLICATION select ADD TABLE obj_tab2",
+          "ALTER PUBLICATION obj_pub ADD TABLE obj_tab2 WITH (publish = 'insert')",
+        ],
+        setup: pubExisting,
+      },
     ),
     item(
       "ALTER PUBLICATION … SET publication_object [, ...]",
@@ -2976,7 +3820,19 @@ const publications: Section = {
         "ALTER PUBLICATION obj_pub SET TABLES IN SCHEMA obj_s, obj_s2",
         "ALTER PUBLICATION obj_pub SET TABLE obj_tab, TABLES IN SCHEMA obj_s",
       ],
-      { setup: pubExisting },
+      {
+        rejects: [
+          "ALTER PUBLICATION obj_pub SET",
+          "ALTER PUBLICATION obj_pub SET TABLE",
+          "ALTER PUBLICATION obj_pub SET TABLES IN SCHEMA",
+          "ALTER PUBLICATION obj_pub SET ALL TABLES",
+          "ALTER PUBLICATION obj_pub SET ()",
+          "ALTER PUBLICATION obj_pub SET (publish = 'insert') TABLE obj_tab",
+          "ALTER PUBLICATION obj_pub SET (publish = 'insert',)",
+          "ALTER PUBLICATION obj_pub SET publish = 'insert'",
+        ],
+        setup: pubExisting,
+      },
     ),
     item(
       "ALTER PUBLICATION … DROP publication_drop_object [, ...]",
@@ -2990,6 +3846,16 @@ const publications: Section = {
         "ALTER PUBLICATION obj_pub DROP TABLE obj_tab, TABLES IN SCHEMA obj_s",
       ],
       {
+        rejects: [
+          "ALTER PUBLICATION obj_pub DROP",
+          "ALTER PUBLICATION obj_pub DROP TABLE",
+          "ALTER PUBLICATION obj_pub DROP TABLES IN SCHEMA",
+          "ALTER PUBLICATION obj_pub DROP ALL TABLES",
+          "ALTER PUBLICATION obj_pub DROP TABLE obj_tab,",
+          "ALTER PUBLICATION obj_pub DROP TABLE obj_tab (a)",
+          "ALTER PUBLICATION obj_pub DROP TABLE obj_tab WHERE (a > 0)",
+          "ALTER PUBLICATION obj_pub DROP TABLES IN SCHEMA obj_s WHERE (a > 0)",
+        ],
         setup: join(
           pubExisting,
           "ALTER PUBLICATION obj_pub ADD TABLES IN SCHEMA obj_s, CURRENT_SCHEMA",
@@ -3020,6 +3886,15 @@ const publications: Section = {
       altPub,
       ["ALTER PUBLICATION obj_pub RENAME TO obj_pub2"],
       {
+        rejects: [
+          "ALTER PUBLICATION obj_pub RENAME",
+          "ALTER PUBLICATION obj_pub RENAME TO",
+          "ALTER PUBLICATION obj_pub OWNER TO",
+          "ALTER PUBLICATION obj_pub OWNER cov_obj_super",
+          "ALTER PUBLICATION obj_pub RENAME TO select",
+          "ALTER PUBLICATION IF EXISTS obj_pub RENAME TO obj_pub2",
+          "ALTER PUBLICATION obj_pub SET SCHEMA obj_s",
+        ],
         setup: pubExisting,
       },
     ),
@@ -3033,7 +3908,16 @@ const publications: Section = {
         "DROP PUBLICATION obj_pub CASCADE",
         "DROP PUBLICATION obj_pub RESTRICT",
       ],
-      { setup: join(pubExisting, "CREATE PUBLICATION obj_pub2") },
+      {
+        rejects: [
+          "DROP PUBLICATION",
+          "DROP PUBLICATION obj_pub CASCADE RESTRICT",
+          "DROP PUBLICATION IF obj_pub",
+          "DROP PUBLICATION obj_pub,",
+          "DROP PUBLICATION IF EXISTS",
+        ],
+        setup: join(pubExisting, "CREATE PUBLICATION obj_pub2"),
+      },
     ),
   ],
   title: "PUBLICATION",
@@ -3048,14 +3932,34 @@ const subParam = (anchor: string) =>
   doc("createsubscription", `SQL-CREATESUBSCRIPTION-PARAMS-WITH-${anchor}`);
 const altSub = (anchor: string) =>
   doc("altersubscription", `SQL-ALTERSUBSCRIPTION-PARAMS-${anchor}`);
+const subBase = "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub";
 const subCreate = (options: string) =>
   `CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false${options})`;
-const subExisting = join(
+// The setups end with a semicolon: the probe is replayed in one document with them.
+const subOpen = join(
   "BEGIN",
   "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub, obj_pub2 WITH (connect = false)",
 );
-const subOption = (form: string, anchor: string, probes: readonly string[]) =>
-  item(`CREATE SUBSCRIPTION … WITH ( ${form} )`, subParam(anchor), probes, { setup: "BEGIN" });
+const subExisting = `${subOpen};`;
+// An enabled subscription, so that a refresh runs; the transaction stays open and is rolled back.
+const subEnabled = `${join(
+  subOpen,
+  "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')",
+  "ALTER SUBSCRIPTION obj_sub ENABLE",
+)};`;
+// A refresh is refused in a transaction block, so these probes run after the commit.
+const subRefreshable = `${subEnabled}\nCOMMIT;`;
+const subOption = (
+  form: string,
+  anchor: string,
+  probes: readonly string[],
+  rejects: readonly string[] = [],
+) =>
+  item(`CREATE SUBSCRIPTION … WITH ( ${form} )`, subParam(anchor), probes, {
+    oneDocument: true,
+    ...(rejects.length === 0 ? {} : { rejects }),
+    setup: "BEGIN;",
+  });
 
 const subscriptions: Section = {
   items: [
@@ -3066,38 +3970,118 @@ const subscriptions: Section = {
         "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false)",
         "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub, obj_pub2 WITH (connect = false)",
       ],
-      { setup: "BEGIN" },
+      {
+        oneDocument: true,
+        rejects: [
+          "CREATE SUBSCRIPTION obj_sub PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere'",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION dbname PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub,",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION 'obj_pub'",
+          "CREATE SUBSCRIPTION obj_sub PUBLICATION obj_pub CONNECTION 'dbname=obj_nowhere'",
+          "CREATE SUBSCRIPTION obj_sub WITH (connect = false) CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION select CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION select",
+          "CREATE SUBSCRIPTION IF NOT EXISTS obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH ()",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false,)",
+        ],
+        setup: "BEGIN;",
+      },
     ),
-    subOption("connect", "CONNECT", [
-      "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = 'false')",
-    ]),
-    subOption("create_slot", "CREATE-SLOT", [subCreate(", create_slot = false")]),
-    subOption("enabled", "ENABLED", [subCreate(", enabled = false")]),
-    subOption("slot_name", "SLOT-NAME", [
-      subCreate(", slot_name = NONE"),
-      subCreate(", slot_name = 'obj_slot'"),
-    ]),
+    subOption(
+      "connect",
+      "CONNECT",
+      [
+        "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = 'false')",
+      ],
+      [
+        `${subBase} WITH (connect = false, enabled = true)`,
+        `${subBase} WITH (connect = false, create_slot = true)`,
+        `${subBase} WITH (connect = false, copy_data = true)`,
+        `${subBase} WITH (connect = false, connect = false)`,
+        `${subBase} WITH (connect = maybe)`,
+        `${subBase} WITH (obj_unknown = true)`,
+        `${subBase} WITH (connect = false, obj_unknown = true)`,
+      ],
+    ),
+    subOption(
+      "create_slot",
+      "CREATE-SLOT",
+      [subCreate(", create_slot = false")],
+      [subCreate(", create_slot = false, create_slot = false"), subCreate(", create_slot = maybe")],
+    ),
+    subOption(
+      "enabled",
+      "ENABLED",
+      [subCreate(", enabled = false")],
+      [subCreate(", enabled = false, enabled = false"), subCreate(", enabled = maybe")],
+    ),
+    subOption(
+      "slot_name",
+      "SLOT-NAME",
+      [subCreate(", slot_name = NONE"), subCreate(", slot_name = 'obj_slot'")],
+      [
+        `${subBase} WITH (slot_name = NONE, create_slot = true)`,
+        `${subBase} WITH (slot_name = NONE, enabled = true)`,
+        `${subBase} WITH (slot_name = NONE, enabled = true, create_slot = false)`,
+        subCreate(", slot_name = 'obj_slot', slot_name = NONE"),
+        subCreate(", slot_name ="),
+      ],
+    ),
     subOption("binary", "BINARY", [subCreate(", binary = true"), subCreate(", binary")]),
-    subOption("copy_data", "COPY-DATA", [subCreate(", copy_data = false")]),
-    subOption("streaming", "STREAMING", [
-      subCreate(", streaming = on"),
-      subCreate(", streaming = off"),
-      subCreate(", streaming = parallel"),
-    ]),
+    subOption(
+      "copy_data",
+      "COPY-DATA",
+      [subCreate(", copy_data = false")],
+      [subCreate(", copy_data = false, copy_data = false"), subCreate(", copy_data = maybe")],
+    ),
+    subOption(
+      "streaming",
+      "STREAMING",
+      [
+        subCreate(", streaming = on"),
+        subCreate(", streaming = off"),
+        subCreate(", streaming = parallel"),
+      ],
+      [subCreate(", streaming = sometimes"), subCreate(", streaming = on, streaming = off")],
+    ),
     subOption("synchronous_commit", "SYNCHRONOUS-COMMIT", [
       subCreate(", synchronous_commit = 'remote_apply'"),
     ]),
-    subOption("two_phase", "TWO-PHASE", [subCreate(", two_phase = true")]),
+    subOption(
+      "two_phase",
+      "TWO-PHASE",
+      [subCreate(", two_phase = true")],
+      [subCreate(", two_phase = true, two_phase = false"), subCreate(", two_phase = ")],
+    ),
     subOption("disable_on_error", "DISABLE-ON-ERROR", [subCreate(", disable_on_error = true")]),
     subOption("password_required", "PASSWORD-REQUIRED", [subCreate(", password_required = false")]),
     subOption("run_as_owner", "RUN-AS-OWNER", [subCreate(", run_as_owner = true")]),
-    subOption("origin", "ORIGIN", [subCreate(", origin = none"), subCreate(", origin = any")]),
+    subOption(
+      "origin",
+      "ORIGIN",
+      [subCreate(", origin = none"), subCreate(", origin = any")],
+      [subCreate(", origin = none, origin = any")],
+    ),
     subOption("failover", "FAILOVER", [subCreate(", failover = true")]),
     item(
       "ALTER SUBSCRIPTION … CONNECTION 'conninfo'",
       altSub("CONNECTION"),
       ["ALTER SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_elsewhere'"],
-      { setup: subExisting },
+      {
+        oneDocument: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub",
+          "ALTER SUBSCRIPTION obj_sub CONNECTION",
+          "ALTER SUBSCRIPTION obj_sub CONNECTION dbname",
+          "ALTER SUBSCRIPTION select CONNECTION 'dbname=obj_elsewhere'",
+          "ALTER SUBSCRIPTION IF EXISTS obj_sub CONNECTION 'dbname=obj_elsewhere'",
+          "ALTER SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_elsewhere' PUBLICATION obj_pub",
+        ],
+        setup: subExisting,
+      },
     ),
     item(
       "ALTER SUBSCRIPTION … { SET | ADD | DROP } PUBLICATION publication_name [, ...] [ WITH ( … ) ]",
@@ -3109,7 +4093,22 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub ADD PUBLICATION obj_pub3, obj_pub4 WITH (refresh = false, copy_data = false)",
         "ALTER SUBSCRIPTION obj_sub DROP PUBLICATION obj_pub2 WITH (refresh = false)",
       ],
-      { setup: subExisting },
+      {
+        oneDocument: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION",
+          "ALTER SUBSCRIPTION obj_sub ADD PUBLICATION",
+          "ALTER SUBSCRIPTION obj_sub DROP PUBLICATION",
+          "ALTER SUBSCRIPTION obj_sub ADD PUBLICATION obj_pub3,",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION obj_pub3 WITH ()",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION obj_pub3 WITH (refresh = false, obj_unknown = true)",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION obj_pub3 WITH (connect = false)",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION obj_pub3 WITH (refresh = false, refresh = false)",
+          "ALTER SUBSCRIPTION obj_sub PUBLICATION obj_pub3",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION 'obj_pub3'",
+        ],
+        setup: subExisting,
+      },
     ),
     item(
       "ALTER SUBSCRIPTION … { SET | ADD | DROP } PUBLICATION … (refreshing)",
@@ -3120,6 +4119,7 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub DROP PUBLICATION obj_pub2",
       ],
       {
+        setup: subRefreshable,
         skipNative:
           "refreshing needs an enabled subscription connected to a publisher, and a committed subscription keeps the probe database from being dropped",
       },
@@ -3132,18 +4132,29 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub REFRESH PUBLICATION WITH (copy_data = false)",
       ],
       {
+        setup: subRefreshable,
         skipNative:
           "needs an enabled subscription connected to a publisher, and a committed subscription keeps the probe database from being dropped",
       },
     ),
     item("ALTER SUBSCRIPTION … ENABLE", altSub("ENABLE"), ["ALTER SUBSCRIPTION obj_sub ENABLE"], {
-      setup: join(subExisting, "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')"),
+      oneDocument: true,
+      rejects: [
+        "ALTER SUBSCRIPTION obj_sub ENABLE WITH (refresh = false)",
+        "ALTER SUBSCRIPTION obj_sub ENABLE DISABLE",
+        "ALTER SUBSCRIPTION obj_sub ENABLED",
+        "ALTER SUBSCRIPTION obj_sub DISABLE WITH (refresh = false)",
+        "ALTER SUBSCRIPTION obj_sub REFRESH",
+        "ALTER SUBSCRIPTION obj_sub REFRESH PUBLICATION WITH ()",
+      ],
+      setup: `${join(subOpen, "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')")};`,
     }),
     item(
       "ALTER SUBSCRIPTION … DISABLE",
       altSub("DISABLE"),
       ["ALTER SUBSCRIPTION obj_sub DISABLE"],
       {
+        oneDocument: true,
         setup: subExisting,
       },
     ),
@@ -3160,6 +4171,19 @@ const subscriptions: Section = {
       ],
       {
         note: "SET (failover) is left out: it refuses transaction blocks, and a committed subscription keeps the probe database from being dropped.",
+        oneDocument: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub SET",
+          "ALTER SUBSCRIPTION obj_sub SET ()",
+          "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot',)",
+          "ALTER SUBSCRIPTION obj_sub SET (connect = false)",
+          "ALTER SUBSCRIPTION obj_sub SET (create_slot = false)",
+          "ALTER SUBSCRIPTION obj_sub SET (enabled = true)",
+          "ALTER SUBSCRIPTION obj_sub SET (copy_data = false)",
+          "ALTER SUBSCRIPTION obj_sub SET (obj_unknown = true)",
+          "ALTER SUBSCRIPTION obj_sub SET (binary = true, binary = false)",
+          "ALTER SUBSCRIPTION obj_sub SET binary = true",
+        ],
         setup: subExisting,
       },
     ),
@@ -3170,7 +4194,19 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub SKIP (lsn = '0/12345678')",
         "ALTER SUBSCRIPTION obj_sub SKIP (lsn = NONE)",
       ],
-      { setup: subExisting },
+      {
+        oneDocument: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub SKIP",
+          "ALTER SUBSCRIPTION obj_sub SKIP ()",
+          "ALTER SUBSCRIPTION obj_sub SKIP (lsn)",
+          "ALTER SUBSCRIPTION obj_sub SKIP (binary = true)",
+          "ALTER SUBSCRIPTION obj_sub SKIP (lsn = '0/12345678', lsn = NONE)",
+          "ALTER SUBSCRIPTION obj_sub SKIP lsn = '0/12345678'",
+          "ALTER SUBSCRIPTION obj_sub SKIP (lsn = '0/12345678',)",
+        ],
+        setup: subExisting,
+      },
     ),
     item(
       "ALTER SUBSCRIPTION … OWNER TO",
@@ -3179,13 +4215,33 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub OWNER TO cov_obj_super",
         "ALTER SUBSCRIPTION obj_sub OWNER TO CURRENT_USER",
       ],
-      { cleanup: superOwner.cleanup, setup: join(superOwner.setup, subExisting) },
+      {
+        cleanup: superOwner.cleanup,
+        oneDocument: true,
+        setup: `${join(superOwner.setup, subOpen)};`,
+      },
     ),
     item(
       "ALTER SUBSCRIPTION … RENAME TO",
       altSub("NEW-NAME"),
       ["ALTER SUBSCRIPTION obj_sub RENAME TO obj_sub2"],
-      { setup: subExisting },
+      {
+        oneDocument: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub RENAME",
+          "ALTER SUBSCRIPTION obj_sub RENAME TO",
+          "ALTER SUBSCRIPTION obj_sub RENAME TO select",
+          "ALTER SUBSCRIPTION obj_sub OWNER TO",
+          "ALTER SUBSCRIPTION obj_sub OWNER cov_obj_super",
+          "ALTER SUBSCRIPTION obj_sub SET SCHEMA obj_s",
+          "DROP SUBSCRIPTION",
+          "DROP SUBSCRIPTION obj_sub CASCADE RESTRICT",
+          "DROP SUBSCRIPTION obj_sub, obj_sub2",
+          "DROP SUBSCRIPTION IF obj_sub",
+          "DROP SUBSCRIPTION IF EXISTS",
+        ],
+        setup: subExisting,
+      },
     ),
     item(
       "DROP SUBSCRIPTION",
@@ -3223,7 +4279,30 @@ const statistics: Section = {
         "CREATE STATISTICS obj_stat ON a, b FROM obj_tab",
         "CREATE STATISTICS public.obj_stat ON a, b, c FROM public.obj_tab",
       ],
-      { setup: statsTable },
+      {
+        rejects: [
+          "CREATE STATISTICS select ON a, b FROM obj_tab",
+          "CREATE STATISTICS from ON a, b FROM obj_tab",
+          "CREATE STATISTICS order ON a, b FROM obj_tab",
+          "CREATE OR REPLACE STATISTICS obj_stat ON a, b FROM obj_tab",
+          "CREATE STATISTICS obj_stat ON a, b",
+          "CREATE STATISTICS obj_stat FROM obj_tab",
+          "CREATE STATISTICS obj_stat FROM obj_tab ON a, b",
+          "CREATE STATISTICS obj_stat ON FROM obj_tab",
+          "CREATE STATISTICS obj_stat ON a, FROM obj_tab",
+          "CREATE STATISTICS obj_stat (ndistinct) FROM obj_tab",
+          "CREATE STATISTICS obj_stat () ON a, b FROM obj_tab",
+          "CREATE STATISTICS obj_stat (ndistinct,) ON a, b FROM obj_tab",
+          "CREATE STATISTICS obj_stat (bogus) ON a, b FROM obj_tab",
+          "CREATE STATISTICS obj_stat ON a b FROM obj_tab",
+          "CREATE STATISTICS obj_stat ON a, b FROM",
+          "CREATE STATISTICS obj_stat ON (a + b FROM obj_tab",
+          "CREATE STATISTICS obj_stat ON a + b, c FROM obj_tab",
+          "CREATE STATISTICS obj_stat ON a, b FROM obj_tab WHERE a > 0",
+          "CREATE STATISTICS IF EXISTS obj_stat ON a, b FROM obj_tab",
+        ],
+        setup: statsTable,
+      },
     ),
     item(
       "CREATE STATISTICS [ IF NOT EXISTS ] [ statistics_name ]",
@@ -3277,6 +4356,19 @@ const statistics: Section = {
       altStats,
       ["ALTER STATISTICS obj_stat RENAME TO obj_stat2"],
       {
+        rejects: [
+          "ALTER STATISTICS obj_stat SET STATISTICS",
+          "ALTER STATISTICS obj_stat SET STATISTICS 'x'",
+          "ALTER STATISTICS obj_stat RENAME obj_stat2",
+          "ALTER STATISTICS obj_stat RENAME TO select",
+          "ALTER STATISTICS obj_stat OWNER cov_obj_owner",
+          "ALTER STATISTICS obj_stat",
+          "ALTER STATISTICS obj_stat SET SCHEMA",
+          "DROP STATISTICS",
+          "DROP STATISTICS obj_stat,",
+          "DROP STATISTICS IF EXISTS",
+          "DROP STATISTICS obj_stat CASCADE RESTRICT",
+        ],
         setup: statsExisting,
       },
     ),
@@ -3319,8 +4411,11 @@ const statistics: Section = {
 const role = doc("createrole");
 const newRole = roles("cov_obj_role");
 const memberRoles = roles("cov_obj_role", "cov_obj_m1", "cov_obj_m2");
-const roleItem = (form: string, probes: readonly string[]) =>
-  item(`CREATE ROLE … ${form}`, role, probes, { cleanup: newRole.cleanup });
+const roleItem = (form: string, probes: readonly string[], rejects: readonly string[] = []) =>
+  item(`CREATE ROLE … ${form}`, role, probes, {
+    cleanup: newRole.cleanup,
+    ...(rejects.length === 0 ? {} : { rejects }),
+  });
 const roleExisting = {
   cleanup: join(newRole.cleanup, "DROP ROLE IF EXISTS cov_obj_role2"),
   setup: newRole.setup,
@@ -3330,12 +4425,27 @@ const rolesSection: Section = {
   items: [
     item("CREATE ROLE name", role, ["CREATE ROLE cov_obj_role", `CREATE ROLE "cov_obj_role"`], {
       cleanup: newRole.cleanup,
+      rejects: [
+        "CREATE ROLE",
+        "CREATE ROLE IF NOT EXISTS cov_obj_role",
+        "CREATE ROLE cov_obj_role, cov_obj_role2",
+      ],
     }),
-    roleItem("[ WITH ] option [ ... ]", [
-      "CREATE ROLE cov_obj_role WITH LOGIN",
-      "CREATE ROLE cov_obj_role WITH LOGIN CREATEDB CONNECTION LIMIT 3",
-      "CREATE ROLE cov_obj_role LOGIN NOINHERIT",
-    ]),
+    roleItem(
+      "[ WITH ] option [ ... ]",
+      [
+        "CREATE ROLE cov_obj_role WITH LOGIN",
+        "CREATE ROLE cov_obj_role WITH LOGIN CREATEDB CONNECTION LIMIT 3",
+        "CREATE ROLE cov_obj_role LOGIN NOINHERIT",
+      ],
+      [
+        "CREATE ROLE cov_obj_role LOGIN, CREATEDB",
+        "CREATE ROLE cov_obj_role CONNECTION LIMIT",
+        "CREATE ROLE cov_obj_role PASSWORD obj_secret",
+        "CREATE ROLE cov_obj_role ENCRYPTED PASSWORD NULL",
+        "CREATE ROLE cov_obj_role VALID UNTIL infinity",
+      ],
+    ),
     roleItem("SUPERUSER | NOSUPERUSER", [
       "CREATE ROLE cov_obj_role SUPERUSER",
       "CREATE ROLE cov_obj_role NOSUPERUSER",
@@ -3385,7 +4495,11 @@ const rolesSection: Section = {
         "CREATE ROLE cov_obj_role IN ROLE cov_obj_m1, cov_obj_m2",
         "CREATE ROLE cov_obj_role IN GROUP cov_obj_m1",
       ],
-      { cleanup: memberRoles.cleanup, setup: roles("cov_obj_m1", "cov_obj_m2").setup },
+      {
+        cleanup: memberRoles.cleanup,
+        rejects: ["CREATE ROLE cov_obj_role IN cov_obj_m1"],
+        setup: roles("cov_obj_m1", "cov_obj_m2").setup,
+      },
     ),
     item(
       "CREATE ROLE … ROLE role_name [, ...] | USER role_name [, ...]",
@@ -3404,7 +4518,11 @@ const rolesSection: Section = {
         "CREATE ROLE cov_obj_role ADMIN cov_obj_m1",
         "CREATE ROLE cov_obj_role WITH ADMIN cov_obj_m1, cov_obj_m2",
       ],
-      { cleanup: memberRoles.cleanup, setup: roles("cov_obj_m1", "cov_obj_m2").setup },
+      {
+        cleanup: memberRoles.cleanup,
+        rejects: ["CREATE ROLE cov_obj_role ADMIN"],
+        setup: roles("cov_obj_m1", "cov_obj_m2").setup,
+      },
     ),
     roleItem("SYSID uid", ["CREATE ROLE cov_obj_role SYSID 4242"]),
     item(
@@ -3452,7 +4570,18 @@ const rolesSection: Section = {
         "ALTER ROLE cov_obj_role VALID UNTIL '2100-01-01'",
         "ALTER ROLE cov_obj_role WITH LOGIN CONNECTION LIMIT 2",
       ],
-      roleExisting,
+      {
+        ...roleExisting,
+        rejects: [
+          "ALTER ROLE IF EXISTS cov_obj_role LOGIN",
+          "ALTER ROLE cov_obj_role SYSID 4242",
+          "ALTER ROLE ALL LOGIN",
+          "ALTER ROLE ALL RENAME TO cov_obj_role2",
+          "ALTER ROLE cov_obj_role IN DATABASE template1 LOGIN",
+          "ALTER ROLE cov_obj_role SET work_mem",
+          "ALTER ROLE cov_obj_role RESET",
+        ],
+      },
     ),
     item(
       "ALTER ROLE { CURRENT_ROLE | CURRENT_USER | SESSION_USER } option",
@@ -3551,6 +4680,14 @@ const rolesSection: Section = {
       ],
       {
         cleanup: memberRoles.cleanup,
+        rejects: [
+          "ALTER ROLE cov_obj_role IN ROLE cov_obj_m1",
+          "ALTER ROLE cov_obj_role ROLE cov_obj_m1",
+          "ALTER ROLE cov_obj_role ADMIN cov_obj_m1",
+          "ALTER GROUP cov_obj_role SET work_mem = '4MB'",
+          "ALTER GROUP cov_obj_role LOGIN",
+          "ALTER GROUP cov_obj_role ADD cov_obj_m1",
+        ],
         setup: join(memberRoles.setup, "GRANT cov_obj_role TO cov_obj_m1, cov_obj_m2"),
       },
     ),
@@ -3568,7 +4705,7 @@ const rolesSection: Section = {
         "DROP ROLE IF EXISTS cov_obj_role",
         "DROP ROLE cov_obj_role, cov_obj_m1",
       ],
-      memberRoles,
+      { ...memberRoles, rejects: ["DROP ROLE", "DROP ROLE cov_obj_role CASCADE"] },
     ),
     item(
       "DROP USER",
@@ -3591,8 +4728,8 @@ const rolesSection: Section = {
 
 const db = (anchor?: string) => doc("createdatabase", anchor);
 const altDb = doc("alterdatabase");
-const dbDrop = outside("DROP DATABASE IF EXISTS cov_obj_db");
-const dbExisting = { cleanup: dbDrop, setup: outside("CREATE DATABASE cov_obj_db") };
+const dbDrop = "DROP DATABASE IF EXISTS cov_obj_db";
+const dbExisting = { cleanup: dbDrop, setup: "CREATE DATABASE cov_obj_db" };
 const tsCreate = "CREATE TABLESPACE cov_obj_ts LOCATION ''";
 const tsDrop = "DROP TABLESPACE IF EXISTS cov_obj_ts";
 const dbItem = (form: string, anchor: string, probes: readonly string[]) =>
@@ -3602,6 +4739,13 @@ const databases: Section = {
   items: [
     item("CREATE DATABASE name", db("CREATE-DATABASE-NAME"), ["CREATE DATABASE cov_obj_db"], {
       cleanup: dbDrop,
+      rejects: [
+        "CREATE DATABASE IF NOT EXISTS cov_obj_db",
+        "CREATE DATABASE cov_obj_db (CONNECTION LIMIT 5)",
+        "CREATE DATABASE cov_obj_db CONNECTION LIMIT 5, IS_TEMPLATE false",
+        "CREATE DATABASE cov_obj_db OWNER",
+        "CREATE DATABASE cov_obj_db CONNECTION 5",
+      ],
     }),
     item(
       "CREATE DATABASE … [ WITH ] OWNER [=] user_name",
@@ -3662,7 +4806,7 @@ const databases: Section = {
         "CREATE DATABASE cov_obj_db TABLESPACE cov_obj_ts",
         "CREATE DATABASE cov_obj_db TABLESPACE = cov_obj_ts",
       ],
-      { cleanup: outside("DROP DATABASE IF EXISTS cov_obj_db", tsDrop), setup: outside(tsCreate) },
+      { cleanup: join(dbDrop, tsDrop), setup: tsCreate },
     ),
     dbItem("ALLOW_CONNECTIONS [=] allowconn", "CREATE-DATABASE-ALLOWCONN", [
       "CREATE DATABASE cov_obj_db ALLOW_CONNECTIONS false",
@@ -3692,10 +4836,17 @@ const databases: Section = {
         "ALTER DATABASE cov_obj_db IS_TEMPLATE false",
         "ALTER DATABASE cov_obj_db WITH ALLOW_CONNECTIONS true CONNECTION LIMIT -1",
       ],
-      dbExisting,
+      {
+        ...dbExisting,
+        rejects: [
+          "ALTER DATABASE IF EXISTS cov_obj_db CONNECTION LIMIT 5",
+          "ALTER DATABASE cov_obj_db CONNECTION 5",
+        ],
+      },
     ),
     item("ALTER DATABASE … RENAME TO", altDb, ["ALTER DATABASE cov_obj_db RENAME TO cov_obj_db2"], {
-      cleanup: outside("DROP DATABASE IF EXISTS cov_obj_db", "DROP DATABASE IF EXISTS cov_obj_db2"),
+      cleanup: join(dbDrop, "DROP DATABASE IF EXISTS cov_obj_db2"),
+      rejects: ["ALTER DATABASE cov_obj_db RENAME cov_obj_db2"],
       setup: dbExisting.setup,
     }),
     item(
@@ -3714,15 +4865,15 @@ const databases: Section = {
       altDb,
       ["ALTER DATABASE cov_obj_db SET TABLESPACE cov_obj_ts"],
       {
-        cleanup: outside("DROP DATABASE IF EXISTS cov_obj_db", tsDrop),
-        setup: outside("CREATE DATABASE cov_obj_db", tsCreate),
+        cleanup: join(dbDrop, tsDrop),
+        setup: join(dbExisting.setup, tsCreate),
       },
     ),
     item(
       "ALTER DATABASE … REFRESH COLLATION VERSION",
       altDb,
       ["ALTER DATABASE cov_obj_db REFRESH COLLATION VERSION"],
-      dbExisting,
+      { ...dbExisting, rejects: ["ALTER DATABASE cov_obj_db REFRESH COLLATION"] },
     ),
     item(
       "ALTER DATABASE … SET configuration_parameter { TO | = } { value | DEFAULT }",
@@ -3756,19 +4907,27 @@ const databases: Section = {
         "DROP DATABASE cov_obj_db WITH (FORCE)",
         "DROP DATABASE cov_obj_db (FORCE)",
       ],
-      dbExisting,
+      {
+        ...dbExisting,
+        rejects: [
+          "DROP DATABASE cov_obj_db, template1",
+          "DROP DATABASE cov_obj_db CASCADE",
+          "DROP DATABASE cov_obj_db WITH FORCE",
+          "DROP DATABASE cov_obj_db FORCE",
+          "DROP DATABASE cov_obj_db WITH ()",
+        ],
+      },
     ),
   ],
   title: "DATABASE",
 };
 
 // ---------------------------------------------------------------------------------------------
-// Tablespaces (in place: allow_in_place_tablespaces with LOCATION '')
+// Tablespaces (in place: LOCATION '', which the native check's connections allow)
 
 const ts = doc("createtablespace");
 const altTs = doc("altertablespace");
-const inPlace = "SET allow_in_place_tablespaces = on";
-const tsExisting = { cleanup: outside(tsDrop), setup: outside(tsCreate) };
+const tsExisting = { cleanup: tsDrop, setup: tsCreate };
 
 const tablespaces: Section = {
   items: [
@@ -3776,7 +4935,16 @@ const tablespaces: Section = {
       "CREATE TABLESPACE … LOCATION 'directory'",
       ts,
       ["CREATE TABLESPACE cov_obj_ts LOCATION ''"],
-      { cleanup: tsDrop, setup: inPlace },
+      {
+        cleanup: tsDrop,
+        rejects: [
+          "CREATE TABLESPACE cov_obj_ts",
+          "CREATE TABLESPACE cov_obj_ts LOCATION obj_dir",
+          "CREATE TABLESPACE IF NOT EXISTS cov_obj_ts LOCATION ''",
+          "CREATE TABLESPACE cov_obj_ts WITH (seq_page_cost = 1.5) LOCATION ''",
+          "CREATE TABLESPACE cov_obj_ts LOCATION '' WITH ()",
+        ],
+      },
     ),
     item(
       "CREATE TABLESPACE … OWNER { new_owner | CURRENT_ROLE | CURRENT_USER | SESSION_USER }",
@@ -3787,7 +4955,14 @@ const tablespaces: Section = {
         "CREATE TABLESPACE cov_obj_ts OWNER CURRENT_USER LOCATION ''",
         "CREATE TABLESPACE cov_obj_ts OWNER SESSION_USER LOCATION ''",
       ],
-      { cleanup: join(outside(tsDrop), owner.cleanup), setup: join(inPlace, owner.setup) },
+      {
+        cleanup: join(tsDrop, owner.cleanup),
+        rejects: [
+          "CREATE TABLESPACE cov_obj_ts LOCATION '' OWNER cov_obj_owner",
+          "CREATE TABLESPACE cov_obj_ts OWNER LOCATION ''",
+        ],
+        setup: owner.setup,
+      },
     ),
     item(
       "CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] )",
@@ -3796,14 +4971,18 @@ const tablespaces: Section = {
         "CREATE TABLESPACE cov_obj_ts LOCATION '' WITH (seq_page_cost = 1.5)",
         "CREATE TABLESPACE cov_obj_ts LOCATION '' WITH (seq_page_cost = 1.5, random_page_cost = 2)",
       ],
-      { cleanup: tsDrop, setup: inPlace },
+      { cleanup: tsDrop },
     ),
     item(
       "ALTER TABLESPACE … RENAME TO",
       altTs,
       ["ALTER TABLESPACE cov_obj_ts RENAME TO cov_obj_ts2"],
       {
-        cleanup: outside(tsDrop, "DROP TABLESPACE IF EXISTS cov_obj_ts2"),
+        cleanup: join(tsDrop, "DROP TABLESPACE IF EXISTS cov_obj_ts2"),
+        rejects: [
+          "ALTER TABLESPACE cov_obj_ts RENAME cov_obj_ts2",
+          "ALTER TABLESPACE IF EXISTS cov_obj_ts RENAME TO cov_obj_ts2",
+        ],
         setup: tsExisting.setup,
       },
     ),
@@ -3815,7 +4994,7 @@ const tablespaces: Section = {
         "ALTER TABLESPACE cov_obj_ts OWNER TO CURRENT_USER",
         "ALTER TABLESPACE cov_obj_ts OWNER TO SESSION_USER",
       ],
-      { cleanup: join(outside(tsDrop), owner.cleanup), setup: join(tsExisting.setup, owner.setup) },
+      { cleanup: join(tsDrop, owner.cleanup), setup: join(tsExisting.setup, owner.setup) },
     ),
     item(
       "ALTER TABLESPACE … SET ( tablespace_option = value [, ...] )",
@@ -3824,7 +5003,13 @@ const tablespaces: Section = {
         "ALTER TABLESPACE cov_obj_ts SET (seq_page_cost = 2)",
         "ALTER TABLESPACE cov_obj_ts SET (random_page_cost = 2, effective_io_concurrency = 4)",
       ],
-      tsExisting,
+      {
+        ...tsExisting,
+        rejects: [
+          "ALTER TABLESPACE cov_obj_ts SET seq_page_cost = 2",
+          "ALTER TABLESPACE cov_obj_ts SET ()",
+        ],
+      },
     ),
     item(
       "ALTER TABLESPACE … RESET ( tablespace_option [, ...] )",
@@ -3833,13 +5018,26 @@ const tablespaces: Section = {
         "ALTER TABLESPACE cov_obj_ts RESET (seq_page_cost)",
         "ALTER TABLESPACE cov_obj_ts RESET (seq_page_cost, random_page_cost)",
       ],
-      tsExisting,
+      {
+        ...tsExisting,
+        rejects: [
+          "ALTER TABLESPACE cov_obj_ts RESET ()",
+          "ALTER TABLESPACE cov_obj_ts RESET seq_page_cost",
+        ],
+      },
     ),
     item(
       "DROP TABLESPACE",
       doc("droptablespace"),
       ["DROP TABLESPACE cov_obj_ts", "DROP TABLESPACE IF EXISTS cov_obj_ts"],
-      tsExisting,
+      {
+        ...tsExisting,
+        rejects: [
+          "DROP TABLESPACE",
+          "DROP TABLESPACE cov_obj_ts CASCADE",
+          "DROP TABLESPACE cov_obj_ts, pg_default",
+        ],
+      },
     ),
   ],
   title: "TABLESPACE",
@@ -3872,7 +5070,7 @@ const privilegeObjects = join(
 const onGrantee = { cleanup: grantee.cleanup, setup: privilegeObjects };
 const onDatabase = {
   cleanup: join(dbDrop, grantee.cleanup),
-  setup: join(privilegeObjects, outside("CREATE DATABASE cov_obj_db")),
+  setup: join(privilegeObjects, dbExisting.setup),
 };
 const onParameter = {
   cleanup: join("REVOKE ALL ON PARAMETER work_mem, search_path FROM cov_obj_g", grantee.cleanup),
@@ -3911,7 +5109,17 @@ const grants: Section = {
         "GRANT MAINTAIN ON TABLE obj_tab TO cov_obj_g",
         "GRANT SELECT, INSERT, UPDATE ON TABLE obj_tab TO cov_obj_g",
       ],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "GRANT ON obj_tab TO cov_obj_g",
+          "GRANT SELECT obj_tab TO cov_obj_g",
+          "GRANT SELECT ON obj_tab TO",
+          "GRANT ALL, SELECT ON obj_tab TO cov_obj_g",
+          "GRANT SELECT ON VIEW obj_tab TO cov_obj_g",
+          "GRANT SELECT ON INDEX obj_tab TO cov_obj_g",
+        ],
+      },
     ),
     item(
       "GRANT ALL [ PRIVILEGES ] ON [ TABLE ]",
@@ -3939,7 +5147,13 @@ const grants: Section = {
         "GRANT SELECT ON ALL TABLES IN SCHEMA public TO cov_obj_g",
         "GRANT ALL ON ALL TABLES IN SCHEMA public, obj_s TO cov_obj_g",
       ],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "GRANT SELECT ON ALL TABLES TO cov_obj_g",
+          "GRANT USAGE ON ALL TYPES IN SCHEMA public TO cov_obj_g",
+        ],
+      },
     ),
     item(
       "GRANT … TO role_specification [, ...]",
@@ -3958,7 +5172,14 @@ const grants: Section = {
       "GRANT … WITH GRANT OPTION",
       grant,
       ["GRANT SELECT ON obj_tab TO cov_obj_g WITH GRANT OPTION"],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "GRANT SELECT ON obj_tab TO cov_obj_g CASCADE",
+          "GRANT GRANT OPTION FOR SELECT ON obj_tab TO cov_obj_g",
+          "GRANT SELECT ON obj_tab TO cov_obj_g GRANTED BY CURRENT_USER WITH GRANT OPTION",
+        ],
+      },
     ),
     item(
       "GRANT … GRANTED BY role_specification",
@@ -3984,6 +5205,7 @@ const grants: Section = {
       ],
       {
         cleanup: grantee.cleanup,
+        rejects: ["GRANT SELECT () ON obj_tab TO cov_obj_g"],
         setup: join(privilegeObjects, "ALTER TABLE obj_tab2 ADD COLUMN b int"),
       },
     ),
@@ -4082,7 +5304,7 @@ const grants: Section = {
         "GRANT SELECT, UPDATE ON LARGE OBJECT 424242, 424243 TO cov_obj_g",
         "GRANT ALL ON LARGE OBJECT 424242 TO cov_obj_g",
       ],
-      onGrantee,
+      { ...onGrantee, rejects: ["GRANT SELECT ON LARGE OBJECT obj_tab TO cov_obj_g"] },
     ),
     item(
       "GRANT { SET | ALTER SYSTEM } [, ...] | ALL ON PARAMETER",
@@ -4093,7 +5315,10 @@ const grants: Section = {
         "GRANT SET, ALTER SYSTEM ON PARAMETER work_mem, search_path TO cov_obj_g",
         "GRANT ALL PRIVILEGES ON PARAMETER work_mem TO cov_obj_g",
       ],
-      onParameter,
+      {
+        ...onParameter,
+        rejects: ["GRANT ALTER SYSTEM (a) ON PARAMETER work_mem TO cov_obj_g"],
+      },
     ),
     item(
       "GRANT { CREATE | USAGE } [, ...] | ALL ON SCHEMA",
@@ -4136,6 +5361,7 @@ const grants: Section = {
       {
         ...membership,
         note: "The docs allow `GROUP role_name` as a grantee here too, but the engine refuses it for role membership.",
+        rejects: ["GRANT cov_obj_m1 TO GROUP cov_obj_g"],
       },
     ),
     item(
@@ -4152,7 +5378,13 @@ const grants: Section = {
         "GRANT cov_obj_m1 TO cov_obj_g WITH SET TRUE",
         "GRANT cov_obj_m1 TO cov_obj_g WITH SET FALSE",
       ],
-      membership,
+      {
+        ...membership,
+        rejects: [
+          "GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN",
+          "GRANT cov_obj_m1 TO cov_obj_g WITH GRANT OPTION",
+        ],
+      },
     ),
     item(
       "GRANT role_name … GRANTED BY role_specification",
@@ -4180,7 +5412,17 @@ const revokes: Section = {
         "REVOKE ALL PRIVILEGES ON obj_tab FROM cov_obj_g",
         "REVOKE SELECT ON ALL TABLES IN SCHEMA public, obj_s FROM cov_obj_g",
       ],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "REVOKE ON obj_tab FROM cov_obj_g",
+          "REVOKE SELECT ON obj_tab",
+          "REVOKE SELECT ON obj_tab FROM",
+          "REVOKE SELECT ON obj_tab TO cov_obj_g",
+          "REVOKE SELECT ON ALL TABLES FROM cov_obj_g",
+          "REVOKE SELECT ON obj_tab FROM cov_obj_g WITH GRANT OPTION",
+        ],
+      },
     ),
     item(
       "REVOKE GRANT OPTION FOR",
@@ -4189,7 +5431,7 @@ const revokes: Section = {
         "REVOKE GRANT OPTION FOR SELECT ON obj_tab FROM cov_obj_g",
         "REVOKE GRANT OPTION FOR ALL ON obj_tab FROM cov_obj_g CASCADE",
       ],
-      onGrantee,
+      { ...onGrantee, rejects: ["REVOKE GRANT OPTION SELECT ON obj_tab FROM cov_obj_g"] },
     ),
     item(
       "REVOKE … FROM role_specification [, ...]",
@@ -4217,7 +5459,13 @@ const revokes: Section = {
         "REVOKE SELECT ON obj_tab FROM cov_obj_g CASCADE",
         "REVOKE SELECT ON obj_tab FROM cov_obj_g GRANTED BY CURRENT_ROLE RESTRICT",
       ],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "REVOKE SELECT ON obj_tab FROM cov_obj_g CASCADE RESTRICT",
+          "REVOKE SELECT ON obj_tab FROM cov_obj_g CASCADE GRANTED BY CURRENT_USER",
+        ],
+      },
     ),
     item(
       "REVOKE { SELECT | INSERT | UPDATE | REFERENCES } ( column_name [, ...] ) ON [ TABLE ]",
@@ -4356,7 +5604,14 @@ const revokes: Section = {
         "REVOKE cov_obj_m1 FROM cov_obj_g CASCADE",
         "REVOKE cov_obj_m1 FROM cov_obj_g RESTRICT",
       ],
-      membershipGranted,
+      {
+        ...membershipGranted,
+        rejects: [
+          "REVOKE cov_obj_m1 TO cov_obj_g",
+          "REVOKE cov_obj_m1 FROM GROUP cov_obj_g",
+          "REVOKE cov_obj_m1 FROM cov_obj_g WITH ADMIN OPTION",
+        ],
+      },
     ),
     item(
       "REVOKE { ADMIN | INHERIT | SET } OPTION FOR role_name",
@@ -4366,7 +5621,13 @@ const revokes: Section = {
         "REVOKE INHERIT OPTION FOR cov_obj_m1 FROM cov_obj_g",
         "REVOKE SET OPTION FOR cov_obj_m1, cov_obj_m2 FROM cov_obj_g CASCADE",
       ],
-      membershipGranted,
+      {
+        ...membershipGranted,
+        rejects: [
+          "REVOKE ADMIN OPTION cov_obj_m1 FROM cov_obj_g",
+          "REVOKE GRANT OPTION FOR cov_obj_m1 FROM cov_obj_g",
+        ],
+      },
     ),
   ],
   title: "REVOKE",
@@ -4392,7 +5653,14 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES FOR USER cov_obj_dp GRANT SELECT ON TABLES TO cov_obj_g",
         "ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp, cov_obj_g GRANT SELECT ON TABLES TO PUBLIC",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES",
+          "ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp",
+          "ALTER DEFAULT PRIVILEGES FOR cov_obj_dp GRANT SELECT ON TABLES TO cov_obj_g",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]",
@@ -4402,7 +5670,13 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES IN SCHEMA obj_s, obj_s2 GRANT SELECT ON TABLES TO cov_obj_g",
         "ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp IN SCHEMA obj_s GRANT SELECT ON TABLES TO cov_obj_g",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES IN obj_s GRANT SELECT ON TABLES TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g IN SCHEMA obj_s",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES GRANT … ON TABLES",
@@ -4414,7 +5688,18 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO cov_obj_g",
         "ALTER DEFAULT PRIVILEGES GRANT ALL PRIVILEGES ON TABLES TO cov_obj_g",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLE TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON VIEWS TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON PROCEDURES TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT CONNECT ON DATABASES TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON LARGE OBJECT TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES obj_s TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON ALL TABLES TO cov_obj_g",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name | PUBLIC } [, ...] [ WITH GRANT OPTION ]",
@@ -4425,7 +5710,13 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g, cov_obj_dp",
         "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g WITH GRANT OPTION",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g GRANTED BY CURRENT_USER",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g CASCADE",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES",
@@ -4489,7 +5780,12 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES REVOKE USAGE, CREATE ON SCHEMAS FROM cov_obj_g",
         "ALTER DEFAULT PRIVILEGES REVOKE SELECT, UPDATE ON LARGE OBJECTS FROM cov_obj_g",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM cov_obj_g WITH GRANT OPTION",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE | RESTRICT ]",
@@ -4531,7 +5827,15 @@ const comments: Section = {
         "COMMENT ON AGGREGATE obj_ag(IN a int) IS 'obj comment'",
         "COMMENT ON AGGREGATE obj_ag_os(float8 ORDER BY anyelement) IS 'obj comment'",
       ],
-      { setup: aggSetup },
+      {
+        rejects: [
+          "COMMENT ON AGGREGATE obj_ag IS 'obj comment'",
+          "COMMENT ON AGGREGATE obj_ag() IS 'obj comment'",
+          "COMMENT ON AGGREGATE obj_ag(int,) IS 'obj comment'",
+          "COMMENT ON AGGREGATE obj_ag(int), obj_ag_star(*) IS 'obj comment'",
+        ],
+        setup: aggSetup,
+      },
     ),
     item(
       "COMMENT ON { FUNCTION | PROCEDURE | ROUTINE } name (without argument list)",
@@ -4541,7 +5845,16 @@ const comments: Section = {
         "COMMENT ON PROCEDURE obj_pr IS 'obj comment'",
         "COMMENT ON ROUTINE public.obj_fn IS 'obj comment'",
       ],
-      { setup: join(fnSetup, procSetup) },
+      {
+        rejects: [
+          "COMMENT ON FUNCTION obj_fn(int,) IS 'obj comment'",
+          "COMMENT ON FUNCTION obj_fn() IS",
+          "COMMENT ON PROCEDURE obj_pr(int,) IS 'obj comment'",
+          "COMMENT ON ROUTINE select IS 'obj comment'",
+          "COMMENT ON FUNCTION obj_fn, obj_pr IS 'obj comment'",
+        ],
+        setup: join(fnSetup, procSetup),
+      },
     ),
     item(
       "COMMENT ON COLUMN relation_name.column_name",
@@ -4550,13 +5863,27 @@ const comments: Section = {
         "COMMENT ON COLUMN obj_tab.a IS 'obj comment'",
         "COMMENT ON COLUMN public.obj_tab.a IS 'obj comment'",
       ],
-      { setup: "CREATE TABLE obj_tab (a int)" },
+      {
+        rejects: [
+          "COMMENT ON COLUMN IS 'obj comment'",
+          "COMMENT ON COLUMN obj_tab.a, obj_tab.a IS 'obj comment'",
+          "COMMENT ON COLUMN obj_tab.a IS",
+        ],
+        setup: "CREATE TABLE obj_tab (a int)",
+      },
     ),
     item(
       "COMMENT ON CONSTRAINT constraint_name ON table_name",
       comment,
       ["COMMENT ON CONSTRAINT obj_chk ON obj_tab IS 'obj comment'"],
-      { setup: "CREATE TABLE obj_tab (a int CONSTRAINT obj_chk CHECK (a > 0))" },
+      {
+        rejects: [
+          "COMMENT ON CONSTRAINT obj_chk IS 'obj comment'",
+          "COMMENT ON CONSTRAINT obj_chk ON IS 'obj comment'",
+          "COMMENT ON CONSTRAINT ON obj_tab IS 'obj comment'",
+        ],
+        setup: "CREATE TABLE obj_tab (a int CONSTRAINT obj_chk CHECK (a > 0))",
+      },
     ),
     item(
       "COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name",
@@ -4571,6 +5898,12 @@ const comments: Section = {
       dbExisting,
     ),
     item("COMMENT ON EXTENSION", comment, ["COMMENT ON EXTENSION fuzzystrmatch IS 'obj comment'"], {
+      rejects: [
+        "COMMENT ON EXTENSION IS 'obj comment'",
+        "COMMENT ON EXTENSION fuzzystrmatch, fuzzystrmatch IS 'obj comment'",
+        "COMMENT ON EXTENSION fuzzystrmatch IS",
+        "COMMENT ON EXTENSION fuzzystrmatch.x IS 'obj comment'",
+      ],
       setup: extSetup,
     }),
     item("COMMENT ON INDEX", comment, ["COMMENT ON INDEX obj_idx IS 'obj comment'"], {
@@ -4584,6 +5917,10 @@ const comments: Section = {
       comment,
       ["COMMENT ON POLICY obj_pol ON obj_tab IS 'obj comment'"],
       {
+        rejects: [
+          "COMMENT ON POLICY obj_pol IS 'obj comment'",
+          "COMMENT ON POLICY obj_pol ON IS 'obj comment'",
+        ],
         setup: join("CREATE TABLE obj_tab (a int)", "CREATE POLICY obj_pol ON obj_tab"),
       },
     ),
@@ -4601,13 +5938,22 @@ const comments: Section = {
       comment,
       ["COMMENT ON RULE obj_rule ON obj_tab IS 'obj comment'"],
       {
+        rejects: [
+          "COMMENT ON RULE obj_rule IS 'obj comment'",
+          "COMMENT ON RULE obj_rule ON IS 'obj comment'",
+        ],
         setup: ruleExisting,
       },
     ),
     item("COMMENT ON STATISTICS", comment, ["COMMENT ON STATISTICS obj_stat IS 'obj comment'"], {
+      rejects: [
+        "COMMENT ON STATISTICS IS 'obj comment'",
+        "COMMENT ON STATISTICS obj_stat, obj_stat IS 'obj comment'",
+      ],
       setup: statsExisting,
     }),
     item("COMMENT ON SUBSCRIPTION", comment, ["COMMENT ON SUBSCRIPTION obj_sub IS 'obj comment'"], {
+      oneDocument: true,
       setup: subExisting,
     }),
     item(
@@ -4621,6 +5967,11 @@ const comments: Section = {
       comment,
       ["COMMENT ON TRIGGER obj_trig ON obj_tab IS 'obj comment'"],
       {
+        rejects: [
+          "COMMENT ON TRIGGER obj_trig IS 'obj comment'",
+          "COMMENT ON TRIGGER obj_trig ON IS 'obj comment'",
+          "COMMENT ON TRIGGER ON obj_tab IS 'obj comment'",
+        ],
         setup: trgExisting,
       },
     ),
@@ -4629,6 +5980,22 @@ const comments: Section = {
       comment,
       ["COMMENT ON TABLE obj_tab IS NULL", "COMMENT ON SCHEMA public IS NULL"],
       {
+        rejects: [
+          "COMMENT ON TABLE obj_tab",
+          "COMMENT ON TABLE obj_tab IS",
+          "COMMENT ON TABLE obj_tab 'obj comment'",
+          "COMMENT ON TABLE obj_tab IS obj_comment",
+          "COMMENT ON TABLE obj_tab IS 1",
+          "COMMENT ON TABLE obj_tab IS NULL 'obj comment'",
+          "COMMENT ON TABLE obj_tab IS 'obj' || 'comment'",
+          "COMMENT ON TABLE obj_tab, obj_tab IS 'obj comment'",
+          "COMMENT ON TABLE IS 'obj comment'",
+          "COMMENT ON obj_tab IS 'obj comment'",
+          "COMMENT ON SELECT obj_tab IS 'obj comment'",
+          "COMMENT TABLE obj_tab IS 'obj comment'",
+          "COMMENT ON IS 'obj comment'",
+          "COMMENT ON TABLE obj_tab IS 'obj comment' CASCADE",
+        ],
         setup: join("CREATE TABLE obj_tab (a int)", "COMMENT ON TABLE obj_tab IS 'obj comment'"),
       },
     ),
@@ -4667,6 +6034,33 @@ const labelKinds: readonly [string, string][] = [
   ["VIEW", "obj_view"],
 ];
 
+/** What each label item creates: the setups of the same objects of `COMMENT ON` and `ALTER EXTENSION`. */
+const labelSetup = (
+  kind: string,
+): { readonly cleanup?: string; readonly oneDocument?: true; readonly setup?: string } => {
+  switch (kind) {
+    case "COLUMN":
+      return { setup: "CREATE TABLE obj_tab (a int)" };
+    case "DATABASE":
+      return dbExisting;
+    case "LANGUAGE":
+    case "PROCEDURAL LANGUAGE":
+      return {};
+    case "LARGE OBJECT":
+      return { setup: lo };
+    case "PUBLICATION":
+      return { setup: "CREATE PUBLICATION obj_pub" };
+    case "ROLE":
+      return commentRole;
+    case "SUBSCRIPTION":
+      return { oneDocument: true, setup: subExisting };
+    case "TABLESPACE":
+      return tsExisting;
+    default:
+      return { setup: memberKinds.find((member) => member.kind === kind)!.setup };
+  }
+};
+
 const securityLabels: Section = {
   items: [
     ...labelKinds.map(([kind, target]) =>
@@ -4676,6 +6070,7 @@ const securityLabels: Section = {
         [`SECURITY LABEL ON ${kind} ${target} IS 'obj_label'`],
         {
           skipNative: noProvider,
+          ...labelSetup(kind),
         },
       ),
     ),
@@ -4686,7 +6081,7 @@ const securityLabels: Section = {
         "SECURITY LABEL ON AGGREGATE obj_ag_star(*) IS 'obj_label'",
         "SECURITY LABEL ON AGGREGATE obj_ag_os(float8 ORDER BY anyelement) IS 'obj_label'",
       ],
-      { skipNative: noProvider },
+      { setup: aggSetup, skipNative: noProvider },
     ),
     item(
       "SECURITY LABEL FOR provider",
@@ -4695,9 +6090,40 @@ const securityLabels: Section = {
         "SECURITY LABEL FOR selinux ON TABLE obj_tab IS 'obj_label'",
         "SECURITY LABEL FOR 'selinux' ON SCHEMA obj_s IS 'obj_label'",
       ],
-      { skipNative: noProvider },
+      {
+        rejects: [
+          "SECURITY LABEL FOR ON TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL FOR selinux, other ON TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL FOR selinux TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL FOR select ON TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL ON FOR selinux TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL FOR selinux ON SCHEMA obj_s.x IS 'obj_label'",
+          "SECURITY LABEL FOR selinux ON SCHEMA select IS 'obj_label'",
+        ],
+        setup: join("CREATE TABLE obj_tab (a int)", "CREATE SCHEMA obj_s"),
+        skipNative: noProvider,
+      },
     ),
     item("SECURITY LABEL … IS NULL", label, ["SECURITY LABEL ON TABLE obj_tab IS NULL"], {
+      rejects: [
+        "SECURITY LABEL ON TABLE obj_tab",
+        "SECURITY LABEL ON TABLE obj_tab 'obj_label'",
+        "SECURITY LABEL ON TABLE obj_tab IS obj_label",
+        "SECURITY LABEL ON TABLE obj_tab IS",
+        "SECURITY LABEL ON TABLE obj_tab IS 'obj_label' 'other'",
+        "SECURITY LABEL ON TABLE obj_tab IS NULL NULL",
+        "SECURITY LABEL ON TABLE obj_tab IS 1",
+        "SECURITY LABEL TABLE obj_tab IS 'obj_label'",
+        "SECURITY LABEL ON IS 'obj_label'",
+        "SECURITY LABEL ON TABLE IS 'obj_label'",
+        "SECURITY LABEL ON TABLE obj_tab, obj_tab2 IS 'obj_label'",
+        "SECURITY LABEL ON TABLE select IS 'obj_label'",
+        "SECURITY LABEL ON OPERATOR obj_op IS 'obj_label'",
+        "SECURITY LABEL ON CAST (int AS text) IS 'obj_label'",
+        "SECURITY LABEL IS 'obj_label'",
+        "SECURITY LABEL",
+      ],
+      setup: "CREATE TABLE obj_tab (a int)",
       skipNative: noProvider,
     }),
   ],
@@ -4739,7 +6165,15 @@ const ownership: Section = {
         "REASSIGN OWNED BY cov_obj_b TO CURRENT_USER",
         "REASSIGN OWNED BY cov_obj_b TO SESSION_USER",
       ],
-      asOwnedRole,
+      {
+        ...asOwnedRole,
+        rejects: [
+          "REASSIGN OWNED cov_obj_b TO cov_obj_a",
+          "REASSIGN OWNED BY cov_obj_b",
+          "REASSIGN OWNED BY cov_obj_b TO cov_obj_a, cov_obj_b",
+          "REASSIGN OWNED BY cov_obj_b TO cov_obj_a CASCADE",
+        ],
+      },
     ),
     item(
       "DROP OWNED BY { name | CURRENT_ROLE | CURRENT_USER | SESSION_USER } [, ...] [ CASCADE | RESTRICT ]",
@@ -4753,7 +6187,15 @@ const ownership: Section = {
         "DROP OWNED BY cov_obj_b CASCADE",
         "DROP OWNED BY cov_obj_b RESTRICT",
       ],
-      asOwnedRole,
+      {
+        ...asOwnedRole,
+        rejects: [
+          "DROP OWNED cov_obj_b",
+          "DROP OWNED BY",
+          "DROP OWNED IF EXISTS BY cov_obj_b",
+          "DROP OWNED BY cov_obj_b CASCADE RESTRICT",
+        ],
+      },
     ),
     item(
       "ALTER SYSTEM SET configuration_parameter { TO | = } { value [, ...] | DEFAULT }",
@@ -4764,7 +6206,16 @@ const ownership: Section = {
         "ALTER SYSTEM SET work_mem TO DEFAULT",
         "ALTER SYSTEM SET work_mem = DEFAULT",
       ],
-      { cleanup: "ALTER SYSTEM RESET work_mem" },
+      {
+        cleanup: "ALTER SYSTEM RESET work_mem",
+        rejects: [
+          "ALTER SYSTEM SET work_mem",
+          "ALTER SYSTEM SET work_mem '4MB'",
+          "ALTER SYSTEM SET work_mem FROM CURRENT",
+          "ALTER SYSTEM SET LOCAL work_mem = '4MB'",
+          "ALTER SYSTEM SET TIME ZONE 'UTC'",
+        ],
+      },
     ),
     item(
       "ALTER SYSTEM SET configuration_parameter = value [, ...] (list)",
@@ -4775,10 +6226,12 @@ const ownership: Section = {
       ],
       { cleanup: "ALTER SYSTEM RESET search_path" },
     ),
-    item("ALTER SYSTEM RESET { configuration_parameter | ALL }", altSys, [
-      "ALTER SYSTEM RESET work_mem",
-      "ALTER SYSTEM RESET ALL",
-    ]),
+    item(
+      "ALTER SYSTEM RESET { configuration_parameter | ALL }",
+      altSys,
+      ["ALTER SYSTEM RESET work_mem", "ALTER SYSTEM RESET ALL"],
+      { rejects: ["ALTER SYSTEM RESET", "ALTER SYSTEM RESET work_mem, search_path"] },
+    ),
     item(
       "ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner | CURRENT_ROLE | CURRENT_USER | SESSION_USER }",
       doc("alterlargeobject"),
@@ -4788,7 +6241,15 @@ const ownership: Section = {
         "ALTER LARGE OBJECT 424242 OWNER TO CURRENT_USER",
         "ALTER LARGE OBJECT 424242 OWNER TO SESSION_USER",
       ],
-      { cleanup: owner.cleanup, setup: join(lo, owner.setup) },
+      {
+        cleanup: owner.cleanup,
+        rejects: [
+          "ALTER LARGE OBJECT 424242",
+          "ALTER LARGE OBJECT obj_lo OWNER TO cov_obj_owner",
+          "ALTER LARGE OBJECT 424242 RENAME TO 424243",
+        ],
+        setup: join(lo, owner.setup),
+      },
     ),
   ],
   title: "OWNED, ALTER SYSTEM, LARGE OBJECT",

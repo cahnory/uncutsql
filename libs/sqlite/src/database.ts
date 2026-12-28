@@ -6,11 +6,18 @@ import {
   enumObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
   functionLabel,
   NotModelledYet,
   OpaqueStatement,
+  operatorFamilyLabel,
+  operatorLabel,
+  publicationMemberLabel,
+  publicationMemberObjects,
   SchemaDiffError,
   schemaValueEqual,
+  securityLabelObjects,
+  textSearchLabel,
   UnmatchedTransaction,
   validateDatabase,
 } from "@uncutsql/core";
@@ -20,6 +27,7 @@ import type {
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
+  DatabaseVirtualTable,
   DataStatementSet,
   DataStatementUse,
   DiffDiagnostic,
@@ -42,8 +50,10 @@ import type {
 } from "./codecs/create-table-statement/create-table-statement-rule.ts";
 import type { CreateTrigger } from "./codecs/create-trigger/create-trigger-rule.ts";
 import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
+import type { CreateVirtualTable } from "./codecs/create-virtual-table.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
 import type { Vacuum } from "./codecs/database-statements.ts";
+import type { Attach, Detach } from "./codecs/database-statements.ts";
 import type { DropStatement } from "./codecs/drop-statement.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Pragma, PragmaValue } from "./codecs/session-statements.ts";
@@ -51,7 +61,7 @@ import type { TableDefinition } from "./codecs/table-definition/table-definition
 import type { TableOption } from "./codecs/table-options.ts";
 import type { TableReference } from "./codecs/table-reference.ts";
 import { flowLowering, rolledBack } from "./data-flow.ts";
-import type { DeclaredTable, StatementStructure } from "./data-flow.ts";
+import type { DeclaredTable } from "./data-flow.ts";
 import { resolveDataStatement, rowidNames, unresolvedIndexColumns } from "./data-resolution.ts";
 import { resolveExpression, traceColumn } from "./data-resolution.ts";
 import type { Access, Resolution, SchemaBody } from "./data-resolution.ts";
@@ -81,9 +91,29 @@ import type { ColumnRename, TableRename } from "./rename-references.ts";
 import { createdTable, isRefusal } from "./result-columns.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import type { Statement } from "./schema-rule.ts";
-import { semanticValue, syntaxValue } from "./schema-value.ts";
+import { semanticValue, syntaxConstraint } from "./schema-value.ts";
 import { triggerDefinition, triggerModel, triggersFromDatabaseSchema } from "./triggers.ts";
 import { viewsFromDatabaseSchema } from "./views.ts";
+import { float32, int32, rtreeColumnType } from "./virtual-fit.ts";
+import type { ExactType } from "./virtual-fit.ts";
+import {
+  alsoDroppedShadowNames,
+  createdShadowTables,
+  knownModule,
+  reservedShadowNames,
+  shadowCollisionMessage,
+  shippedModules,
+} from "./virtual-modules.ts";
+import { isModuleRefusal } from "./virtual-modules/shared.ts";
+import {
+  externalContent,
+  renamedVirtualTable,
+  virtualReads,
+  virtualTableModel,
+  virtualTablesFromDatabaseSchema,
+  virtualWriteRefusal,
+  vocabularySource,
+} from "./virtual-tables.ts";
 
 /**
  * The fields of `sqliteModel` (ADR 0017 Decision 4). `tableOptions` maps each option word of
@@ -126,9 +156,10 @@ export type SqliteModelStatement<Option extends string = TableOption> = Statemen
   CreateTableStatement<TableDefinition, Expression, Option>
 >;
 
-/** The statements that `fromDatabaseSchema` returns: tables, indexes, views, then triggers. */
+/** What `fromDatabaseSchema` returns: tables, indexes, views, triggers, then virtual tables. */
 export type SqliteModelObject<Option extends string = TableOption> =
   | CreateTable<TableDefinition, Option>
+  | CreateVirtualTable
   | CreateIndex
   | CreateView
   | CreateTrigger;
@@ -202,6 +233,61 @@ const tableModel = (
   };
 };
 
+/**
+ * The table that reads of a known module's table see (ADR 0077 Decisions 7.1 and 9.1): its visible
+ * columns with their types, and no key but the `id` of an R*Tree. `undefined` for an opaque read.
+ */
+const readableTable = (
+  virtual: DatabaseVirtualTable,
+  tableOptions: OptionKeys,
+): DeclaredTable | undefined => {
+  const { columns, readsAnyTable, unstored } = virtualReads(virtual);
+  if (readsAnyTable || columns === undefined) {
+    return undefined;
+  }
+  const tree = virtual.module === "rtree" || virtual.module === "rtree_i32";
+  const visible = columns.filter((column) => !column.hidden);
+  const exact = new Map(
+    visible.flatMap((column, index): [string, ExactType][] => {
+      const type = rtreeColumnType(virtual.module, column, index);
+      return type ? [[column.key, type]] : [];
+    }),
+  );
+  const statement: CreateTable = {
+    _tag: "CreateTable",
+    columns: visible.map((column, index) => ({
+      // A coordinate is never NULL: SQLite stores 0 for one.
+      constraints:
+        tree && index === 0
+          ? [{ _tag: "PrimaryKey" }]
+          : exact.has(column.key)
+            ? [{ _tag: "NotNull" }]
+            : [],
+      name: column.name,
+      typeName: tree && index === 0 ? "INTEGER" : column.type || undefined,
+    })),
+    ifNotExists: false,
+    name: virtual.name,
+    schema: virtual.identity.catalog!,
+    tableConstraints: [],
+    temporary: false,
+  };
+  return {
+    indexes: [],
+    model: tableModel(statement, tableOptions),
+    statement,
+    virtual: {
+      domains: new Map(
+        [...exact].flatMap(([key, type]) =>
+          type === "integer" ? [] : [[key, [type === "int32" ? int32 : float32]] as const],
+        ),
+      ),
+      ...(tree ? { exact } : {}),
+      unstored: new Set(unstored),
+    },
+  };
+};
+
 const viewModel = (view: CreateView): DatabaseView => ({
   identity: { catalog: tableIdentity(view).schema, name: foldIdentifier(view.name) },
   name: view.name,
@@ -233,7 +319,7 @@ const sameModel = <Model>(left: Model, right: Model) =>
 const written = (schema: string | undefined, name: string) =>
   schema === undefined ? name : `${schema}.${name}`;
 
-type RelationKind = "an index" | "a table" | "a view";
+type RelationKind = "a table" | "a view" | "a virtual table" | "an index";
 type ObjectKind = RelationKind | "a trigger";
 
 /** What each DROP statement removes, and the code for a name that denotes nothing. */
@@ -247,9 +333,10 @@ const drops = {
 /** The kinds each DROP looks a name up among: SQLite finds tables and views together. */
 const lookups: Readonly<Record<ObjectKind, readonly ObjectKind[]>> = {
   "an index": ["an index"],
-  "a table": ["a table", "a view"],
+  "a table": ["a table", "a view", "a virtual table"],
   "a trigger": ["a trigger"],
-  "a view": ["a table", "a view"],
+  "a view": ["a table", "a view", "a virtual table"],
+  "a virtual table": ["a virtual table"],
 };
 
 /** Replaces the entries of a map, keeping the map. */
@@ -337,6 +424,54 @@ const hasRowid = (statement: CreateTable): boolean =>
 /** The schemas that exist without ATTACH. */
 export const schemaNames: ReadonlySet<string> = new Set(["main", "temp"]);
 
+/** SQLite's `SQLITE_MAX_ATTACHED` in the reference build. */
+const maxAttached = 10;
+
+/** An attached schema (ADR 0077 Decision 4). The object identifies one attachment of the name. */
+interface Attachment {
+  /** The relation names that the document dropped or renamed: no longer of the unknown part. */
+  readonly gone: Set<string>;
+  readonly goneTriggers: Set<string>;
+  /** The open transaction read or wrote it, so SQLite refuses its DETACH. */
+  locked: boolean;
+}
+
+/** An unqualified name that nothing known has, while a database is attached (Decision 4.4). */
+const unqualifiedRefusal = (what: string) =>
+  `${what} is not declared, and finding it in an attached database is not supported yet: qualify names of attached databases`;
+
+/** Pragmas that read the database of their schema, without one `main` only. */
+const schemaReads: ReadonlySet<string> = new Set([
+  "application_id",
+  "data_version",
+  "default_cache_size",
+  "freelist_count",
+  "incremental_vacuum",
+  "max_page_count",
+  "page_count",
+  "schema_version",
+  "user_version",
+]);
+
+/** Pragmas that, without a schema, read every database. */
+const everyRead: ReadonlySet<string> = new Set([
+  "integrity_check",
+  "optimize",
+  "quick_check",
+  "table_list",
+]);
+
+/** Pragmas that read the object their argument names. */
+const objectReads: ReadonlySet<string> = new Set([
+  "foreign_key_check",
+  "foreign_key_list",
+  "index_info",
+  "index_list",
+  "index_xinfo",
+  "table_info",
+  "table_xinfo",
+]);
+
 /** What REINDEX reads as other than a table or index: SQLite's collations, and EXPRESSIONS. */
 export const reindexNames: ReadonlySet<string> = new Set([
   "binary",
@@ -356,16 +491,103 @@ const structureBuilder = (
 ) => {
   const tables = new Map<string, TableEntry>();
   const views = new Map<string, Entry<DatabaseView, CreateView>>();
+  const virtualTables = new Map<string, Entry<DatabaseVirtualTable, CreateVirtualTable>>();
   const triggers = new Map<string, Entry<DatabaseTrigger, CreateTrigger>>();
-  /** The tables, views and indexes by the name they take in their schema. */
+  /** The tables, virtual tables, views and indexes by the name they take in their schema. */
   const relationNames = new Map<string, RelationKind>();
   /** What DROP statements removed from `relationNames`, to resolve references at the end. */
   const dropped = new Map<string, RelationKind>();
   /** Schemas that have ever held an AUTOINCREMENT table, whose `sqlite_sequence` outlives it. */
   const sequenced = new Set<string>();
   const failed: FailedName[] = [];
+  /** In attach order. No rollback undoes an attachment, so `snapshot` does not restore it. */
+  const attached = new Map<string, Attachment>();
+  /** The schemas that were attached and are no longer. */
+  const detached = new Set<string>();
+  /** The indexes on the opaque tables, by the table's identity. */
+  const opaqueIndexes = new Map<string, readonly CreateIndex[]>();
   const key = (schema: string, name: string) => JSON.stringify([schema, name]);
   const parts = (identity: string) => JSON.parse(identity) as [schema: string, name: string];
+  /** A relation of an attached schema that is known to exist, with unknown columns. */
+  const isOpaque = (identity: string) => {
+    const kind = relationNames.get(identity);
+    return (
+      kind !== undefined &&
+      kind !== "an index" &&
+      !tables.has(identity) &&
+      !views.has(identity) &&
+      !virtualTables.has(identity)
+    );
+  };
+  /** The relations that a statement may name where an index cannot stand. */
+  const relationKeys = () =>
+    [...relationNames].filter(([, kind]) => kind !== "an index").map(([identity]) => identity);
+  const opaqueKeys = () => [...relationNames.keys()].filter(isOpaque);
+  /** The created shadow tables of the virtual tables, by identity. Derived, never stored. */
+  const shadowTables = (owners = virtualTables) =>
+    new Map(
+      Array.from(owners.values()).flatMap(({ model }) =>
+        createdShadowTables(model).map(
+          (item) => [key(model.identity.catalog!, item.name), item] as const,
+        ),
+      ),
+    );
+  /** `names` with the shadow tables of `owners`, which are tables to the statements. */
+  const withShadows = (names: ReadonlyMap<string, RelationKind>, owners = virtualTables) =>
+    new Map<string, RelationKind>([
+      ...Array.from(shadowTables(owners).keys(), (identity) => [identity, "a table"] as const),
+      ...names,
+    ]);
+  const relationKeysWithShadows = () => [...new Set([...relationKeys(), ...shadowTables().keys()])];
+  /** Whether a virtual table of `schema` reserves `name`. */
+  const reserves = (schema: string, name: string) => {
+    const owner = virtualTables.get(key(schema, name.slice(0, name.lastIndexOf("_"))));
+    return owner !== undefined && reservedShadowNames(owner.model).includes(name);
+  };
+  /**
+   * Whether no new object may take `name`. SQLite looks the virtual table up as an unqualified
+   * name, so the schema of the new object does not matter.
+   */
+  const isReserved = (name: string) => {
+    if (!virtualTables.size) {
+      return false;
+    }
+    const [schema] = search(relationKeys(), name.slice(0, name.lastIndexOf("_")), undefined);
+    return schema !== undefined && reserves(schema, name);
+  };
+  /**
+   * Whether SQLite protects the table as a shadow table: one that the module created, or a table
+   * of the user that has a reserved name.
+   */
+  const isShadow = (schema: string, name: string) =>
+    reserves(schema, name) &&
+    (shadowTables().has(key(schema, name)) || relationNames.get(key(schema, name)) === "a table");
+  /** Whether an attached file may have a relation of this folded name that replay cannot see. */
+  const unseen = (schema: string, name: string) => {
+    const attachment = attached.get(schema);
+    return (
+      attachment !== undefined &&
+      !attachment.gone.has(name) &&
+      !relationNames.has(key(schema, name))
+    );
+  };
+  /** A relation that a statement may change although its columns are not known. */
+  const hidden = (schema: string, name: string) =>
+    !name.startsWith("sqlite_") && (unseen(schema, name) || isOpaque(key(schema, name)));
+  /** Whether nothing known has this name, which an attached file may then have. */
+  const elsewhere = (identities: Iterable<string>, name: string) =>
+    attached.size > 0 && ![...identities].some((item) => parts(item)[1] === name);
+  const touch = (schema: string | undefined) => {
+    const attachment = schema === undefined ? undefined : attached.get(foldIdentifier(schema));
+    if (attachment) {
+      attachment.locked = true;
+    }
+  };
+  const touchAll = () => {
+    for (const attachment of attached.values()) {
+      attachment.locked = true;
+    }
+  };
   const viewModels = () => Array.from(views.values(), (entry) => entry.model);
   const triggerModels = () => Array.from(triggers.values(), (entry) => entry.model);
 
@@ -393,6 +615,33 @@ const structureBuilder = (
     side,
     table,
   });
+
+  /** Why a new relation cannot take the name of a shadow table, `IF NOT EXISTS` or not. */
+  const shadowNameRefusal = (
+    verb: string,
+    statement: { readonly name: string; readonly schema?: string },
+    id: { readonly name: string; readonly schema: string },
+    table: DiffDiagnostic["table"],
+  ): readonly DiffDiagnostic[] | undefined => {
+    const reason = isReserved(id.name)
+      ? `object name reserved for internal use: ${statement.name}`
+      : shadowTables().has(key(id.schema, id.name))
+        ? `table ${statement.name} already exists`
+        : undefined;
+    return reason === undefined
+      ? undefined
+      : refuse(
+          [{ kind: "relation", name: id.name, schema: id.schema }],
+          [
+            {
+              code: "RelationNameCollision",
+              message: `${verb} ${written(statement.schema, statement.name)}: ${reason}`,
+              side,
+              table,
+            },
+          ],
+        );
+  };
 
   /**
    * CREATE … IF NOT EXISTS on a taken name: no effect over an equal object of the same kind,
@@ -444,6 +693,10 @@ const structureBuilder = (
     const identity = key(id.schema, id.name);
     const existing = tables.get(identity);
     const kind = relationNames.get(identity);
+    const shadowed = shadowNameRefusal("CREATE TABLE", statement, id, model.identity);
+    if (shadowed) {
+      return shadowed;
+    }
     const temporary = temporaryDiagnostics(statement, side);
     if (statement.ifNotExists && kind !== undefined && !temporary.length) {
       return ifNotExisting(
@@ -459,7 +712,7 @@ const structureBuilder = (
       ...validateDatabase({ tables: existing ? [existing.model, model] : [model] }, side),
       ...temporary,
     ];
-    if (kind !== undefined && kind !== "a table") {
+    if (kind !== undefined && (kind !== "a table" || !existing)) {
       diagnostics.push(
         taken("CREATE TABLE", written(statement.schema, statement.name), kind, model.identity),
       );
@@ -478,6 +731,10 @@ const structureBuilder = (
   const typing = () => ({
     catalog,
     table: (schema: string, name: string) => tables.get(key(schema, name)),
+    virtual: (schema: string, name: string) => {
+      const model = virtualTables.get(key(schema, name))?.model;
+      return model && virtualReads(model).columns;
+    },
   });
 
   /** The table that CREATE TABLE … AS creates, or `undefined` when its columns are not known. */
@@ -518,12 +775,55 @@ const structureBuilder = (
     return createTable(table, at);
   };
 
+  /**
+   * With a database attached, SQLite keeps the names that a view or trigger outside `temp` reads
+   * within its schema (ADR 0077 Decision 4.3). `undefined` when `references` stay there.
+   */
+  const crossSchema = (
+    kind: "trigger" | "view",
+    name: string,
+    holder: string,
+    references: readonly NameReference[],
+  ): readonly DiffDiagnostic[] | undefined => {
+    const other =
+      attached.size && holder !== "temp"
+        ? references.find((item) => item.schema !== undefined && item.schema !== holder)
+        : undefined;
+    return other === undefined
+      ? undefined
+      : refuse(
+          [
+            {
+              kind: kind === "view" ? "relation" : "trigger",
+              name: foldIdentifier(name),
+              schema: holder,
+            },
+          ],
+          [
+            {
+              code: "IncompatibleChange",
+              message: `${kind} ${name} cannot reference objects in database ${other.schema}`,
+              side,
+              table: { catalog: holder, name },
+            },
+          ],
+        );
+  };
+
   const createView = (statement: CreateView, at: number): readonly DiffDiagnostic[] => {
     const model = viewModel(statement);
     const id = tableIdentity(statement);
+    const outside = crossSchema("view", statement.name, id.schema, viewReferences(statement));
+    if (outside) {
+      return outside;
+    }
     const identity = key(id.schema, id.name);
     const existing = views.get(identity)?.model;
     const kind = relationNames.get(identity);
+    const shadowed = shadowNameRefusal("CREATE VIEW", statement, id, model.identity);
+    if (shadowed) {
+      return shadowed;
+    }
     const temporary = temporaryDiagnostics(statement, side);
     if (statement.ifNotExists && kind !== undefined && !temporary.length) {
       return ifNotExisting(
@@ -539,7 +839,7 @@ const structureBuilder = (
       ...validateDatabase({ tables: [], views: existing ? [existing, model] : [model] }, side),
       ...temporary,
     ];
-    if (kind !== undefined && kind !== "a view") {
+    if (kind !== undefined && (kind !== "a view" || !existing)) {
       diagnostics.push(
         taken("CREATE VIEW", written(statement.schema, statement.name), kind, model.identity),
       );
@@ -552,6 +852,161 @@ const structureBuilder = (
     return applied(statement, id.schema, statement);
   };
 
+  /** The columns that a module takes from a relation of `schema` (ADR 0077 Decision 7). */
+  const sourceColumns =
+    (schema: string) =>
+    (name: string): readonly string[] | "missing" | undefined => {
+      const folded = foldIdentifier(name);
+      const found = catalog.relation(folded, schema);
+      if (!found) {
+        return isFailed({ kind: "relation", name: folded, schema }) ? undefined : "missing";
+      }
+      switch (found.kind) {
+        case "table": {
+          const entry = tables.get(key(schema, folded));
+          return entry ? entry.model.columns.map((column) => column.name) : found.columns;
+        }
+        case "shadow": {
+          return found.columns;
+        }
+        case "virtual": {
+          return virtualTables
+            .get(key(schema, folded))
+            ?.model.columns?.filter((column) => !column.hidden)
+            .map((column) => column.name);
+        }
+        case "view": {
+          // The names of an attached view's query would be resolved in `main` first.
+          if (schema !== "main" && schema !== "temp") {
+            return undefined;
+          }
+          const { columns, name: view, query } = found.view;
+          const table = createdTable(
+            { _tag: "CreateTableAs", ifNotExists: false, name: view, query, temporary: false },
+            typing(),
+          );
+          return (
+            columns ?? (isRefusal(table) ? undefined : table.columns.map((column) => column.name))
+          );
+        }
+        default: {
+          return undefined;
+        }
+      }
+    };
+
+  /** The visible columns of a virtual table that is yet to be created. */
+  const createdColumns = (statement: CreateVirtualTable): readonly string[] => {
+    const model = virtualTableModel(statement, () => true, sourceColumns);
+    return isModuleRefusal(model)
+      ? []
+      : (model.columns ?? []).filter((column) => !column.hidden).map((column) => column.key);
+  };
+
+  const createVirtualTable = (
+    statement: CreateVirtualTable,
+    at: number,
+  ): readonly DiffDiagnostic[] => {
+    const { name, schema } = tableIdentity({ ...statement, temporary: false });
+    const table = { catalog: schema, name };
+    const identity = key(schema, name);
+    const kind = relationNames.get(identity);
+    const own: FailedName = { kind: "relation", name, schema };
+    const target = written(statement.schema, statement.name);
+    const shadowed = shadowNameRefusal("CREATE VIRTUAL TABLE", statement, { name, schema }, table);
+    if (shadowed) {
+      return shadowed;
+    }
+    if (statement.ifNotExists && kind !== undefined) {
+      // Equality depends on the arguments only (ADR 0077 Decisions 6.1 and 6.4): no source
+      // columns, and every schema name is taken as attached.
+      const existing = virtualTables.get(identity)?.model;
+      const wanted = virtualTableModel(statement, () => true);
+      const equal =
+        existing !== undefined &&
+        !isModuleRefusal(wanted) &&
+        sameModel({ ...existing, columns: [] }, { ...wanted, columns: [] });
+      return ifNotExisting(equal, "CREATE VIRTUAL TABLE", target, kind, own, table);
+    }
+    if (kind !== undefined) {
+      return refuse([own], [taken("CREATE VIRTUAL TABLE", target, kind, table)]);
+    }
+    const read = virtualTableModel(
+      statement,
+      (database) => schemaNames.has(database) || attached.has(database),
+      sourceColumns,
+    );
+    if (isModuleRefusal(read)) {
+      return refuse(
+        [own],
+        [
+          {
+            code: read.code,
+            message: `CREATE VIRTUAL TABLE ${target}: ${read.refusal}`,
+            side,
+            table,
+          },
+        ],
+      );
+    }
+    const model = read;
+    const blocked = createdShadowTables(model).find((item) =>
+      relationNames.has(key(schema, item.name)),
+    );
+    if (blocked) {
+      const holder = relationNames.get(key(schema, blocked.name));
+      const reason = shadowCollisionMessage(
+        model.module,
+        statement.name,
+        `${statement.name}_${blocked.suffix}`,
+        holder === "an index" ? "index" : holder === "a view" ? "view" : "table",
+      );
+      return refuse(
+        [own],
+        [
+          {
+            code: "RelationNameCollision",
+            message: `CREATE VIRTUAL TABLE ${target}: ${reason}`,
+            side,
+            table,
+          },
+        ],
+      );
+    }
+    virtualTables.set(identity, { at, model, statement });
+    relationNames.set(identity, "a virtual table");
+    return [];
+  };
+
+  /** Why CREATE INDEX cannot take the name of `index`, which `kind` may hold already. */
+  const indexNameDiagnostics = (
+    index: CreateIndex,
+    target: string,
+    kind: RelationKind | undefined,
+    table: DiffDiagnostic["table"],
+  ): readonly DiffDiagnostic[] => {
+    const diagnostics: DiffDiagnostic[] = [];
+    if (kind === "a view" || kind === "a virtual table") {
+      diagnostics.push(taken("CREATE INDEX", target, kind, table));
+    } else if (kind !== undefined) {
+      diagnostics.push({
+        code: "DuplicateIndex",
+        message: `Index ${index.name} conflicts with another table or index in its schema`,
+        side,
+        table,
+      });
+    }
+    if (/^sqlite_/i.test(index.name)) {
+      diagnostics.push({
+        code: "ReservedIndexName",
+        message: "Standalone index names cannot use SQLite's reserved sqlite_ prefix",
+        side,
+        table,
+      });
+    }
+    return diagnostics;
+  };
+
   const createIndex = (index: CreateIndex): readonly DiffDiagnostic[] => {
     const name = foldIdentifier(index.name);
     const tableName = foldIdentifier(index.table);
@@ -562,7 +1017,62 @@ const structureBuilder = (
         const { identity } = "model" in entry ? entry.model : entry;
         return identity.name === tableName && (schema === undefined || identity.catalog === schema);
       });
-    let candidates = named(tables.values()) as TableEntry[];
+    if (isReserved(name)) {
+      return refuse(
+        [own],
+        [
+          {
+            code: "RelationNameCollision",
+            message: `CREATE INDEX ${written(index.schema, index.name)}: object name reserved for internal use: ${index.name}`,
+            side,
+            table: { catalog: schema ?? "main", name: index.table },
+          },
+        ],
+      );
+    }
+    // An index is in the schema of its name, `main` or `temp` without one (ADR 0077 Decision 4.3).
+    const reachable = ({ identity }: { readonly identity: TableIdentity }) =>
+      schema !== undefined || !attached.has(identity.catalog!);
+    const [holder] = search(
+      relationKeysWithShadows().filter(
+        (item) => schema !== undefined || !attached.has(parts(item)[0]),
+      ),
+      tableName,
+      schema,
+    );
+    if (holder !== undefined && shadowTables().has(key(holder, tableName))) {
+      return refuse(
+        [own],
+        [
+          {
+            code: NotModelledYet,
+            message: `CREATE INDEX ${written(index.schema, index.name)}: an index on a shadow table is not supported yet`,
+            side,
+            table: { catalog: holder, name: index.table },
+          },
+        ],
+      );
+    }
+    if (holder !== undefined && virtualTables.has(key(holder, tableName))) {
+      return refuse(
+        [own],
+        [
+          {
+            code: "IncompatibleChange",
+            message: `CREATE INDEX ${written(index.schema, index.name)}: virtual tables may not be indexed`,
+            side,
+            table: { catalog: holder, name: index.table },
+          },
+        ],
+      );
+    }
+    const matches = named(tables.values()) as TableEntry[];
+    let candidates = matches.filter((entry) => reachable(entry.model));
+    const outside =
+      schema === undefined
+        ? candidates.length < matches.length ||
+          (named(viewModels()) as DatabaseView[]).some((view) => !reachable(view))
+        : attached.has(schema);
     if (schema === undefined) {
       const preferred =
         candidates.find((entry) => entry.model.identity.catalog === "temp") ??
@@ -573,23 +1083,36 @@ const structureBuilder = (
     }
     const requested = { catalog: index.schema ?? "main", name: index.table };
     const target = written(index.schema, index.name);
+    if (candidates.length === 0 && schema !== undefined && hidden(schema, tableName)) {
+      if (relationNames.get(key(schema, tableName)) !== "a view") {
+        return createOpaqueIndex(index, schema, tableName);
+      }
+    }
     if (candidates.length === 0) {
-      const view = named(viewModels()).length > 0;
+      const view =
+        (named(viewModels()) as DatabaseView[]).some(reachable) ||
+        (schema !== undefined && relationNames.get(key(schema, tableName)) === "a view");
       const unresolved: FailedName = {
         kind: "relation",
         name: tableName,
         ...(schema === undefined ? {} : { schema }),
       };
       const silent = isFailed(unresolved);
+      const found = search(relationKeys(), tableName, undefined);
+      const nowhere = schema === undefined && attached.size > 0 && !found.length;
       const reported = refuse(
         [own],
         [
           {
-            code: view ? "WrongObjectKind" : "UndeclaredTable",
+            code: nowhere ? NotModelledYet : view ? "WrongObjectKind" : "UndeclaredTable",
             message: `CREATE INDEX ${target}: ${
-              view
-                ? `${index.table} is a view, not a table`
-                : `table ${written(index.schema, index.table)} is not declared by an earlier statement`
+              nowhere
+                ? unqualifiedRefusal(`table ${index.table}`)
+                : view
+                  ? `${index.table} is a view, not a table`
+                  : outside
+                    ? `no such table: ${schema ?? "main"}.${index.table}`
+                    : `table ${written(index.schema, index.table)} is not declared by an earlier statement`
             }`,
             side,
             table: requested,
@@ -632,24 +1155,7 @@ const structureBuilder = (
     const diagnostics: DiffDiagnostic[] = [
       ...validateDatabase({ tables: [{ ...entry.model, indexes: [indexModel(index)] }] }, side),
     ];
-    if (kind === "a view") {
-      diagnostics.push(taken("CREATE INDEX", target, kind, table));
-    } else if (kind !== undefined) {
-      diagnostics.push({
-        code: "DuplicateIndex",
-        message: `Index ${index.name} conflicts with another table or index in its schema`,
-        side,
-        table,
-      });
-    }
-    if (/^sqlite_/i.test(index.name)) {
-      diagnostics.push({
-        code: "ReservedIndexName",
-        message: "Standalone index names cannot use SQLite's reserved sqlite_ prefix",
-        side,
-        table,
-      });
-    }
+    diagnostics.push(...indexNameDiagnostics(index, target, kind, table));
     const undeclared = unresolvedIndexColumns(
       index,
       {
@@ -680,6 +1186,40 @@ const structureBuilder = (
     return applied(index, catalog, index);
   };
 
+  /** CREATE INDEX on a table whose columns are not known, which the index shows to exist. */
+  const createOpaqueIndex = (
+    index: CreateIndex,
+    schema: string,
+    tableName: string,
+  ): readonly DiffDiagnostic[] => {
+    const name = foldIdentifier(index.name);
+    const table = { catalog: schema, name: index.table };
+    const tableKey = key(schema, tableName);
+    const identity = key(schema, name);
+    const kind = name === tableName ? "a table" : relationNames.get(identity);
+    const target = written(index.schema, index.name);
+    const existing = opaqueIndexes.get(tableKey) ?? [];
+    if (index.ifNotExists && kind !== undefined) {
+      const found = existing.find((item) => foldIdentifier(item.name) === name);
+      return ifNotExisting(
+        found !== undefined && sameModel(indexModel(found), indexModel(index)),
+        "CREATE INDEX",
+        target,
+        kind,
+        { kind: "relation", name, schema },
+        table,
+      );
+    }
+    const diagnostics = indexNameDiagnostics(index, target, kind, table);
+    if (diagnostics.length) {
+      return refuse([{ kind: "relation", name, schema }], diagnostics);
+    }
+    relationNames.set(tableKey, "a table");
+    relationNames.set(identity, "an index");
+    opaqueIndexes.set(tableKey, [...existing, index]);
+    return applied(index, schema, index);
+  };
+
   const relations = (): DatabaseSchema => ({
     ...(views.size ? { views: viewModels() } : {}),
     tables: Array.from(tables.values(), ({ indexes, model, statement }) =>
@@ -699,17 +1239,122 @@ const structureBuilder = (
         name,
         ...(schema === undefined ? {} : { schema }),
       };
+      // A trigger is `temp` by its keyword or schema, or for a `temp` target.
+      const temporary =
+        trigger.temporary ||
+        schema === "temp" ||
+        (schema === undefined &&
+          (targetSchema === "temp" ||
+            (targetSchema === undefined && relationNames.has(key("temp", targetName)))));
+      const holder = temporary ? "temp" : (schema ?? "main");
+      const outside = crossSchema("trigger", trigger.name, holder, [
+        ...(targetSchema === undefined
+          ? []
+          : [{ kind: "relation" as const, name: targetName, schema: targetSchema }]),
+        ...triggerReferences(trigger),
+      ]);
+      if (outside) {
+        return outside;
+      }
+      const triggerRefusal = (code: string, reason: string, catalog: string) =>
+        refuse(
+          [own],
+          [
+            {
+              code,
+              message: `CREATE TRIGGER ${written(trigger.schema, trigger.name)}: ${reason}`,
+              side,
+              table: { catalog, name: trigger.target.name },
+            },
+          ],
+        );
+      if (isReserved(name)) {
+        return triggerRefusal(
+          "RelationNameCollision",
+          `object name reserved for internal use: ${trigger.name}`,
+          holder,
+        );
+      }
+      const [owner] = search(
+        relationKeysWithShadows(),
+        targetName,
+        targetSchema ?? (temporary ? undefined : holder),
+      );
+      if (owner !== undefined && virtualTables.has(key(owner, targetName))) {
+        return triggerRefusal(
+          "IncompatibleChange",
+          "cannot create triggers on virtual tables",
+          owner,
+        );
+      }
+      if (owner !== undefined && isShadow(owner, targetName)) {
+        return triggerRefusal(
+          "IncompatibleChange",
+          "cannot create triggers on shadow tables",
+          owner,
+        );
+      }
+      const protectedWrite = trigger.actions
+        .flatMap((action) => (action._tag === "TriggerSelect" ? [] : [action.value.table]))
+        .find((table) => {
+          const folded = foldIdentifier(table);
+          const scope = temporary ? undefined : holder;
+          const [found] = search(relationKeysWithShadows(), folded, scope);
+          return found !== undefined && isShadow(found, folded);
+        });
+      if (protectedWrite !== undefined) {
+        return triggerRefusal(
+          "IncompatibleChange",
+          `trigger "${trigger.name}" may not write to shadow table "${protectedWrite}"`,
+          holder,
+        );
+      }
+      // The relations, not the indexes: a trigger's target is one of them.
+      const relations = relationKeys();
+      // An unqualified target resolves as SQLite searches; a `temp` trigger reaches an attached one
+      // only through it, and any other trigger only through its own schema.
+      const [first] = search(relations, targetName, targetSchema);
+      const reachable = ({ identity }: { readonly identity: TableIdentity }) =>
+        !attached.has(identity.catalog!) ||
+        (temporary ? identity.catalog === first : schema !== undefined);
+      // The schema of the target: a `temp` trigger's unqualified target is in the schema that it
+      // resolves to, when that one is attached.
+      const attachedFirst = first !== undefined && attached.has(first) ? first : undefined;
+      const scope =
+        targetSchema ??
+        (holder === "temp" ? attachedFirst : attached.has(holder) ? holder : undefined);
+      // The target's kind, when the structure knows it; an unknown one takes the timing's.
+      const known = scope === undefined ? undefined : relationNames.get(key(scope, targetName));
+      const instead = trigger.timing === "INSTEAD OF";
+      const asView = known === "a view" || (known === undefined && instead);
+      // A target whose columns are not known stands in as a relation without them.
+      const stub =
+        scope !== undefined && hidden(scope, targetName)
+          ? { identity: { catalog: scope, name: targetName }, name: trigger.target.name }
+          : undefined;
       const current: DatabaseSchema = {
-        tables: Array.from(tables.values(), (entry) => entry.model),
-        views: viewModels(),
+        tables: [
+          ...Array.from(tables.values(), (entry) => entry.model).filter(reachable),
+          ...(stub && !asView
+            ? [{ ...stub, columns: [], constraints: [], indexes: [], options: {} }]
+            : []),
+        ],
+        views: [
+          ...viewModels().filter(reachable),
+          ...(stub && asView ? [{ ...stub, query: null }] : []),
+        ],
       };
       const result = yield* Effect.result(triggerModel(trigger, current));
       if (Result.isFailure(result)) {
+        // An attached schema holds the target of its own triggers.
         const declared = [...current.tables, ...current.views!].some(
           ({ identity }) =>
-            identity.name === targetName &&
-            (targetSchema === undefined || identity.catalog === targetSchema),
+            identity.name === targetName && (scope === undefined || identity.catalog === scope),
         );
+        const unreachable =
+          targetSchema === undefined &&
+          (attached.has(holder) ||
+            [...attached.keys()].some((item) => relationNames.has(key(item, targetName))));
         const requested = {
           catalog: trigger.target.schema ?? trigger.schema ?? "main",
           name: trigger.target.name,
@@ -720,21 +1365,26 @@ const structureBuilder = (
             [{ code: "InvalidTrigger", message: result.failure.message, side, table: requested }],
           );
         }
-        const view = trigger.timing === "INSTEAD OF";
         const unresolved: FailedName = {
           kind: "relation",
           name: targetName,
-          ...(targetSchema === undefined ? {} : { schema: targetSchema }),
+          ...(scope === undefined ? {} : { schema: scope }),
         };
         const silent = isFailed(unresolved);
+        const noun = instead ? "view" : "table";
+        const nowhere = scope === undefined && elsewhere(relations, targetName);
         const reported = refuse(
           [own],
           [
             {
-              code: view ? "UndeclaredView" : "UndeclaredTable",
+              code: nowhere ? NotModelledYet : instead ? "UndeclaredView" : "UndeclaredTable",
               message: `CREATE TRIGGER ${written(trigger.schema, trigger.name)}: ${
-                view ? "view" : "table"
-              } ${written(trigger.target.schema, trigger.target.name)} is not declared by an earlier statement`,
+                nowhere
+                  ? unqualifiedRefusal(`${noun} ${trigger.target.name}`)
+                  : unreachable
+                    ? `no such ${noun}: ${holder}.${trigger.target.name}`
+                    : `${noun} ${written(trigger.target.schema, trigger.target.name)} is not declared by an earlier statement`
+              }`,
               side,
               table: requested,
             },
@@ -765,22 +1415,64 @@ const structureBuilder = (
         return refuse([{ kind: "trigger", name, schema: model.identity.catalog }], diagnostics);
       }
       triggers.set(identity, { at, model, statement: trigger });
+      // The stub is now the target's kind, as the trigger was checked against it.
+      if (stub && known === undefined) {
+        relationNames.set(key(scope!, targetName), instead ? "a view" : "a table");
+      }
       return [];
     });
 
-  /** Removes a relation from its name space, remembering it for the references to it. */
-  const release = (identity: string) => {
-    dropped.set(identity, relationNames.get(identity)!);
+  /**
+   * Removes a relation from its name space, remembering it for the references to it. `kind` is
+   * that of a relation of the unknown part, which has no name yet.
+   */
+  const release = (identity: string, kind = relationNames.get(identity)!) => {
+    const [schema, name] = parts(identity);
+    dropped.set(identity, kind);
     relationNames.delete(identity);
+    attached.get(schema)?.gone.add(name);
+  };
+
+  /**
+   * Remembers the shadow tables that go with a virtual table, for the references to them. They are
+   * not in `relationNames`, so an attached schema also needs them marked gone.
+   */
+  const releaseShadows = (identity: string) => {
+    const owner = virtualTables.get(identity);
+    const [schema] = parts(identity);
+    for (const item of owner ? createdShadowTables(owner.model) : []) {
+      dropped.set(key(schema, item.name), "a table");
+      attached.get(schema)?.gone.add(item.name);
+    }
+  };
+
+  /**
+   * The tables of the user that DROP TABLE of the virtual table drops with it, although its
+   * module did not create them.
+   */
+  const alsoDropped = ({ catalog: schema, name }: TableIdentity): readonly TableIdentity[] => {
+    const owner = virtualTables.get(key(schema!, name));
+    return (owner ? alsoDroppedShadowNames(owner.model) : [])
+      .filter((item) => relationNames.get(key(schema!, item)) === "a table")
+      .map((item) => ({ catalog: schema!, name: item }));
   };
 
   const remove = (kind: ObjectKind, identity: string) => {
     const [schema, name] = parts(identity);
     if (kind === "a trigger") {
       triggers.delete(identity);
+      attached.get(schema)?.goneTriggers.add(name);
       return;
     }
     if (kind === "an index") {
+      for (const [table, indexes] of opaqueIndexes) {
+        if (parts(table)[0] === schema) {
+          opaqueIndexes.set(
+            table,
+            indexes.filter((index) => foldIdentifier(index.name) !== name),
+          );
+        }
+      }
       for (const { indexes, model } of tables.values()) {
         const position = indexes.findIndex((index) => foldIdentifier(index.name) === name);
         if (model.identity.catalog === schema && position >= 0) {
@@ -788,15 +1480,18 @@ const structureBuilder = (
         }
       }
     } else {
-      for (const index of tables.get(identity)?.indexes ?? []) {
+      for (const index of tables.get(identity)?.indexes ?? opaqueIndexes.get(identity) ?? []) {
         release(key(schema, foldIdentifier(index.name)));
       }
+      opaqueIndexes.delete(identity);
       tables.delete(identity);
       views.delete(identity);
+      releaseShadows(identity);
+      virtualTables.delete(identity);
       // SQLite drops the triggers on a table or view with it, `temp` triggers included.
       for (const [trigger, { model }] of triggers) {
         if (model.target.catalog === schema && model.target.name === name) {
-          triggers.delete(trigger);
+          remove("a trigger", trigger);
         }
       }
     }
@@ -805,16 +1500,50 @@ const structureBuilder = (
 
   /**
    * The schemas among `identities` that SQLite searches for `name`: the written one, otherwise
-   * `temp`, then `main`, then the others.
+   * `temp`, then `main`, then the attached ones in attach order, then the others.
    */
   const search = (identities: Iterable<string>, name: string, schema: string | undefined) => {
     const found = [...identities]
       .map(parts)
       .filter((item) => item[1] === name && (schema === undefined || item[0] === schema))
       .map((item) => item[0]);
-    const preferred = ["temp", "main"].find((item) => found.includes(item));
+    const preferred = ["temp", "main", ...attached.keys()].find((item) => found.includes(item));
     return preferred === undefined ? found : [preferred];
   };
+
+  /**
+   * The FTS table that reads the relation as external content, or `column` of it. SQLite lets the
+   * source be dropped, renamed or changed and breaks the table, so replay refuses it by design
+   * (ADR 0077 Decision 7.2). A source in the unknown part of an attached schema is never refused.
+   */
+  const contentReader = (schema: string, name: string, column?: string) => {
+    if (isOpaque(key(schema, name))) {
+      return undefined;
+    }
+    // The tables that go with a virtual table are sources too, and readers among them go along.
+    const virtual = virtualTables.get(key(schema, name))?.model;
+    const names = [
+      name,
+      ...(virtual
+        ? [
+            ...createdShadowTables(virtual).map((item) => item.name),
+            ...alsoDropped({ catalog: schema, name }).map((item) => item.name),
+          ]
+        : []),
+    ];
+    return Array.from(virtualTables.values(), (entry) => entry.model).find((model) => {
+      const content = externalContent(model);
+      return (
+        content !== undefined &&
+        model.identity.catalog === schema &&
+        !names.includes(model.identity.name) &&
+        names.includes(content.source) &&
+        (column === undefined || content.rowid === column || content.columns.includes(column))
+      );
+    });
+  };
+  const readsAsContent = (reader: DatabaseVirtualTable, what = "it") =>
+    `virtual table ${reader.name} reads ${what} as external content`;
 
   const drop = (statement: DropStatement): readonly DiffDiagnostic[] => {
     const { code, kind, verb } = drops[statement._tag];
@@ -855,12 +1584,68 @@ const structureBuilder = (
     if (schemas.length > 1) {
       return fail("IncompatibleChange", "the name is in several schemas; qualify it");
     }
+    if (kind === "a table" || kind === "a view") {
+      const [holder] = search(relationKeysWithShadows(), name, schema);
+      if (holder !== undefined && isShadow(holder, name)) {
+        touch(holder);
+        return fail("IncompatibleChange", `table ${statement.name} may not be dropped`, holder);
+      }
+    }
     const [found] = schemas;
+    touch(found ?? schema);
+    // SQLite verifies every schema for a name that IF EXISTS does not find.
+    if (found === undefined && schema === undefined && statement.ifExists) {
+      touchAll();
+    }
+    // The unknown part of an attached schema may have the object (Decision 4.2).
+    const unknown = () => {
+      if (schema === undefined || found !== undefined || name.startsWith("sqlite_")) {
+        return false;
+      }
+      if (kind !== "a trigger") {
+        return unseen(schema, name);
+      }
+      const attachment = attached.get(schema);
+      return attachment !== undefined && !attachment.goneTriggers.has(name);
+    };
+    if (unknown()) {
+      if (kind === "a trigger") {
+        attached.get(schema!)!.goneTriggers.add(name);
+      } else {
+        release(key(schema!, name), kind);
+      }
+      return [];
+    }
+    if (found === undefined && schema === undefined && attached.size) {
+      return fail(
+        NotModelledYet,
+        unqualifiedRefusal(`${kind.slice(kind.indexOf(" ") + 1)} ${target}`),
+      );
+    }
     if (found !== undefined) {
       const identity = key(found, name);
       const actual = among.get(identity)!;
-      if (actual !== kind) {
+      // DROP TABLE drops a virtual table as it does a table.
+      if (actual !== kind && !(kind === "a table" && actual === "a virtual table")) {
         return wrong(actual, found);
+      }
+      const reader =
+        kind === "a table" || kind === "a view" ? contentReader(found, name) : undefined;
+      if (reader) {
+        return fail("DependentObject", readsAsContent(reader), found);
+      }
+      if (actual === "a virtual table") {
+        const owner = { catalog: found, name };
+        const views = alsoDroppedShadowNames(virtualTables.get(identity)!.model).filter(
+          (item) => relationNames.get(key(found, item)) === "a view",
+        );
+        // SQLite drops these names with DROP TABLE, which fails on a view.
+        if (views.length) {
+          return fail("IncompatibleChange", "SQL logic error", found);
+        }
+        for (const table of alsoDropped(owner)) {
+          remove("a table", key(found, table.name));
+        }
       }
       remove(kind, identity);
       return [];
@@ -878,14 +1663,23 @@ const structureBuilder = (
     return fail(code, `${kind.slice(kind.indexOf(" ") + 1)} ${target} is not declared`);
   };
 
-  /** The table that an ALTER TABLE names, or the diagnostics of a name that denotes none. */
+  /**
+   * The table that an ALTER TABLE names, or the diagnostics of a name that denotes none. A table
+   * whose columns are not known has no entry: it takes every change, with no diagnostic. A virtual
+   * table has none either, and is refused with `virtualRefusal` where one is given.
+   */
   const altered = (
     statement: AlterTableStatement,
     verb: string,
     own: readonly FailedName[],
+    virtualRefusal?: (name: string) => string,
   ):
     | { readonly diagnostics: readonly DiffDiagnostic[] }
-    | { readonly entry: TableEntry; readonly identity: string; readonly schema: string } => {
+    | {
+        readonly entry: TableEntry | undefined;
+        readonly identity: string;
+        readonly schema: string;
+      } => {
     const name = foldIdentifier(statement.name);
     const schema = statement.schema === undefined ? undefined : foldIdentifier(statement.schema);
     const source: FailedName = {
@@ -909,39 +1703,55 @@ const structureBuilder = (
       return { diagnostics: silent ? [] : reported };
     };
     // SQLite looks the name up among tables and views.
-    const schemas = search(
-      [...relationNames].filter(([, kind]) => kind !== "an index").map(([identity]) => identity),
-      name,
-      schema,
-    );
+    const schemas = search(relationKeysWithShadows(), name, schema);
     if (schemas.length > 1) {
       return fail("IncompatibleChange", "the name is in several schemas; qualify it");
     }
     const [found] = schemas;
+    touch(found);
+    if (found !== undefined && isShadow(found, name)) {
+      return fail("IncompatibleChange", `table ${statement.name} may not be altered`, found);
+    }
     if (found !== undefined) {
       const identity = key(found, name);
       const entry = tables.get(identity);
-      return entry
+      const virtual = virtualTables.get(identity);
+      if (virtual) {
+        return virtualRefusal
+          ? fail("IncompatibleChange", virtualRefusal(virtual.model.name), found)
+          : { entry: undefined, identity, schema: found };
+      }
+      return entry || relationNames.get(identity) === "a table"
         ? { entry, identity, schema: found }
         : fail("WrongObjectKind", `${statement.name} is a view, not a table`, found);
     }
+    if (schema !== undefined && hidden(schema, name)) {
+      touch(schema);
+      return { entry: undefined, identity: key(schema, name), schema };
+    }
     const [index] = search(relationNames.keys(), name, schema);
-    return index === undefined
-      ? fail(
+    if (index !== undefined) {
+      return fail("WrongObjectKind", `${statement.name} is an index, not a table`, index);
+    }
+    return schema === undefined && attached.size
+      ? fail(NotModelledYet, unqualifiedRefusal(`table ${statement.name}`))
+      : fail(
           "UndeclaredTable",
           `table ${written(statement.schema, statement.name)} is not declared by an earlier statement`,
-        )
-      : fail("WrongObjectKind", `${statement.name} is an index, not a table`, index);
+        );
   };
 
   const addColumn = (statement: AlterTableAddColumn, at: number): readonly DiffDiagnostic[] => {
     const { column } = statement;
     const verb = `ALTER TABLE ${written(statement.schema, statement.name)} ADD COLUMN ${column.name}`;
-    const target = altered(statement, verb, []);
+    const target = altered(statement, verb, [], () => "virtual tables may not be altered");
     if ("diagnostics" in target) {
       return target.diagnostics;
     }
     const { entry, identity, schema } = target;
+    if (!entry) {
+      return [];
+    }
     const next: CreateTable = { ...entry.statement, columns: [...entry.statement.columns, column] };
     const model = tableModel(next, tableOptions);
     const columnKey = foldIdentifier(column.name);
@@ -989,9 +1799,7 @@ const structureBuilder = (
   const renamed = (identity: string, schema: string, to: string) => {
     const [, from] = parts(identity);
     const next = key(schema, foldIdentifier(to));
-    const relationsOf = [...relationNames]
-      .filter(([, kind]) => kind !== "an index")
-      .map(([item]) => item);
+    const relationsOf = relationKeys();
     // Unqualified names resolve in the holder's schema; those of `temp`, as SQLite searches.
     const rename = (holder: string | undefined): TableRename => ({
       from,
@@ -1043,10 +1851,30 @@ const structureBuilder = (
         return [item, { ...entry, model, statement }] as const;
       }),
     );
-    const names = new Map(relationNames);
+    const nextVirtualTables = new Map(virtualTables);
+    const virtual = virtualTables.get(identity);
+    if (virtual) {
+      nextVirtualTables.delete(identity);
+      nextVirtualTables.set(next, {
+        ...virtual,
+        model: renamedVirtualTable(virtual.model, to),
+        statement: { ...virtual.statement, name: to },
+      });
+    }
+    const names = new Map<string, RelationKind>(relationNames);
+    // A table whose columns are not known may have no kind yet.
+    const kind = names.get(identity) ?? "a table";
     names.delete(identity);
-    names.set(next, "a table");
-    return { names, next, tables: nextTables, triggers: nextTriggers, views: nextViews };
+    names.set(next, kind);
+    return {
+      kind,
+      names,
+      next,
+      tables: nextTables,
+      triggers: nextTriggers,
+      views: nextViews,
+      virtualTables: nextVirtualTables,
+    };
   };
 
   /**
@@ -1080,6 +1908,7 @@ const structureBuilder = (
         // SQLite's own tables and table-valued pragmas are not declared by statements.
         return (
           !/^(?:sqlite_|pragma_)/.test(item.name) &&
+          !(scope !== undefined && unseen(scope, item.name)) &&
           ![...names].some(([identity, kind]) => {
             const [found, name] = parts(identity);
             return (
@@ -1112,7 +1941,7 @@ const structureBuilder = (
     }
     const { identity, schema } = target;
     const source: FailedName = { kind: "relation", name: foldIdentifier(statement.name), schema };
-    const table = { catalog: schema, name: target.entry.model.name };
+    const table = { catalog: schema, name: target.entry?.model.name ?? statement.name };
     const fail = (code: string, reason: string) =>
       refuse([source, { ...own, schema }], [{ code, message: `${verb}: ${reason}`, side, table }]);
     const kind = relationNames.get(key(schema, to));
@@ -1125,10 +1954,40 @@ const structureBuilder = (
     if (to.startsWith("sqlite_")) {
       return fail("IncompatibleChange", "SQLite reserves names that start with sqlite_");
     }
+    if (shadowTables().has(key(schema, to))) {
+      return fail(
+        "RelationNameCollision",
+        `there is already another table or index with this name: ${statement.newName}`,
+      );
+    }
+    if (isReserved(to)) {
+      return fail(
+        "RelationNameCollision",
+        `object name reserved for internal use: ${statement.newName}`,
+      );
+    }
+    const virtual = virtualTables.get(identity);
+    const module = virtual?.statement.module;
+    if (module !== undefined && !shippedModules.has(foldIdentifier(module))) {
+      return fail("IncompatibleChange", `no such module: ${module}`);
+    }
+    if (
+      virtual &&
+      createdShadowTables({
+        ...virtual.model,
+        identity: { catalog: schema, name: to },
+      }).some((item) => relationNames.has(key(schema, item.name)))
+    ) {
+      return fail("RelationNameCollision", "SQL logic error");
+    }
+    const reader = contentReader(schema, foldIdentifier(statement.name));
+    if (reader) {
+      return fail("DependentObject", readsAsContent(reader));
+    }
     const after = renamed(identity, schema, statement.newName);
     const found =
-      broken(schema, relationNames, views, triggers) ??
-      broken(schema, after.names, after.views, after.triggers);
+      broken(schema, withShadows(relationNames), views, triggers) ??
+      broken(schema, withShadows(after.names, after.virtualTables), after.views, after.triggers);
     if (found) {
       const { holder, reference } = found;
       const missing: FailedName = {
@@ -1143,12 +2002,22 @@ const structureBuilder = (
       );
       return silent ? [] : reported;
     }
-    release(identity);
-    relationNames.set(after.next, "a table");
+    const indexes = opaqueIndexes.get(identity);
+    releaseShadows(identity);
+    release(identity, after.kind);
+    relationNames.set(after.next, after.kind);
+    replace(virtualTables, after.virtualTables);
     replace(tables, after.tables);
     replace(views, after.views);
     replace(triggers, after.triggers);
-    const renamedEntry = tables.get(after.next)!;
+    if (indexes) {
+      opaqueIndexes.delete(identity);
+      opaqueIndexes.set(after.next, indexes);
+    }
+    const renamedEntry = tables.get(after.next);
+    if (!renamedEntry) {
+      return [];
+    }
     if (autoincrement(renamedEntry.statement)) {
       sequenced.add(schema);
     }
@@ -1263,11 +2132,19 @@ const structureBuilder = (
 
   const dropColumn = (statement: AlterTableDropColumn): readonly DiffDiagnostic[] => {
     const verb = `ALTER TABLE ${written(statement.schema, statement.name)} DROP COLUMN ${statement.column}`;
-    const target = altered(statement, verb, []);
+    const target = altered(
+      statement,
+      verb,
+      [],
+      (name) => `cannot drop column from virtual table "${name}"`,
+    );
     if ("diagnostics" in target) {
       return target.diagnostics;
     }
     const { entry, identity, schema } = target;
+    if (!entry) {
+      return [];
+    }
     const column = foldIdentifier(statement.column);
     const name = foldIdentifier(statement.name);
     const table = { catalog: schema, name: entry.model.name };
@@ -1287,6 +2164,10 @@ const structureBuilder = (
     );
     if (refusal) {
       return fail(refusal.code, refusal.reason);
+    }
+    const reader = contentReader(schema, name, column);
+    if (reader) {
+      return fail("DependentObject", readsAsContent(reader, "this column"));
     }
     const next = withoutColumn(
       entry.statement,
@@ -1318,11 +2199,19 @@ const structureBuilder = (
 
   const alterConstraint = (statement: AlterConstraint): readonly DiffDiagnostic[] => {
     const verb = `ALTER TABLE ${written(statement.schema, statement.name)} ${constraintAction(statement)}`;
-    const target = altered(statement, verb, []);
+    const target = altered(
+      statement,
+      verb,
+      [],
+      (name) => `cannot edit constraints of virtual table "${name}"`,
+    );
     if ("diagnostics" in target) {
       return target.diagnostics;
     }
     const { entry, identity, schema } = target;
+    if (!entry) {
+      return [];
+    }
     const result = alterConstraints(entry.statement, statement, schema, hasRowid(entry.statement));
     if ("refusals" in result) {
       const source: FailedName = { kind: "relation", name: foldIdentifier(statement.name), schema };
@@ -1350,11 +2239,19 @@ const structureBuilder = (
 
   const renameColumn = (statement: AlterTableRenameColumn): readonly DiffDiagnostic[] => {
     const verb = `ALTER TABLE ${written(statement.schema, statement.name)} RENAME COLUMN ${statement.column} TO ${statement.newColumn}`;
-    const target = altered(statement, verb, []);
+    const target = altered(
+      statement,
+      verb,
+      [],
+      (name) => `cannot rename columns of virtual table "${name}"`,
+    );
     if ("diagnostics" in target) {
       return target.diagnostics;
     }
     const { entry, identity, schema } = target;
+    if (!entry) {
+      return [];
+    }
     const from = foldIdentifier(statement.column);
     const to = foldIdentifier(statement.newColumn);
     const name = foldIdentifier(statement.name);
@@ -1377,6 +2274,10 @@ const structureBuilder = (
         "IncompatibleChange",
         "SQLite also reads the bare keyword as this column, which static replay cannot follow",
       );
+    }
+    const reader = to === from ? undefined : contentReader(schema, name, from);
+    if (reader) {
+      return fail("DependentObject", readsAsContent(reader, "this column"));
     }
     const rename: ColumnRename = { from, table: name, to: statement.newColumn };
     const bound = new Set<unknown>();
@@ -1456,6 +2357,7 @@ const structureBuilder = (
     if (!dropped.size) {
       return found;
     }
+    const known = withShadows(relationNames);
     const check = (
       at: number,
       verb: string,
@@ -1470,8 +2372,8 @@ const structureBuilder = (
           reference.kind === "index"
             ? ["an index"]
             : reference.kind === "table"
-              ? ["a table"]
-              : ["a table", "a view"];
+              ? ["a table", "a virtual table"]
+              : ["a table", "a view", "a virtual table"];
         const named = (entries: ReadonlyMap<string, RelationKind>) =>
           [...entries].filter(([identity]) => {
             const [schema, name] = parts(identity);
@@ -1480,10 +2382,12 @@ const structureBuilder = (
         const gone = named(dropped).find(([, kind]) =>
           reference.kind === "index" ? kind === "an index" : kind !== "an index",
         );
-        const present = named(relationNames);
+        const present = named(known);
         const id = `${reference.kind} ${scope} ${reference.name}`;
         if (
           gone === undefined ||
+          // A schema attached again has an unknown part again.
+          (scope !== undefined && unseen(scope, reference.name)) ||
           present.some(([, kind]) => wanted.includes(kind)) ||
           reported.has(id) ||
           isFailed({
@@ -1558,7 +2462,11 @@ const structureBuilder = (
         at,
         `CREATE TRIGGER ${written(statement.schema, statement.name)}`,
         model.identity,
-        triggerReferences(statement),
+        // DETACH leaves a `temp` trigger without its target.
+        [
+          { kind: "relation", name: model.target.name, schema: model.target.catalog! },
+          ...triggerReferences(statement),
+        ],
       );
     }
     return found.sort((a, b) => a.at - b.at);
@@ -1578,12 +2486,15 @@ const structureBuilder = (
         return system(["table", "rowid", "parent", "fkid", "arg", "schema"], false);
       }
       case "sqlite_schema": {
-        // A schema exists when it is main or temp, or has held an object.
+        // A schema exists when it is main, temp or attached, or has held an object without ATTACH.
+        const held = (items: ReadonlyMap<string, RelationKind>) =>
+          [...items.keys()].some((item) => parts(item)[0] === schema);
         const known =
           schema === undefined ||
-          schema === "main" ||
-          schema === "temp" ||
-          [...relationNames.keys(), ...dropped.keys()].some((item) => parts(item)[0] === schema);
+          schemaNames.has(schema) ||
+          attached.has(schema) ||
+          held(relationNames) ||
+          (!detached.has(schema) && held(dropped));
         return known
           ? system(["type", "name", "tbl_name", "rootpage", "sql"], true, schema ?? "main")
           : undefined;
@@ -1601,18 +2512,67 @@ const structureBuilder = (
 
   /** The structure that names resolve in, with the tables and views given. */
   const catalogOf = (tableEntries: typeof tables, viewEntries: typeof views): Catalog => ({
-    hasIndex: (name, schema) => relationNames.get(key(schema, name)) === "an index",
+    hasIndex: (name, schema) => {
+      if (relationNames.get(key(schema, name)) === "an index") {
+        return true;
+      }
+      return unseen(schema, name) ? undefined : false;
+    },
     relation: (name, schema) => {
-      const [found] = search([...tableEntries.keys(), ...viewEntries.keys()], name, schema);
+      const [found] = search(
+        [
+          ...tableEntries.keys(),
+          ...viewEntries.keys(),
+          ...virtualTables.keys(),
+          ...opaqueKeys(),
+          ...shadowTables().keys(),
+        ],
+        name,
+        schema,
+      );
       if (found === undefined) {
-        return systemRelation(name, schema);
+        return (
+          systemRelation(name, schema) ??
+          (schema !== undefined && unseen(schema, name)
+            ? { columns: undefined, kind: "opaque", schema }
+            : undefined)
+        );
       }
       const identity = key(found, name);
       const view = viewEntries.get(identity);
       if (view) {
         return { kind: "view", schema: found, view: view.statement };
       }
-      const { model, statement } = tableEntries.get(identity)!;
+      const entry = tableEntries.get(identity);
+      if (!entry) {
+        const shadow = shadowTables().get(identity);
+        if (shadow) {
+          const { columns, rowid } = shadow;
+          return { columns, kind: "shadow", rowid, schema: found };
+        }
+        const virtual = virtualTables.get(identity)?.model;
+        if (!virtual) {
+          return { columns: undefined, kind: "opaque", schema: found };
+        }
+        const reads = virtualReads(virtual);
+        const keys = (hidden: boolean) =>
+          reads.columns?.filter((column) => column.hidden === hidden).map((column) => column.key);
+        const external = externalContent(virtual);
+        const searched = vocabularySource(virtual);
+        return {
+          columns: keys(false),
+          contentless: reads.contentless,
+          ...(external ? { external } : {}),
+          hidden: keys(true) ?? [],
+          ...(searched ? { searched } : {}),
+          kind: "virtual",
+          module: virtual.module,
+          readsAnyTable: reads.readsAnyTable,
+          rowid: reads.rowid,
+          schema: found,
+        };
+      }
+      const { model, statement } = entry;
       return {
         columns: model.columns.map((column) => column.key),
         kind: "table",
@@ -1637,7 +2597,7 @@ const structureBuilder = (
     const affected = read.some((item) => isFailed({ kind: "relation", ...item }));
     const reported: DiffDiagnostic[] = [];
     const missing: FailedName[] = [];
-    for (const { code, column, message, owner, relation } of failures) {
+    for (const { code, column, message, owner, relation, unqualified } of failures) {
       const name: FailedName | undefined = relation && { kind: "relation", ...relation };
       if (name === undefined ? affected : isFailed(name)) {
         continue;
@@ -1646,9 +2606,10 @@ const structureBuilder = (
         missing.push(name);
       }
       const { name: table, schema = "main" } = relation ?? target;
+      const hiddenElsewhere = unqualified !== undefined && attached.size > 0;
       reported.push({
-        code,
-        message,
+        code: hiddenElsewhere ? NotModelledYet : code,
+        message: hiddenElsewhere ? unqualifiedRefusal(unqualified) : message,
         side,
         table: { catalog: schema, name: table },
         ...(column === undefined ? {} : { column }),
@@ -1665,8 +2626,312 @@ const structureBuilder = (
     return reported;
   };
 
+  /** Locks the attached schemas of the relations that a statement reads or writes. */
+  const reading = (relations: Resolution["relations"]) => {
+    for (const { name, schema } of relations) {
+      touch(catalog.relation(name, schema)?.schema ?? schema);
+    }
+  };
+
+  /** Locks what the bodies of the triggers that a write fires read and write. */
+  const fire = (target: TableIdentity, event: string, seen: Set<unknown>) => {
+    for (const { model, statement } of triggers.values()) {
+      if (
+        seen.has(statement) ||
+        model.target.catalog !== target.catalog ||
+        model.target.name !== target.name ||
+        statement.event._tag !== event
+      ) {
+        continue;
+      }
+      seen.add(statement);
+      const own = model.identity.catalog!;
+      const holder = own === "temp" ? undefined : own;
+      readThrough(triggerReferences(statement), holder, seen);
+      for (const action of statement.actions) {
+        if (action._tag === "TriggerSelect") {
+          continue;
+        }
+        const name = foldIdentifier(action.value.table);
+        const found = catalog.relation(name, holder)?.schema;
+        if (found !== undefined) {
+          fire({ catalog: found, name }, action._tag.slice("Trigger".length).toUpperCase(), seen);
+        }
+      }
+    }
+  };
+
+  const readThrough = (
+    references: readonly NameReference[],
+    holder: string | undefined,
+    seen: Set<unknown>,
+  ) => {
+    for (const reference of references) {
+      const found = catalog.relation(reference.name, reference.schema ?? holder);
+      touch(found?.schema);
+      if (found?.kind === "view" && !seen.has(found.view)) {
+        seen.add(found.view);
+        readThrough(
+          viewReferences(found.view),
+          found.schema === "temp" ? undefined : found.schema,
+          seen,
+        );
+      }
+    }
+  };
+
+  /**
+   * ATTACH and DETACH (ADR 0077 Decision 4). The expression of ATTACH is checked with no relation
+   * in scope and never evaluated; SQLite reads a bare identifier there as a string.
+   */
+  const checkAttached = ({ expression }: Attach): readonly DiffDiagnostic[] => {
+    if (expression._tag === "ColumnReference" && expression.parts.length === 1) {
+      return [];
+    }
+    const resolution = resolveExpression(expression, catalog, "ATTACH");
+    reading(resolution.relations);
+    return unresolvedNames(resolution, { name: "ATTACH" });
+  };
+
+  const connectionRefusal = (
+    code: string,
+    verb: string,
+    name: string,
+    reason: string,
+  ): readonly DiffDiagnostic[] => [
+    { code, message: `${verb} ${name}: ${reason}`, side, table: { catalog: name, name } },
+  ];
+
+  const attach = (statement: Attach): readonly DiffDiagnostic[] => {
+    const unresolvedExpression = checkAttached(statement);
+    if (unresolvedExpression.length) {
+      return unresolvedExpression;
+    }
+    const { name } = statement;
+    const schema = foldIdentifier(name);
+    const fail = (code: string, reason: string) => connectionRefusal(code, "ATTACH", name, reason);
+    if (attached.size >= maxAttached) {
+      return fail("IncompatibleChange", `too many attached databases - max ${maxAttached}`);
+    }
+    // Objects declared in the schema without ATTACH would end with the attachment.
+    if (
+      schemaNames.has(schema) ||
+      attached.has(schema) ||
+      [...relationNames.keys()].some((item) => parts(item)[0] === schema)
+    ) {
+      return fail("DuplicateNamespace", `database ${name} is already in use`);
+    }
+    attached.set(schema, { gone: new Set(), goneTriggers: new Set(), locked: false });
+    detached.delete(schema);
+    return [];
+  };
+
+  /** The names that the `temp` views and triggers read, their targets included. */
+  const temporaryReferences = (): readonly NameReference[] => [
+    ...[...views.values()].flatMap(({ model, statement }) =>
+      model.identity.catalog === "temp" ? viewReferences(statement) : [],
+    ),
+    ...[...triggers.values()].flatMap(({ model, statement }) =>
+      model.identity.catalog === "temp"
+        ? [
+            { kind: "relation" as const, name: model.target.name, schema: model.target.catalog! },
+            ...triggerReferences(statement),
+          ]
+        : [],
+    ),
+  ];
+
+  /**
+   * Removes what the structure holds of a schema whose attachment ended. What `temp` reads of its
+   * unknown part is gone with it, as the known objects are; a schema attached again is covered by
+   * `unseen` in `unresolved`, so no name is checked against it here.
+   */
+  const purge = (schema: string) => {
+    const own = (identity: string) => parts(identity)[0] === schema;
+    for (const identity of [...relationNames.keys()].filter(own)) {
+      release(identity);
+    }
+    for (const reference of temporaryReferences()) {
+      if (
+        reference.schema === schema &&
+        reference.kind !== "index" &&
+        !/^(?:sqlite_|pragma_)/.test(reference.name)
+      ) {
+        const identity = key(schema, reference.name);
+        // `unresolved` ignores a dropped index for a table reference, so an index is overwritten too.
+        const gone = dropped.get(identity);
+        if (gone === undefined || gone === "an index") {
+          dropped.set(identity, "a table");
+        }
+      }
+    }
+    for (const entries of [tables, views, triggers, virtualTables, opaqueIndexes]) {
+      for (const identity of [...entries.keys()].filter(own)) {
+        entries.delete(identity);
+      }
+    }
+    sequenced.delete(schema);
+    failed.splice(0, failed.length, ...failed.filter((item) => item.schema !== schema));
+  };
+
+  const detach = (schema: string) => {
+    attached.delete(schema);
+    detached.add(schema);
+    purge(schema);
+  };
+
+  const detachStatement = ({ name }: Detach): readonly DiffDiagnostic[] => {
+    const schema = foldIdentifier(name);
+    const fail = (code: string, reason: string) => connectionRefusal(code, "DETACH", name, reason);
+    if (schemaNames.has(schema)) {
+      return fail("IncompatibleChange", `cannot detach database ${name}`);
+    }
+    const attachment = attached.get(schema);
+    if (attachment === undefined) {
+      return fail("UndeclaredNamespace", `no such database: ${name}`);
+    }
+    if (attachment.locked) {
+      return fail("IncompatibleChange", `database ${name} is locked`);
+    }
+    detach(schema);
+    return [];
+  };
+
+  /**
+   * The attachments end with their document, as with the connection (ADR 0077 Decision 5.1). A
+   * `temp` view or trigger that still reads one is refused at the statement that created it.
+   */
+  const endDocument = (): readonly {
+    readonly at: number;
+    readonly diagnostic: DiffDiagnostic;
+  }[] => {
+    if (!attached.size) {
+      return [];
+    }
+    const found: { at: number; diagnostic: DiffDiagnostic }[] = [];
+    const check = (
+      verb: string,
+      { at, model }: { readonly at: number; readonly model: DatabaseView | DatabaseTrigger },
+      references: readonly NameReference[],
+    ) => {
+      const schema = references
+        .map((item) => item.schema ?? search(relationKeysWithShadows(), item.name, undefined)[0])
+        .find((item) => item !== undefined && attached.has(item));
+      if (schema === undefined) {
+        return false;
+      }
+      found.push({
+        at,
+        diagnostic: {
+          code: "DependentObject",
+          message: `${verb}: it reads database ${schema}, which is detached at the end of the document; drop it before`,
+          side,
+          table: model.identity,
+        },
+      });
+      return true;
+    };
+    for (const [identity, entry] of views) {
+      const { model, statement } = entry;
+      if (
+        model.identity.catalog === "temp" &&
+        check(
+          `CREATE VIEW ${written(statement.schema, statement.name)}`,
+          entry,
+          viewReferences(statement),
+        )
+      ) {
+        views.delete(identity);
+        relationNames.delete(identity);
+      }
+    }
+    for (const [identity, entry] of triggers) {
+      const { model, statement } = entry;
+      if (
+        model.identity.catalog === "temp" &&
+        check(`CREATE TRIGGER ${written(statement.schema, statement.name)}`, entry, [
+          { kind: "relation", name: model.target.name, schema: model.target.catalog! },
+          ...triggerReferences(statement),
+        ])
+      ) {
+        triggers.delete(identity);
+      }
+    }
+    for (const schema of attached.keys()) {
+      detach(schema);
+    }
+    return found.sort((a, b) => a.at - b.at);
+  };
+
+  /** Locks what a PRAGMA reads of the attached schemas, as SQLite does. */
+  const pragmaReads = ({ name, schema, value }: Pragma) => {
+    const pragma = foldIdentifier(name);
+    const argument =
+      value === undefined || value.value._tag === "UnaryExpression"
+        ? undefined
+        : foldIdentifier(value.value.value);
+    if (objectReads.has(pragma) && argument !== undefined) {
+      const found = search(relationNames.keys(), argument, undefined)[0];
+      if (schema !== undefined) {
+        touch(schema);
+      } else if (found === undefined || pragma === "table_info" || pragma === "table_xinfo") {
+        touchAll();
+      } else {
+        touch(found);
+      }
+    } else if (everyRead.has(pragma) && schema === undefined) {
+      touchAll();
+    } else if (everyRead.has(pragma) || schemaReads.has(pragma) || pragma === "foreign_key_check") {
+      touch(schema);
+    }
+  };
+
   const resolve = (statement: DataStatement): readonly DiffDiagnostic[] => {
     const resolution = resolveDataStatement(statement, catalog);
+    reading(resolution.relations);
+    const { write } = resolution.access;
+    if (write !== undefined && attached.size) {
+      const seen = new Set<unknown>();
+      fire(write.target, statement._tag.toUpperCase(), seen);
+      if (statement._tag === "Insert" && statement.upsert !== undefined) {
+        fire(write.target, "UPDATE", seen);
+      }
+    }
+    const virtual =
+      write && virtualTables.get(key(write.target.catalog!, write.target.name))?.model;
+    const readOnly = virtual && knownModule(virtual.module)?.readOnly ? virtual.name : undefined;
+    if (
+      write !== undefined &&
+      (readOnly !== undefined || isShadow(write.target.catalog!, write.target.name))
+    ) {
+      const { catalog: schema, name } = write.target;
+      return refuse(
+        [{ kind: "relation", name, schema: schema! }],
+        [
+          {
+            code: "IncompatibleChange",
+            message: `${statement._tag.toUpperCase()} ${name}: table ${readOnly ?? name} may not be modified`,
+            side,
+            table: write.target,
+          },
+        ],
+      );
+    }
+    // SQLite refuses these once the names resolve.
+    const refusal =
+      virtual && statement._tag !== "Select" && resolution.failures.length === 0
+        ? virtualWriteRefusal(statement, virtual)
+        : undefined;
+    if (refusal !== undefined) {
+      return [
+        {
+          code: "IncompatibleChange",
+          message: `${statement._tag.toUpperCase()} ${virtual!.name}: ${refusal}`,
+          side,
+          table: write!.target,
+        },
+      ];
+    }
     lastUse = dataStatementFacts(statement, resolution.access, resolution.failures.length > 0);
     // A column is reported on the written table; for SELECT, on the first relation read.
     return unresolvedNames(
@@ -1685,25 +2950,49 @@ const structureBuilder = (
     others: ReadonlySet<string>,
   ): readonly DiffDiagnostic[] => {
     if (reference === undefined) {
+      touchAll();
       return [];
     }
     const name = foldIdentifier(reference.name);
     const schema = reference.schema === undefined ? undefined : foldIdentifier(reference.schema);
-    if (
-      (schema === undefined && others.has(name)) ||
-      search(relationNames.keys(), name, schema).length ||
-      // SQLite's own tables; a table-valued pragma is not one of them.
-      (!name.startsWith("pragma_") && catalog.relation(name, schema))
-    ) {
+    if (schema === undefined && (others.has(name) || (verb === "ANALYZE" && attached.has(name)))) {
+      if (verb === "ANALYZE") {
+        touch(name);
+      }
+      return [];
+    }
+    const [found] = search(relationNames.keys(), name, schema);
+    // SQLite's own tables; a table-valued pragma is not one of them.
+    const system = !name.startsWith("pragma_") && catalog.relation(name, schema);
+    if (found !== undefined || system) {
+      const holder = found ?? (system ? system.schema : undefined);
+      // REINDEX reads nothing of a virtual table, or of a table without an index.
+      const entry = holder === undefined ? undefined : tables.get(key(holder, name));
+      const unindexed =
+        verb === "REINDEX" &&
+        ((holder !== undefined && virtualTables.has(key(holder, name))) ||
+          (entry !== undefined &&
+            !entry.indexes.length &&
+            !entry.model.constraints.some(
+              (item) => item.kind === "PrimaryKey" || item.kind === "Unique",
+            )));
+      if (!unindexed) {
+        touch(holder);
+      }
       return [];
     }
     const target = written(reference.schema, reference.name);
+    const nowhere = schema === undefined && attached.size > 0;
     return refuse(
       [{ kind: "relation", name, ...(schema === undefined ? {} : { schema }) }],
       [
         {
-          code: "UndeclaredTable",
-          message: `${verb} ${target}: table or index ${target} is not declared`,
+          code: nowhere ? NotModelledYet : "UndeclaredTable",
+          message: `${verb} ${target}: ${
+            nowhere
+              ? unqualifiedRefusal(`table or index ${target}`)
+              : `table or index ${target} is not declared`
+          }`,
           side,
           table: { catalog: reference.schema ?? "main", name: reference.name },
         },
@@ -1712,7 +3001,9 @@ const structureBuilder = (
   };
 
   const vacuum = ({ into, schema }: Vacuum): readonly DiffDiagnostic[] => [
-    ...(schema === undefined || schemaNames.has(foldIdentifier(schema))
+    ...(schema === undefined ||
+    schemaNames.has(foldIdentifier(schema)) ||
+    attached.has(foldIdentifier(schema))
       ? []
       : [
           {
@@ -1727,22 +3018,25 @@ const structureBuilder = (
       : unresolvedNames(resolveExpression(into, catalog, "VACUUM"), { name: "VACUUM" })),
   ];
 
-  /** The refusal of ATTACH and DETACH, which the replay cannot follow (ADR 0053 Decision 3). */
-  const attachment = (verb: string, name: string): readonly DiffDiagnostic[] => [
-    {
-      code: NotModelledYet,
-      message: `${verb} ${name}: attached databases are not supported yet`,
-      side,
-      table: { catalog: name, name },
-    },
-  ];
-
-  /** EXPLAIN checks its statement as written, then restores what that statement changed. */
+  /**
+   * EXPLAIN checks its statement as written, then restores what that statement changed. SQLite
+   * refuses ATTACH and DETACH when they run, so EXPLAIN only compiles their expression.
+   */
   const explain = (statement: Statement, at: number) =>
     Effect.suspend(() => {
       const restore = snapshot();
-      return Effect.map(apply(statement, at), (diagnostics) => {
+      const locks = Array.from(attached.values(), (item) => [item, item.locked] as const);
+      const checked =
+        statement._tag === "Attach"
+          ? Effect.sync(() => checkAttached(statement))
+          : statement._tag === "Detach"
+            ? Effect.succeed([])
+            : apply(statement, at);
+      return Effect.map(checked, (diagnostics) => {
         restore();
+        for (const [item, locked] of locks) {
+          item.locked = locked;
+        }
         lastUse = undefined;
         return diagnostics;
       });
@@ -1753,6 +3047,18 @@ const structureBuilder = (
     statement: Statement,
     at: number,
   ): Effect.Effect<readonly DiffDiagnostic[], never, never> => {
+    // A statement of an attached schema reads or writes it. ALTER and DROP also lock what they find.
+    if (
+      (statement._tag === "CreateTable" ||
+        statement._tag === "CreateTableAs" ||
+        statement._tag === "CreateIndex" ||
+        statement._tag === "CreateView" ||
+        statement._tag === "CreateVirtualTable" ||
+        statement._tag === "CreateTrigger") &&
+      statement.schema !== undefined
+    ) {
+      touch(statement.schema);
+    }
     switch (statement._tag) {
       case "AlterTableAddCheck":
       case "AlterTableDropConstraint":
@@ -1788,20 +3094,7 @@ const structureBuilder = (
         return createTrigger(statement, at);
       }
       case "CreateVirtualTable": {
-        const catalog = statement.schema ?? "main";
-        return Effect.sync(() =>
-          refuse(
-            [{ kind: "relation", ...tableIdentity({ ...statement, temporary: false }) }],
-            [
-              {
-                code: NotModelledYet,
-                message: `CREATE VIRTUAL TABLE ${catalog}.${statement.name} USING ${statement.module}: virtual tables are not supported yet`,
-                side,
-                table: { catalog, name: statement.name },
-              },
-            ],
-          ),
-        );
+        return Effect.sync(() => createVirtualTable(statement, at));
       }
       case "DropIndex":
       case "DropTable":
@@ -1817,7 +3110,13 @@ const structureBuilder = (
       }
       // Session and transaction statements declare nothing; `transactionReplay` restores the
       // structure that a rollback undoes.
-      case "Begin":
+      case "Begin": {
+        // They lock the schemas attached before them.
+        if (statement.mode === "IMMEDIATE" || statement.mode === "EXCLUSIVE") {
+          touchAll();
+        }
+        return Effect.succeed([]);
+      }
       case "Commit":
       case "Release":
       case "Rollback":
@@ -1825,7 +3124,10 @@ const structureBuilder = (
         return Effect.succeed([]);
       }
       case "Pragma": {
-        return Effect.succeed(pragmaOutcome(statement, side));
+        return Effect.sync(() => {
+          pragmaReads(statement);
+          return pragmaOutcome(statement, side);
+        });
       }
       // Operational statements declare nothing: their names must resolve (Decision 5).
       case "Analyze": {
@@ -1841,16 +3143,21 @@ const structureBuilder = (
         return explain(statement.statement, at);
       }
       case "Attach": {
-        return Effect.succeed(attachment("ATTACH DATABASE … AS", statement.name));
+        return Effect.sync(() => attach(statement));
       }
       case "Detach": {
-        return Effect.succeed(attachment("DETACH DATABASE", statement.name));
+        return Effect.sync(() => detachStatement(statement));
       }
     }
   };
 
-  const database = (): DatabaseSchema =>
-    triggers.size ? { ...relations(), triggers: triggerModels() } : relations();
+  const database = (): DatabaseSchema => ({
+    ...relations(),
+    ...(virtualTables.size
+      ? { virtualTables: Array.from(virtualTables.values(), (entry) => entry.model) }
+      : {}),
+    ...(triggers.size ? { triggers: triggerModels() } : {}),
+  });
 
   /** What the last data statement read and wrote; consumed by the next call. */
   const takeDataUse = (): DataStatementFacts | undefined => {
@@ -1860,6 +3167,11 @@ const structureBuilder = (
   };
 
   const table = (schema: string, name: string) => tables.get(key(schema, name));
+
+  const virtual = (schema: string, name: string): DeclaredTable | undefined => {
+    const model = virtualTables.get(key(schema, name))?.model;
+    return model && readableTable(model, tableOptions);
+  };
 
   /** Saves the structure; the function returned restores it, any number of times. */
   const snapshot = (): (() => void) => {
@@ -1871,37 +3183,105 @@ const structureBuilder = (
     const saved = {
       dropped: new Map(dropped),
       failed: [...failed],
+      opaqueIndexes: new Map(opaqueIndexes),
       relationNames: new Map(relationNames),
       sequenced: [...sequenced],
       tables: copied(tables),
       triggers: new Map(triggers),
       views: new Map(views),
+      virtualTables: new Map(virtualTables),
     };
+    const attachments = new Map(
+      Array.from(attached, ([schema, attachment]) => [
+        schema,
+        {
+          attachment,
+          gone: [...attachment.gone],
+          goneTriggers: [...attachment.goneTriggers],
+        },
+      ]),
+    );
     return () => {
       replace(dropped, saved.dropped);
+      replace(opaqueIndexes, saved.opaqueIndexes);
       replace(relationNames, saved.relationNames);
       replace(tables, copied(saved.tables));
       replace(triggers, saved.triggers);
       replace(views, saved.views);
+      replace(virtualTables, saved.virtualTables);
       failed.splice(0, failed.length, ...saved.failed);
       sequenced.clear();
       for (const schema of saved.sequenced) {
         sequenced.add(schema);
       }
+      // A schema detached since does not come back with its objects.
+      for (const [schema, { attachment }] of attachments) {
+        if (attached.get(schema) !== attachment) {
+          purge(schema);
+        }
+      }
+      // What was dropped of an unknown part since is back, also in a schema attached since.
+      for (const [schema, attachment] of attached) {
+        const before = attachments.get(schema);
+        const known = before?.attachment === attachment ? before : undefined;
+        attachment.gone.clear();
+        attachment.goneTriggers.clear();
+        for (const name of known?.gone ?? []) {
+          attachment.gone.add(name);
+        }
+        for (const name of known?.goneTriggers ?? []) {
+          attachment.goneTriggers.add(name);
+        }
+      }
     };
   };
 
+  /** A transaction ended, or none is open: nothing stays locked. */
+  const unlock = () => {
+    for (const attachment of attached.values()) {
+      attachment.locked = false;
+    }
+  };
+
+  /** The attached schemas in attach order, with the folded names of their known objects. */
+  const attachments = () =>
+    Array.from(attached.keys(), (schema) => {
+      const own = (identity: string) => parts(identity)[0] === schema;
+      return {
+        objects: [
+          ...Array.from(relationNames)
+            .filter(([identity]) => own(identity))
+            .map(([identity, kind]) => ({
+              name: parts(identity)[1],
+              // `sqlite_schema` lists a virtual table as a table.
+              type: kind === "a virtual table" ? "table" : kind.slice(kind.indexOf(" ") + 1),
+            })),
+          ...[...triggers.keys()]
+            .filter(own)
+            .map((identity) => ({ name: parts(identity)[1], type: "trigger" })),
+        ],
+        schema,
+      };
+    });
+
   return {
+    alsoDropped,
     apply,
+    attached: (schema: string) => attached.has(schema),
+    attachments,
     catalog,
     created,
+    createdColumns,
     database,
+    endDocument,
     snapshot,
     table,
     tables: () => tables.values(),
     takeDataUse,
     triggers: () => triggers.values(),
+    unlock,
     unresolved,
+    virtual,
   };
 };
 
@@ -1921,7 +3301,7 @@ const transactionReplay = (side: DiffDiagnostic["side"], save: () => () => void)
   const unmatched = (verb: string, message: string): readonly DiffDiagnostic[] => [
     { code: UnmatchedTransaction, message, side, table: { catalog: "main", name: verb } },
   ];
-  return (statement: Statement, document: number): readonly DiffDiagnostic[] => {
+  const apply = (statement: Statement, document: number): readonly DiffDiagnostic[] => {
     const open = documents.get(document) ?? [];
     documents.set(document, open);
     const find = (name: string) =>
@@ -1975,6 +3355,8 @@ const transactionReplay = (side: DiffDiagnostic["side"], save: () => () => void)
       }
     }
   };
+  const isOpen = (document: number) => Boolean(documents.get(document)?.length);
+  return { apply, isOpen };
 };
 
 /**
@@ -2116,7 +3498,7 @@ const toDatabaseSchemaOf = (
     readonly onStatement?: (
       statement: Statement,
       index: number,
-      structure: StatementStructure,
+      structure: ReturnType<typeof structureBuilder>,
     ) => Effect.Effect<void, EncodeError>;
   } = {},
 ): Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError> =>
@@ -2133,15 +3515,30 @@ const toDatabaseSchemaOf = (
         undo?.();
       };
     });
+    const endDocument = () => {
+      for (const { at, diagnostic } of structure.endDocument()) {
+        diagnostics.push({ ...diagnostic, ...statementLocation(statements, at) });
+        failures += 1;
+      }
+    };
+    let current: number | undefined;
     for (const [index, statement] of statements.entries()) {
+      const { document = 0 } = statementLocation(statements, index);
+      if (current !== undefined && current !== document) {
+        endDocument();
+      }
+      current = document;
       if (onStatement !== undefined) {
         yield* onStatement(statement, index, structure);
       }
       const found = [
         ...transactionRules(statement, side, envelopes.get(index)),
-        ...transactions(statement, statementLocation(statements, index).document ?? 0),
+        ...transactions.apply(statement, document),
         ...(yield* structure.apply(statement, index)),
       ];
+      if (!transactions.isOpen(document)) {
+        structure.unlock();
+      }
       const facts = structure.takeDataUse();
       if (facts !== undefined && onDataStatement !== undefined) {
         const { statement: data, ...rest } = facts;
@@ -2158,6 +3555,7 @@ const toDatabaseSchemaOf = (
       }
       failures += found.length;
     }
+    endDocument();
     for (const { at, diagnostic } of structure.unresolved()) {
       diagnostics.push({ ...diagnostic, ...statementLocation(statements, at) });
       failures += 1;
@@ -2183,15 +3581,9 @@ const toDatabaseSchemaOf = (
     );
     yield* viewsFromDatabaseSchema(database, codecs.createView);
     yield* triggersFromDatabaseSchema(database, codecs.createTrigger);
+    yield* virtualTablesFromDatabaseSchema(database, codecs.createVirtualTable);
     return database;
   });
-
-const syntaxConstraint = (value: Constraint) => ({
-  _tag: value.kind,
-  ...Object.fromEntries(
-    Object.entries(value.properties).map(([key, item]) => [key, syntaxValue(item)]),
-  ),
-});
 
 /** Materialize SQLite-supported semantic models, including a JSON-restored baseline. */
 const tablesFromDatabaseSchema = (
@@ -2204,6 +3596,29 @@ const tablesFromDatabaseSchema = (
     if (database.namespaces?.length) {
       return yield* Effect.fail(
         new EncodeError({ message: "Database model declares namespaces unsupported by SQLite" }),
+      );
+    }
+    const environment = database.environment;
+    const externals = database.externals;
+    const unsupported = externals?.roles?.length
+      ? "external roles"
+      : externals?.databases?.length
+        ? "external databases"
+        : externals?.tablespaces?.length
+          ? "external tablespaces"
+          : environment !== undefined &&
+              Object.values(environment).some((list: readonly unknown[]) => list.length > 0)
+            ? "cluster state"
+            : database.privileges?.length
+              ? "privileges"
+              : database.defaultPrivileges?.length
+                ? "default privileges"
+                : undefined;
+    if (unsupported !== undefined) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: `Database model declares ${unsupported} unsupported by SQLite`,
+        }),
       );
     }
     if (database.types?.length || database.domains?.length || database.collations?.length) {
@@ -2338,6 +3753,223 @@ const fromDatabaseSchemaOf = (
         }),
       );
     }
+    // ADR 0061 Decision 2.1: event triggers are refused by name, never written without them.
+    if (database.eventTriggers?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.eventTriggers
+            .map(
+              (item) =>
+                `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: languages, transforms, access methods and conversions are refused by name.
+    if (database.languages?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.languages
+            .map(
+              (item) =>
+                `Language ${item.name} cannot be written: the SQLite subset has no procedural languages`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.transforms?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.transforms
+            .map(
+              (item) =>
+                `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the SQLite subset has no transforms`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.accessMethods?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.accessMethods
+            .map(
+              (item) =>
+                `Access method ${item.name} cannot be written: the SQLite subset has no access methods`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.conversions?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.conversions
+            .map(
+              (item) =>
+                `Conversion ${item.name} cannot be written: the SQLite subset has no conversions`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 13.6: security labels are refused by their object.
+    const labels = securityLabelObjects([database]);
+    if (labels.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: labels
+            .map(
+              (item) =>
+                `Security label on ${item.description} cannot be written: the SQLite subset has no security labels yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: publications and subscriptions are refused by name.
+    if (database.publications?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.publications
+            .map(
+              (item) =>
+                `Publication ${item.name} cannot be written: the SQLite subset has no publications yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    const members = publicationMemberObjects([database]);
+    if (members.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: members
+            .map(
+              (item) =>
+                `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the SQLite subset has no publications yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.subscriptions?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.subscriptions
+            .map(
+              (item) =>
+                `Subscription ${item.name} cannot be written: the SQLite subset has no subscriptions yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: operators and casts are refused by name.
+    if (database.operators?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.operators
+            .map(
+              (item) =>
+                `Operator ${operatorLabel(item)} cannot be written: the SQLite subset has no operators`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.casts?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.casts
+            .map(
+              (item) =>
+                `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the SQLite subset has no casts`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: operator families are refused by name.
+    if (database.operatorFamilies?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.operatorFamilies
+            .map(
+              (item) =>
+                `Operator family ${operatorFamilyLabel(item)} cannot be written: the SQLite subset has no operator families`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: foreign data is refused by name.
+    if (database.foreignData?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.foreignData
+            .map(
+              (item) =>
+                `${foreignDataLabel(item)} cannot be written: the SQLite subset has no foreign data yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: text search objects are refused by name.
+    if (database.textSearch?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.textSearch
+            .map(
+              (item) =>
+                `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the SQLite subset has no text search objects yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0061 Decision 2.1: rules are refused by name, never written without them.
+    if (database.rules?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.rules
+            .map(
+              (item) =>
+                `Rule ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no rules`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0061 Decision 2.1: policies are refused by name, never written without them.
+    if (database.policies?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.policies
+            .map(
+              (item) =>
+                `Policy ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no policies`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0061 Decision 14: extended statistics are refused by name, never written without them.
+    if (database.statistics?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.statistics
+            .map(
+              (item) =>
+                `Statistics ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no extended statistics`,
+            )
+            .join("; "),
+        }),
+      );
+    }
     // ADR 0026: extensions are refused by name, never written without them.
     const extensions = extensionObjects(database);
     if (extensions.length) {
@@ -2368,11 +4000,18 @@ const fromDatabaseSchemaOf = (
     }
     const tables = yield* tablesFromDatabaseSchema(codecs, tableOptions, database);
     const indexes = yield* indexesFromDatabaseSchema(database, codecs.createIndex);
+    // Virtual tables come last: they reserve names (their shadow tables), which an index, view or
+    // trigger written before them could take. Nothing checks the other way at creation.
+    const virtualTables = yield* virtualTablesFromDatabaseSchema(
+      database,
+      codecs.createVirtualTable,
+    );
     return [
       ...tables,
       ...indexes,
       ...(yield* viewsFromDatabaseSchema(database, codecs.createView)),
       ...(yield* triggersFromDatabaseSchema(database, codecs.createTrigger)),
+      ...virtualTables,
     ];
   });
 
@@ -2448,6 +4087,23 @@ export function sqliteModel(
 }
 
 const defaultModel = sqliteModel();
+
+/**
+ * Replays with the default model and tells `observe` the attachment state before each statement.
+ * Not exported by the package: `tests/attached-native.test.ts` compares it with the engine.
+ */
+export const observeAttachments = (
+  statements: readonly Statement[],
+  observe: (attachments: ReturnType<ReturnType<typeof structureBuilder>["attachments"]>) => void,
+): Effect.Effect<DatabaseSchema, SchemaDiffError | EncodeError> =>
+  toDatabaseSchemaOf(
+    codecsOf(sqliteModelProfile.grammar as SqliteProfileGrammar),
+    sqliteModelProfile.tableOptions,
+    statements,
+    "after",
+    undefined,
+    { onStatement: (_statement, _index, at) => Effect.sync(() => observe(at.attachments())) },
+  );
 
 /** Resolves identifiers, placement and vendor options with the default model. */
 export const toDatabaseSchema: SqliteModel["toDatabaseSchema"] = defaultModel.toDatabaseSchema;

@@ -25,6 +25,7 @@ import {
   inspectDatabase,
   setUpTransaction,
 } from "@uncutsql/postgresql-driver";
+import type { Scope } from "@uncutsql/postgresql-driver";
 
 import type { ExtractCheck } from "./manifest.ts";
 
@@ -351,6 +352,9 @@ const check = (name: ExtractStep, body: () => Promise<string | undefined>) =>
       : Effect.fail(new StepFailure({ difference, step: name })),
   );
 
+/** `extract` has no model: it reads the namespaces of `scope` and every database-wide object. */
+const everything = (scope: readonly string[]): Scope => ({ namespaces: scope, objects: "every" });
+
 /** The managed scope of an entry without `managedSchemas`: every user namespace. */
 const userSchemas = async (client: pg.Client): Promise<string[]> =>
   (
@@ -386,7 +390,9 @@ export const extractStage = (
     );
     if (result.omitted.length === 0) {
       yield* check("round trip", async () => {
-        const live = await reading(source.client, () => run(inspectDatabase(source.client, scope)));
+        const live = await reading(source.client, () =>
+          run(inspectDatabase(source.client, everything(scope))),
+        );
         return firstDifference(live, model);
       });
     }
@@ -424,7 +430,7 @@ export const extractStage = (
       await withReplay(async (replay) => {
         await applyFirstMigration(replay.target, sql);
         const fingerprint = (client: pg.Client) =>
-          reading(client, () => run(catalogFingerprint(client, scope)));
+          reading(client, () => run(catalogFingerprint(client, everything(scope))));
         difference = firstDifference(
           await fingerprint(source.client),
           await fingerprint(replay.client),

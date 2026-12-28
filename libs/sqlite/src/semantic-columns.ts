@@ -101,9 +101,9 @@ const resolveComputed = (column: DatabaseColumn): SemanticColumn["computed"] => 
   return known({ storage: storage === "STORED" ? known("stored") : unknown });
 };
 
-type WritePolicies = Pick<SemanticColumn, "insert" | "update">;
+export type WritePolicies = Pick<SemanticColumn, "insert" | "update">;
 
-const resolveWrites = (
+export const resolveWrites = (
   notNull: boolean,
   replaceNull: boolean,
   { kind: defaultValue, usable }: ReturnType<typeof resolveDefault>,
@@ -139,7 +139,7 @@ const resolveWrites = (
   };
 };
 
-const rowidWrites: WritePolicies = {
+export const rowidWrites: WritePolicies = {
   insert: {
     allowed: known(true),
     explicitNull: known("generates-value"),
@@ -147,7 +147,7 @@ const rowidWrites: WritePolicies = {
   },
   update: { allowed: known(true), explicitNull: known("rejected") },
 };
-const computedWrites: WritePolicies = {
+export const computedWrites: WritePolicies = {
   insert: { allowed: known(false), explicitNull: known("rejected"), omission: known("allowed") },
   update: { allowed: known(false), explicitNull: known("rejected") },
 };

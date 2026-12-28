@@ -183,3 +183,28 @@ test("SQLite lowering rejects procedures absent from the supplied model context"
   assert.ok(Result.isFailure(result));
   assert.match(result.failure.message, /absent from its database context/);
 });
+
+test("SQLite refuses external roles, databases, tablespaces and cluster state", () => {
+  const model = convert("CREATE TABLE t (id)");
+  for (const [extra, what] of [
+    [{ externals: { roles: [{ name: "r" }] } }, "external roles"],
+    [{ externals: { databases: [{ name: "d" }] } }, "external databases"],
+    [{ externals: { tablespaces: [{ name: "t" }] } }, "external tablespaces"],
+    [
+      { environment: { changes: [{ action: "create", kind: "role", name: "r" }] } },
+      "cluster state",
+    ],
+  ] as const) {
+    const result = Effect.runSync(Effect.result(fromDatabaseSchema({ ...model, ...extra })));
+    assert.ok(Result.isFailure(result));
+    assert.equal(result.failure._tag, "EncodeError");
+    assert.equal(result.failure.message, `Database model declares ${what} unsupported by SQLite`);
+  }
+  assert.ok(
+    Result.isSuccess(
+      Effect.runSync(
+        Effect.result(fromDatabaseSchema({ ...model, environment: {}, externals: { roles: [] } })),
+      ),
+    ),
+  );
+});

@@ -11,6 +11,7 @@ import {
   generatedColumns,
   hashMigrationPair,
   prepareMigrationDecisions,
+  tableKey,
 } from "@uncutsql/core";
 import type {
   CostLine,
@@ -37,6 +38,7 @@ import type { SchemaLock } from "./lock.ts";
 import {
   decisionsLine,
   draftNames,
+  lineEntries,
   listMigrationPairs,
   pairNames,
   parseDown,
@@ -128,10 +130,24 @@ export const readBaseline = (directory: string, dialect: BaselineDialect) =>
   });
 
 /** What the author carries in a draft (ADR 0047), by its source identity. */
-export type MigratedChange = MigratedSubject & { readonly change: "removed" | "type change" };
+export type MigratedChange = MigratedSubject & {
+  readonly change: "recreated" | "removed" | "type change";
+};
+
+/** A migrated virtual table that the migration creates again under the same name. */
+const isRecreated = (migration: DatabaseMigration, subject: MigratedSubject) =>
+  "table" in subject &&
+  migration.procedures.some(
+    (step) =>
+      step._tag === "ReplaceVirtualTable" &&
+      tableKey(step.before.identity) === tableKey(subject.table),
+  );
 
 const migratedChanges = (migration: DatabaseMigration): MigratedChange[] => [
-  ...(migration.migrations ?? []).map((subject) => ({ ...subject, change: "removed" as const })),
+  ...(migration.migrations ?? []).map((subject) => ({
+    ...subject,
+    change: isRecreated(migration, subject) ? ("recreated" as const) : ("removed" as const),
+  })),
   ...(migration.typeChanges ?? [])
     .filter((answer) => answer.migrate)
     .map(({ column, table }) => ({ change: "type change" as const, column, table })),
@@ -155,15 +171,16 @@ export type ConfirmExternals<E = never, R = never> = (
 /** `new table auth.users`, one external per line in messages. */
 export const describeExternalChange = (item: ExternalChange) => {
   let name: string;
-  if (item.kind === "extension") {
-    name = item.external.name;
-  } else if (item.kind === "function") {
+  if (item.kind === "function") {
     name = functionLabel(item.external);
-  } else {
+  } else if (item.kind === "table" || item.kind === "enum") {
     const { catalog, name: local, schema } = item.external.identity;
     name = [catalog, schema, local].filter((part) => part !== undefined).join(".");
+  } else {
+    name = item.external.name;
   }
-  return `${item.change} ${item.kind} ${name}`;
+  const kind = item.kind === "foreignDataWrapper" ? "foreign data wrapper" : item.kind;
+  return `${item.change} ${kind} ${name}`;
 };
 
 /**
@@ -203,6 +220,7 @@ const authoredStatements = <Ast, Plan, E extends Error, R>(
       after,
       before: parent.database,
       decisions,
+      downAnswers: lineEntries("sql" in down ? down.decisions : undefined),
       typeChange: dialect.typeChange,
     });
     return (["up", "down"] as const).flatMap((file) =>

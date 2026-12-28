@@ -13,12 +13,13 @@ import { dialect, schema } from "../src/index.ts";
 import type { AlterTable } from "../src/index.ts";
 import { applicationOrder } from "../src/model/alter-order.ts";
 import { trivia } from "../src/tokens.ts";
+import { declarationCount, parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const optionsOf = (sql: string, table = "t") => {
@@ -151,6 +152,8 @@ test("each action sits in its PostgreSQL pass: SET WITHOUT OIDS drops, the other
 });
 
 const base = "CREATE TABLE t (a integer, b text);\n";
+// Table access methods are checked (ADR 0073 Decision 6.3); a name that an unlisted extension may provide is recorded.
+const unlisted = "CREATE EXTENSION unlisted_ext;\n";
 
 test("persistence, access method and tablespace set and remove their keys; defaults are absent", () => {
   assert.deepEqual(optionsOf(`${base}ALTER TABLE t SET UNLOGGED`), { "postgresql:unlogged": true });
@@ -163,13 +166,13 @@ test("persistence, access method and tablespace set and remove their keys; defau
   assert.deepEqual(optionsOf(`CREATE UNLOGGED TABLE t (a integer);\nALTER TABLE t SET UNLOGGED`), {
     "postgresql:unlogged": true,
   });
-  assert.deepEqual(optionsOf(`${base}ALTER TABLE t SET ACCESS METHOD columnar`), {
+  assert.deepEqual(optionsOf(`${unlisted}${base}ALTER TABLE t SET ACCESS METHOD columnar`), {
     "postgresql:accessMethod": "columnar",
   });
   for (const method of ["heap", "DEFAULT"]) {
     assert.deepEqual(
       optionsOf(
-        `CREATE TABLE t (a integer) USING columnar;\nALTER TABLE t SET ACCESS METHOD ${method}`,
+        `${unlisted}CREATE TABLE t (a integer) USING columnar;\nALTER TABLE t SET ACCESS METHOD ${method}`,
       ),
       {},
     );
@@ -286,7 +289,7 @@ test("several tablespace, access method or persistence changes refuse as Postgre
       "ALTER TABLE public.t SET TABLESPACE a: cannot have multiple SET TABLESPACE subcommands",
     ],
     [
-      base,
+      `${unlisted}${base}`,
       "SET ACCESS METHOD x, SET ACCESS METHOD heap",
       "ALTER TABLE public.t SET ACCESS METHOD heap: cannot have multiple SET ACCESS METHOD subcommands",
     ],
@@ -312,9 +315,12 @@ test("several tablespace, access method or persistence changes refuse as Postgre
   assert.deepEqual(optionsOf(`${base}ALTER TABLE t SET LOGGED, SET UNLOGGED`), {
     "postgresql:unlogged": true,
   });
-  assert.deepEqual(optionsOf(`${base}ALTER TABLE t SET ACCESS METHOD heap, SET ACCESS METHOD x`), {
-    "postgresql:accessMethod": "x",
-  });
+  assert.deepEqual(
+    optionsOf(`${unlisted}${base}ALTER TABLE t SET ACCESS METHOD heap, SET ACCESS METHOD x`),
+    {
+      "postgresql:accessMethod": "x",
+    },
+  );
   assert.deepEqual(
     optionsOf(`${base}ALTER TABLE t SET ACCESS METHOD heap, SET ACCESS METHOD heap`),
     {},
@@ -336,9 +342,10 @@ test("a refusal of the statement applies none of its actions, and a temporary ta
 
 const costsOf = (before: string, sql: string): readonly (readonly string[])[] => {
   const flows = Effect.runSync(
-    Effect.flatMap(dialect.parse(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
+    Effect.flatMap(parseWithRoles(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
   );
-  const skip = Effect.runSync(dialect.parse(before)).length;
+  const skip =
+    Effect.runSync(dialect.parse(before)).length + declarationCount(`${before};\n${sql}`);
   const label = (item: CostItem) => {
     const on = "table" in item && item.table ? item.table.name : "";
     return item._tag === "Lock" ? `lock ${item.mode} ${on}` : `${item._tag.toLowerCase()} ${on}`;
@@ -351,7 +358,7 @@ test("the table-level actions lock ACCESS EXCLUSIVE and rewrite only when they c
   const rewritten = [exclusive, "rewrite t"];
   assert.deepEqual(
     costsOf(
-      "CREATE TABLE t (a integer)",
+      "CREATE EXTENSION unlisted_ext;\nCREATE TABLE t (a integer)",
       `ALTER TABLE t SET UNLOGGED;
        ALTER TABLE t SET UNLOGGED;
        ALTER TABLE t SET LOGGED;
@@ -379,7 +386,7 @@ test("the table-level actions lock ACCESS EXCLUSIVE and rewrite only when they c
   // Several actions of one statement rewrite the table once.
   assert.deepEqual(
     costsOf(
-      "CREATE TABLE t (a integer)",
+      "CREATE EXTENSION unlisted_ext;\nCREATE TABLE t (a integer)",
       "ALTER TABLE t SET UNLOGGED, SET TABLESPACE fast, SET ACCESS METHOD x",
     ),
     [rewritten],
@@ -403,15 +410,15 @@ test("SET (…) and RESET (…) lock ACCESS EXCLUSIVE only for the parameters th
 test("the table-level actions have no row flows", () => {
   const flows = Effect.runSync(
     Effect.flatMap(
-      dialect.parse(`${base}ALTER TABLE t SET UNLOGGED, SET (fillfactor = 70), SET TABLESPACE x`),
+      parseWithRoles(`${base}ALTER TABLE t SET UNLOGGED, SET (fillfactor = 70), SET TABLESPACE x`),
       (ast) => dialect.toDataFlow!(ast),
     ),
   );
   assert.deepEqual(
     flows.map((flow) => flow._tag),
-    ["StructureFlow", "StructureFlow"],
+    ["StructureFlow", "StructureFlow", "StructureFlow"],
   );
-  const alter = flows[1];
+  const alter = flows[2];
   assert.ok(alter?._tag === "StructureFlow");
   assert.deepEqual(alter.steps, []);
 });
@@ -470,10 +477,10 @@ test("ENABLE and DISABLE RULE parse to typed actions and print canonically", () 
   );
 });
 
-test("replay refuses a whole ALTER TABLE that enables or disables a rule", () => {
+test("replay refuses a whole ALTER TABLE that names a missing rule", () => {
   const found = diagnostics(
     "CREATE TABLE t (a integer); ALTER TABLE t ENABLE ROW LEVEL SECURITY, ENABLE RULE r",
   );
   assert.equal(found.length, 1);
-  assert.match(found[0]!, /^NotModelledYet: .*ENABLE RULE r: rules are not modelled yet/);
+  assert.match(found[0]!, /^UndeclaredRule: .*rule "r" for relation "t" does not exist/);
 });

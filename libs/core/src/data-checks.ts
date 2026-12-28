@@ -16,14 +16,18 @@ import {
   generatedColumns,
   hasNonInputRead,
   isExpected,
+  isVirtualRelation,
   label,
   latestPriorOrdinal,
   normalizedShape,
+  relations,
   sameTable,
   sourceColumn,
   sourceTable,
   statementGroups,
+  structureSteps,
   traceBack,
+  traceForward,
   valueReads,
   versionClass,
 } from "./data-flow.ts";
@@ -39,12 +43,14 @@ import type {
 } from "./data-flow.ts";
 import type { MigrationDecision, TypeMigrationDecision } from "./decisions.ts";
 import type { Dialect, TypeChange, TypeChangeSupport } from "./dialect.ts";
+import { virtualTableAnswers } from "./diff.ts";
 import type { DiffDiagnostic } from "./diff.ts";
 import { schemaValueEqual, tableKey } from "./model.ts";
 import type {
   DatabaseColumn,
   DatabaseSchema,
   DatabaseTable,
+  DatabaseVirtualTable,
   SchemaValue,
   TableIdentity,
 } from "./model.ts";
@@ -131,7 +137,7 @@ const namesColumn = (answer: LossAnswer, column: DatabaseColumn) =>
 /** The answers about a starting table (no `column`) or one of its columns. */
 const answersFor = (
   answers: readonly LossAnswer[],
-  table: DatabaseTable,
+  table: Pick<DatabaseTable, "identity">,
   column?: DatabaseColumn,
 ) => {
   // A column question of a renamed table names it by either identity.
@@ -167,8 +173,12 @@ const accepts = ({ resolution }: LossAnswer) =>
 const isMigrate = (answer: { readonly resolution: { readonly action?: string } }) =>
   answer.resolution.action === "migrate";
 
-const answerText = (answers: readonly LossAnswer[]) =>
-  answers.some(isMigrate) ? "answered migrate" : "no answer";
+const answerText = (answers: readonly LossAnswer[]) => {
+  const action = answers
+    .map((answer) => answer.resolution.action)
+    .find((item) => item === "copy" || item === "migrate" || item === "rebuild");
+  return action === undefined ? "no answer" : `answered ${action}`;
+};
 
 /** The table and column answers; enum entries name no table. */
 const tableAnswers = (answers: DataChecksInput["answers"]) =>
@@ -320,7 +330,7 @@ const successors = (
     const columns = generated.get(tableKey(table.identity));
     return columns?.has(column.key) === true || columns?.has(column.name) === true;
   };
-  return input.after.tables.flatMap((target) => {
+  return relations(input.after).flatMap((target) => {
     const source = sourceTable(classification, target);
     if (!source) {
       return [];
@@ -430,6 +440,13 @@ const carriedRefusals = (
       carried(table, column)
     );
   };
+  /** The starting virtual table a name refers to now, with or without known columns. */
+  const startingVirtual = (identity: TableIdentity) => {
+    const traced = traceBack(earlier, { column: "", table: identity });
+    return "content" in traced
+      ? undefined
+      : input.schema.virtualTables?.find((item) => sameTable(item.identity, traced.table));
+  };
   const guard = ({ guard }: DataFlow) => {
     // Fit and integrity guards protect no data a step destroys.
     if (!guard || guard.kind === "integrity" || guard.kind === "fit") {
@@ -437,7 +454,7 @@ const carriedRefusals = (
     }
     const guarded = guard.kind === "drop" ? dropGuarded : typeGuarded;
     if (guard.column === undefined) {
-      const table = startingTable(guard.table);
+      const table = startingTable(guard.table) ?? startingVirtual(guard.table);
       if (table) {
         guarded.add(tableKey(table.identity));
       }
@@ -470,9 +487,90 @@ const carriedRefusals = (
   };
 
   // A statement reads before any of its steps destroys anything.
+  // Also the order in which the flows after a drop are searched.
   const ordered = statementGroups(flows).flatMap((group) =>
     group.toSorted((a, b) => Number(a._tag !== "DataFlow") - Number(b._tag !== "DataFlow")),
   );
+  /** The names a flow of `ordered` sees: what came before it and what follows. */
+  const around = (at: number) => ({
+    after: structureSteps(ordered.slice(at + 1)),
+    before: structureSteps(ordered.slice(0, at)),
+  });
+  /** Whether a command re-reads the source of the table once the file has created it again. */
+  const rebuilt = ({ identity }: DatabaseVirtualTable) =>
+    ordered.some((flow, at) => {
+      if (flow._tag !== "DataFlow" || flow.guard || flow.write !== "none" || !flow.target) {
+        return false;
+      }
+      const { after, before } = around(at);
+      const table = { column: "", table: flow.target };
+      const kept = traceForward(after, table);
+      return "content" in traceBack(before, table) && !!kept && sameTable(kept.table, identity);
+    });
+  /** Whether a write whose table survives takes rows from the table, whose columns are unknown. */
+  const readByWrite = ({ identity }: DatabaseVirtualTable) =>
+    ordered.some((flow, at) => {
+      if (
+        flow._tag !== "DataFlow" ||
+        flow.guard ||
+        !flow.target ||
+        (flow.write !== "insert" && flow.write !== "update")
+      ) {
+        return false;
+      }
+      const { after, before } = around(at);
+      return (
+        traceForward(after, { column: "", table: flow.target }) !== undefined &&
+        flow.rows.sources.some((source) => {
+          const traced = traceBack(before, { column: "", table: source });
+          return !("content" in traced) && sameTable(traced.table, identity);
+        })
+      );
+    });
+  /** Why dropping a starting virtual table loses data; `undefined` when it does not. */
+  const virtualLoss = (virtual: DatabaseVirtualTable): string | undefined => {
+    const replacement = input.after.virtualTables?.find((item) =>
+      sameTable(item.identity, virtual.identity),
+    );
+    const offered = virtualTableAnswers(input.typeChange?.virtualTables, virtual, replacement);
+    if (offered.length === 0 || dropGuarded.has(tableKey(virtual.identity))) {
+      return undefined;
+    }
+    const given = answersFor(answers, virtual);
+    const is = (action: string) => given.some((answer) => answer.resolution.action === action);
+    const name = label(virtual.identity);
+    const subject = `drops table ${name} (${answerText(given)})`;
+    if (is("rebuild")) {
+      return rebuilt(virtual)
+        ? undefined
+        : `${subject}, but nothing rebuilds it after it is created again: write the rebuild command, or answer drop`;
+    }
+    if (!is("copy") && given.some(accepts)) {
+      return undefined;
+    }
+    const table = findTable(input.schema, virtual.identity);
+    if (!table) {
+      return readByWrite(virtual)
+        ? undefined
+        : `${subject}, but no surviving write reads ${name}: write the fill, or answer drop`;
+    }
+    const lost = table.columns.find((column) =>
+      is("copy")
+        ? !(
+            read.has(columnKey(table, column)) &&
+            carriers.some(
+              (carrier) =>
+                isColumnOf(carrier.read, table, column) &&
+                sameTable(carrier.into.table, virtual.identity),
+            )
+          )
+        : !carried(table, column),
+    );
+    return lost
+      ? `${subject}, but no surviving column's content reads ${name}.${lost.name}: write the fill, or answer drop`
+      : undefined;
+  };
+
   for (const flow of ordered) {
     if (flow._tag === "DataFlow") {
       readBy(flow);
@@ -493,6 +591,14 @@ const carriedRefusals = (
           break;
         }
         case "TableDropped": {
+          const virtual = startingVirtual(step.table);
+          if (virtual) {
+            const message = virtualLoss(virtual);
+            if (message) {
+              refuse("UncarriedTable", message, { table: virtual.identity });
+            }
+            break;
+          }
           const table = startingTable(step.table);
           if (
             !table ||
@@ -583,7 +689,7 @@ const unexpected = (
 /** The expected source of a surviving column, as messages name it. */
 const expectedSource = (change: TypeChange, typeChange: TypeChangeSupport | undefined) => {
   const source = `\`${label(change.before.table.identity, change.before.column.name)}\``;
-  if (typeChange?.classify(change) === undefined) {
+  if (isVirtualRelation(change.before.table) || typeChange?.classify(change) === undefined) {
     return source;
   }
   const types = typeChange.displayTypes(change);
@@ -597,6 +703,8 @@ const correspondence = (
   columns: readonly Successor[],
   authored: ReadonlySet<string>,
   unmodeled: ReadonlySet<string>,
+  /** The keys of the dropped tables already refused. */
+  uncarried: ReadonlySet<string>,
 ): Pick<DataChecks, "refusals" | "risks"> => {
   const refusals: DiffDiagnostic[] = [];
   const risks: StatementRisk[] = [];
@@ -652,6 +760,10 @@ const correspondence = (
   const net = composeFlows({ flows, schema: input.schema });
   for (const { change, expected } of columns) {
     const { after, before } = change;
+    // A virtual table that is not copied is refused once, as a table.
+    if (isVirtualRelation(before.table) && uncarried.has(tableKey(before.table.identity))) {
+      continue;
+    }
     const content = expected
       ? net
           .find((table) => sameTable(table.table, after.table.identity))
@@ -910,7 +1022,8 @@ const harmlessWritesOf = (
   flows: readonly StatementFlow[],
 ): readonly HarmlessWrites[] => {
   const found: HarmlessWrites[] = [];
-  foldFlows({ flows, schema }, (group, tables) => {
+  // A write to a virtual table that holds rows is never proven harmless.
+  foldFlows({ flows, schema: { ...schema, virtualTables: [] } }, (group, tables) => {
     const writes = harmlessOf(group, tables);
     if (writes.some((columns) => columns !== undefined)) {
       const columns = writes
@@ -1166,7 +1279,12 @@ export const checkDataFlows = (input: DataChecksInput): DataChecks => {
       finding.code === "UnmodeledStructure" ? [location(finding as { statement: number })] : [],
     ),
   );
-  const kept = correspondence(input, classification, columns, authored, unmodeled);
+  const uncarried = new Set(
+    carried.flatMap((finding) =>
+      finding.code === "UncarriedTable" ? [tableKey(finding.table!)] : [],
+    ),
+  );
+  const kept = correspondence(input, classification, columns, authored, unmodeled, uncarried);
   const rows = flows.flatMap((flow): StatementRisk[] => {
     const text =
       flow._tag === "DataFlow" && authored.has(location(flow)) ? rowRisk(flow) : undefined;

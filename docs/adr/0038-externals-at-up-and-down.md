@@ -34,6 +34,7 @@
   - a function call in a default, `CHECK`, generated column, index, view or trigger: the function;
   - a column, argument or result of an external enum type: the enum;
   - an object of an external extension: the extension.
+  - **Amended (2026-12-21, PGC-11)** by [ADR 0073 Decision 17](0073-postgresql-catalog-objects.md#decision-17--database-wide-objects-managed-by-declaration-external-publications-wrappers-and-servers): a reference to an external server or foreign data wrapper, and an `ALTER PUBLICATION` table form on an external publication, are uses of that external.
 
 - **Seed.** The CLI seeds the derivation with the lock's externals. They are the shapes that `apply` already checks (Decision 5), and `apply` does not read schema files. The derivation computes no structure that is compared with anything, so invariant 2 holds: the lock is the declared side of the check, not a source of structure.
 - **Range.** Migration `k` relies on the union of the uses whose `document` is `k`, in a replay of the chain from its first file (the compacted baseline when there is one) through the last migration of the range. A rollback replays the chain through the database tip, then the down SQL of the tip as one more document. Reading the down section's SQL for this computes no structure.

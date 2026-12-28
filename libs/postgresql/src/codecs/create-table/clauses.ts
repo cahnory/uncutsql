@@ -5,7 +5,7 @@ import type { Codec, Cursor, EncodeError, ParseError, Read, SourceNode } from "@
 
 import { trivia } from "../../lexer/trivia.ts";
 import { rejectAt } from "../expression/members.ts";
-import { keyword, numberValue, operator, punctuation } from "../lexical.ts";
+import { keyword, numberValue, operator, punctuation, stringValue } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import type {
   Deferrability,
@@ -20,6 +20,13 @@ import type {
  * once, by the assembly or at module load, and holds no mutable state: a `Reader` lives for one
  * decode call only.
  */
+
+/** `{ [key]: true }` when `on`, else nothing: a flag of a node is absent or `true`. */
+export const flag = <K extends string>(key: K, on: boolean): { readonly [P in K]?: true } =>
+  (on ? { [key]: true } : {}) as { readonly [P in K]?: true };
+
+/** Whether a boolean flag of a node is absent or `true`. */
+export const isFlag = (value: unknown): boolean => value === undefined || value === true;
 
 /** Gives a statement codec a syntax node named after the tag of the value it reads. */
 export const tagged = <A extends { readonly _tag: string }>(statement: Codec<A>): Codec<A> =>
@@ -90,6 +97,36 @@ export const peek = <A>(state: Reader, codec: Codec<A>): Effect.Effect<boolean, 
 /** The read of `value` at the reader's position. */
 export const finish = <A>(state: Reader, value: A): Read<A> =>
   read(value, state.cursor, state.nodes);
+
+/** A codec of the statements that `body` reads, naming its syntax nodes after their tags. */
+export const statementCodec = <A extends { readonly _tag: string }>(
+  body: (state: Reader, start: Cursor) => Effect.Effect<A, ParseError>,
+  encode: (value: A) => Effect.Effect<string, EncodeError>,
+): Codec<A> =>
+  tagged(
+    make<A>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          return finish(state, yield* body(state, cursor));
+        }),
+      encode,
+    }),
+  );
+
+/** PostgreSQL's `NonReservedWord_or_Sconst`: any name but a reserved word, or a string. */
+export const takeWordOrString = (names: PostgresNames, state: Reader) =>
+  Effect.gen(function* () {
+    return (
+      (yield* take(state, stringValue)) ??
+      (yield* take(state, names.columnId)) ??
+      (yield* take(state, names.typeFunctionName))
+    );
+  });
+
+/** A string constant that must be here. */
+export const needString = (state: Reader) =>
+  Effect.map(need(state, stringValue), (found): string => found);
 
 /** The expected-text of a committed rejection of an out-of-scope form. */
 export const unsupported = (what: string): string => `supported syntax (${what} is not supported)`;
@@ -438,21 +475,22 @@ export const decodeAttributes = (
         }
       }
       if (found !== undefined) {
-        if (isDeferrable !== undefined) {
+        // PostgreSQL accepts the same clause twice and refuses two that conflict.
+        if (isDeferrable !== undefined && isDeferrable !== found) {
           return yield* rejectAt(start, "a single DEFERRABLE or NOT DEFERRABLE clause");
         }
         isDeferrable = found;
         continue;
       }
       if ((yield* take(state, initially)) !== undefined) {
-        if (mode !== undefined) {
+        const written =
+          (yield* take(state, deferred)) !== undefined
+            ? ("DEFERRED" as const)
+            : (yield* need(state, immediate), "IMMEDIATE" as const);
+        if (mode !== undefined && mode !== written) {
           return yield* rejectAt(start, "a single INITIALLY clause");
         }
-        mode = (yield* take(state, deferred)) !== undefined ? "DEFERRED" : undefined;
-        if (mode === undefined) {
-          yield* need(state, immediate);
-          mode = "IMMEDIATE";
-        }
+        mode = written;
         continue;
       }
       if (yield* word(notValidWords, "NOT VALID", allowed.notValid)) {

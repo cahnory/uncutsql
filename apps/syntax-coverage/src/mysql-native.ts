@@ -121,8 +121,8 @@ export const transactionProblem = (expected: boolean, serverStatus: number): str
     return undefined;
   }
   return open
-    ? "the setup leaves a transaction open but openTransaction is not set"
-    : "openTransaction is set but the setup leaves no transaction open";
+    ? "the setup leaves a transaction open but oneDocument is not set"
+    : "oneDocument is set but the setup leaves no transaction open";
 };
 
 /** Undo tablespaces still truncating after SET INACTIVE, by name (empty when none). */
@@ -571,7 +571,7 @@ const runProbe = async (
     // DO 0 returns an OK packet without changing the transaction. On the pinned server its
     // serverStatus has bit 0 set after START TRANSACTION, BEGIN and XA START, and clear otherwise.
     const [header] = await client.query<ResultSetHeader>("DO 0");
-    const problem = transactionProblem(item.openTransaction === true, header.serverStatus);
+    const problem = transactionProblem(item.oneDocument === true, header.serverStatus);
     if (problem !== undefined) {
       failures.push(`${where}: ${problem} in ${renderedSql.trim()}`);
     } else {

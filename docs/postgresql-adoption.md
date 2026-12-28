@@ -153,7 +153,7 @@ Native: `valid/json-operators.sql` (a CHECK with `->>` and an expression index o
 
 Corpus (`pnpm corpus:postgresql`, [report](postgresql-corpus-report.md)):
 
-- `MATERIALIZED VIEW` is gone from the blocking forms. `pagila`'s `CREATE UNIQUE INDEX rental_category ON public.rental_by_category …` now reports `model: UnsupportedMaterializedViewIndex` instead of `UndeclaredTable`, as the ADR expects.
+- `MATERIALIZED VIEW` is gone from the blocking forms. `pagila`'s `CREATE UNIQUE INDEX rental_category ON public.rental_by_category …` now reports the refusal of an index on a materialized view instead of `UndeclaredTable`, as the ADR expects.
 - Acceptance: unchanged at 1 of 15 (ddl 1 of 10, pg_dump 0 of 5).
 
 Native (PostgreSQL 18.7): `valid/views-materialized.sql` (`WITH NO DATA`, `WITH DATA`, `IF NOT EXISTS`, column lists, plain and materialized views reading each other) passes the native oracle and the formatting fidelity test. A catalog snapshot test tells a materialized view from a plain one and compares its `pg_get_viewdef`. The `USING heap`, `WITH (fillfactor = 70)` and `TABLESPACE pg_default` out-of-scope fixtures are accepted by PostgreSQL; `WITH CHECK OPTION` on a materialized view and `CREATE VIEW IF NOT EXISTS` are rejected by it. The native migration corpus and the driver's live-model tests skip the fixture until PGA-08-10.
@@ -265,7 +265,7 @@ Blockers left in the [report](postgresql-corpus-report.md):
 - `operator class gin_trgm_ops` (ddl, 1 schema, 2 occurrences) and `operator class public.gin_trgm_ops` (pg_dump, 1 schema, 17): extension operator classes, owner PGA-05 ([ADR 0020](adr/0020-postgresql-index-methods-and-materialized-views.md) Decision 3).
 - `index access method hnsw` (pg_dump, 1 schema, 1): extension access method, owner PGA-05 (ADR 0020 Decision 2).
 - `CREATE INDEX` (pg_dump, 1 schema, 2): includes storage parameters such as `WITH (fastupdate=off)` in danbooru, excluded by ADR 0020 Decision 5.
-- `model: UnsupportedMaterializedViewIndex` (pg_dump, 1 schema, 1): index on a materialized view, left rejected by ADR 0020 Decision 7.
+- The refusal of an index on a materialized view (pg_dump, 1 schema, 1): index on a materialized view, left rejected by ADR 0020 Decision 7.
 
 The report's `WITH` row (ddl, 3 schemas, 11 occurrences) counts top-level `WITH … UPDATE | DELETE` statements in harbor, hoppscotch and umami. They are data operations, out of scope.
 

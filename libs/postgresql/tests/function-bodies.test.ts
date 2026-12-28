@@ -162,10 +162,7 @@ test("DROP COLUMN and ALTER COLUMN TYPE see the functions that read the column",
   ]);
 });
 
-test("BEGIN ATOMIC stays refused and RETURN needs LANGUAGE sql", () => {
-  assert.throws(() =>
-    parse("CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END;"),
-  );
+test("RETURN needs LANGUAGE sql", () => {
   assert.throws(() => parse("CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql RETURN 1;"));
   assert.throws(() =>
     parse("CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1' RETURN 1;"),

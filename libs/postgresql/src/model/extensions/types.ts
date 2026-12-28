@@ -6,6 +6,7 @@ import { isRecord } from "@uncutsql/core/utils";
 import { isBuiltinTypeName, isUserTypeName } from "../../codecs/type-name.ts";
 import { defaultNamespace } from "../identity.ts";
 import { extensionType } from "./catalog.ts";
+import { extensionSchema } from "./declarations.ts";
 
 /** The extensions a statement's types and calls can resolve to. */
 export interface ExtensionScope {
@@ -57,8 +58,9 @@ const extensionTypeProblem = (
       ? `Type ${text} is provided by extension ${extension}, which is declared later; declare an extension before the statements that use its types`
       : `Type ${text} is provided by extension ${extension}, which no CREATE EXTENSION or DECLARE EXTERNAL EXTENSION declares`;
   }
-  const schema = found.schema ?? defaultNamespace;
-  if (schema !== (type.schema ?? defaultNamespace)) {
+  const schema = extensionSchema(found);
+  // `pg_catalog` is on every search path: an unqualified name reaches it.
+  if (schema !== (type.schema ?? (schema === "pg_catalog" ? schema : defaultNamespace))) {
     return `Type ${text}: extension ${extension} is in schema ${schema}; write ${extensionTypeText(schema, type.name)}`;
   }
   scope.used?.(found);

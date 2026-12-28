@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import type { SchemaDiffError } from "@uncutsql/core";
 
 import { dialect } from "../../src/index.ts";
+import { withRoles } from "../declared-roles.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import { values } from "./expand-contract.ts";
 import type { Native } from "./expand-contract.ts";
@@ -229,7 +230,9 @@ export const alterTableIndexPropertiesTests = (native: Native, server: NativeSer
         ).map((row) => String(row[0]));
         await client.query("ROLLBACK");
         const flows = await Effect.runPromise(
-          Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDataFlow!(ast)),
+          Effect.flatMap(dialect.parse(withRoles(`${base}${sql}`)), (ast) =>
+            dialect.toDataFlow!(ast),
+          ),
         );
         const exclusive = (flows[flows.length - 1]?.costs ?? []).some(
           (item) => item._tag === "Lock" && item.mode === "ACCESS EXCLUSIVE",

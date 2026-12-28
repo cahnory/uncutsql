@@ -105,7 +105,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
       );
 
       await refused(
-        { down: `${good.down}${name === "sqlite" ? "" : ""}CREATE TABLE extra (id integer);\n` },
+        { down: good.down.replace("COMMIT;", "CREATE TABLE extra (id integer);\nCOMMIT;") },
         /000001\.down\.sql: the down does not return to the parent schema: .*TableAdded/s,
       );
 

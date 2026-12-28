@@ -21,7 +21,7 @@ listed under [other statement families](#other-statement-families-still-to-imple
 | Schema files           | Covered by the catalog | Every statement class: structural, data, session, operational, environment and opaque (see the README) |
 | Queries                | Covered by the catalog | SELECT/VALUES, joins, compounds, subqueries and WITH/recursive CTEs                                    |
 | Other input statements | Covered by the catalog | DDL, DML, pragmas, transactions, maintenance, `ALTER TABLE`, `ATTACH`/`DETACH`, virtual tables         |
-| AST ↔ database model   | Partial                | Structural statements, transactions and savepoints, `foreign_keys`; the others are `NotModelledYet`    |
+| AST ↔ database model   | Partial                | Every statement class has its effect; some forms are `NotModelledYet` (see the README)                 |
 | Migration output       | Supported subset       | Create, drop, add column and rebuild; this is separate from input parsing                              |
 | Database execution     | Separate package       | `@uncutsql/sqlite-driver` owns native SQLite access                                                    |
 
@@ -158,7 +158,7 @@ Limits:
 - [x] CREATE TRIGGER with optional timing, UPDATE OF columns, FOR EACH ROW and WHEN. Use `createTrigger` for one declaration or `schema` for a file. Bodies support queries, INSERT from VALUES or a query, UPDATE assignments and DELETE with an optional WHERE. INSERT takes REPLACE and upsert clauses; as SQLite, it has no WITH before it, DEFAULT VALUES, RETURNING or schema. SQLite also accepts a table alias there, not read yet (its renames then fail). UPDATE FROM is outside the current body grammar. Renaming an upsert's target table rewrites its `excluded.<column>` to the new name, as SQLite 3.54.1 does.
 - [x] Contextual and single-quoted names for trigger UPDATE OF columns, INSERT targets and column lists, UPDATE targets and SET columns, and DELETE targets.
 - [x] CREATE VIEW, including TEMP, IF NOT EXISTS, schema qualification, optional column names and AS queries. Use `createView` for one declaration.
-- [x] CREATE VIRTUAL TABLE, parsed and formatted but [not modelled](#virtual-tables-adr-0053-decision-3).
+- [x] CREATE VIRTUAL TABLE, parsed, formatted and [replayed](#virtual-tables-adr-0077-decisions-6-to-8).
 - [ ] Remaining SQLite grammar edge cases beyond this explicit subset; this is
       not a claim of exhaustive CREATE TABLE compatibility.
 
@@ -174,23 +174,131 @@ and generated-column dependencies remain SQLite's responsibility.
 Statements that parse but that `toDatabaseSchema` refuses, by core code
 ([`@uncutsql/core`](../core/DEVELOPMENT.md#replay)):
 
-| Code                   | Statements                                                                                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NotModelledYet`       | `CREATE VIRTUAL TABLE`, `ATTACH`, `DETACH`, `PRAGMA legacy_alter_table` turned on; `CREATE TABLE … AS` whose column name or type needs the engine (below) |
-| `OpaqueStatement`      | `PRAGMA writable_schema`                                                                                                                                  |
-| `UnmatchedTransaction` | `COMMIT`, `END`, `ROLLBACK`, `RELEASE` and `ROLLBACK TO` without a match; `BEGIN` inside a transaction                                                    |
+| Code                   | Statements                                                                                                                                                                    |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NotModelledYet`       | `PRAGMA legacy_alter_table` turned on; `CREATE TABLE … AS` whose column name or type needs the engine (below); an unqualified name found nowhere while a database is attached |
+| `OpaqueStatement`      | `PRAGMA writable_schema`                                                                                                                                                      |
+| `UnmatchedTransaction` | `COMMIT`, `END`, `ROLLBACK`, `RELEASE` and `ROLLBACK TO` without a match; `BEGIN` inside a transaction                                                                        |
 
-### Virtual tables (ADR 0053 Decision 3)
+### Virtual tables (ADR 0077 Decisions 6 to 8)
 
-- Replay refuses `CREATE VIRTUAL TABLE` with `NotModelledYet`: the name is not declared, so a later
-  `DROP TABLE` of it is undeclared. No data-flow step.
+- Replay keeps a virtual table as a relation kind of its own in `main`, `temp` and attached schemas.
+- `virtual-modules.ts` lists the modules whose arguments are read: a `KnownModule`
+  (`virtual-modules/shared.ts`) has a reader, a canonical writer, the columns (hidden flag and
+  reported type), `rowid`, `readOnly` and `readsAnyTable`. `spatial.ts` holds `rtree`, `rtree_i32`
+  and `geopoly`, `fts5.ts` `fts5`, `fts3.ts` `fts3` and `fts4`, `full-text-tools.ts` `fts5vocab`, `fts4aux` and `fts3tokenize`, `dbstat.ts` `dbstat`.
+  Unknown modules keep their tokens and have unknown columns. `tokenizers.ts` checks the FTS3
+  tokenizers for `fts3`, `fts4` and `fts3tokenize`.
+- `fts3.ts` reads arguments as `fts3InitVtab` does, checked on node:sqlite 3.54.1: only `fts4` has
+  options, with no space before `=`, and a value is taken as written after it. Canonical form:
+  columns (none when `content` is the only one), `tokenize`, `prefix`, `content`, `compress`,
+  `uncompress`, `languageid`, `matchinfo`, `notindexed` (sorted), `order`. Left out: column types,
+  `order=asc`, zero prefix lengths, `tokenize=simple`, the arguments that `porter` ignores, and
+  `compress` with `content=`.
+- An `fts4` table with `content=` and no column has no columns in its definition: the model's
+  columns come from the source at creation (`ColumnsOf`), and `fromDatabaseSchema` output replays
+  only if the source is written before the table, which holds for tables, not for views.
+- `IF NOT EXISTS` compares the name, the module and the definition, read from the arguments alone,
+  never the derived columns: a source that changed or went does not make an equal table different.
+- `fts5.ts` reads arguments as `fts5ConfigParse` does, checked on node:sqlite 3.54.1: option names
+  match by prefix, without case; only spaces separate words. Canonical form: columns, then full
+  option names in one order, without defaults (`detail=full`, `columnsize=1`, `content_rowid=rowid`,
+  `tokenize=unicode61` …); tokenizer names are lower case and `porter unicode61` is `porter`. The
+  order of `prefix` lengths is kept, as it is that of the indexes. `readsAnyTable` is true for
+  external content (`content=` a source).
+- D1 and libSQL read the 3.54.1 option list; libSQL 3.45.1 refuses `locale` and
+  `contentless_unindexed`.
+- Differences from SQLite: `ModuleToken` keeps a line break or comment as one space, so FTS5
+  arguments that SQLite refuses for it are accepted; SQLite’s column limit ("too many columns") is
+  not checked; `ALTER TABLE … RENAME TO` a column name or `rank` is accepted as SQLite accepts it,
+  though the table then cannot be opened and `fromDatabaseSchema` refuses it.
+- Canonical form, each checked on node:sqlite 3.54.1: the types of R*Tree columns are dropped;
+  `geopoly` keeps name, type, `HIDDEN` and a non-binary collation (SQLite enforces no constraint or
+  default of a virtual table); `dbstat(main)` is `dbstat`; a `temp` schema before the FTS table of
+  `fts5vocab` and `fts4aux` is dropped, and their names are folded; `fts3tokenize(simple)` is
+  `fts3tokenize`.
+- `geopoly` reads each argument as a column definition. Its syntax-error messages name the first
+  token that is not read, which is not proven equal to SQLite's for every malformed text.
+- `fts3tokenize` accepts the built-in tokenizers only; one that the application registers is a
+  stated limit.
+- A trigger that writes a read-only module is accepted, as SQLite creates it; the statements that
+  would fire it are not refused.
+- `dbstat` of an attached schema is accepted and stays after the document ends, although SQLite can
+  then not use it, and `fromDatabaseSchema` output for it does not replay.
+- Shadow tables are never in the model (Decision 6.3). `virtual-modules.ts` holds, per module, the
+  reserved suffixes, the created tables with their columns and the names `DROP TABLE` takes besides;
+  replay derives them from the virtual tables, and the driver reuses them.
+  `tests/virtual-table-native.test.ts` compares the list with `pragma_table_list` and
+  `pragma_table_xinfo`.
+- A reserved name is looked up as SQLite does: the virtual table that an unqualified base name
+  finds, whatever the schema of the new object. Protection is per schema.
+- A read of a shadow table has its columns, is `opaque` and has `Opaque` rows (relation kind
+  `shadow`).
+- References in arguments (Decision 7.2), `tests/virtual-table-references.test.ts` (node:sqlite
+  3.54.1). `externalContent` (`virtual-tables.ts`) gives the source, its columns and rowid column;
+  `generate` orders and recreates by it. `vocabularySource` gives the table of `fts5vocab` and
+  `fts4aux`. `data-resolution.ts` checks both for data statements only, never for view or trigger
+  bodies, which SQLite does not run on creation or `ALTER`. A source may be a table, view or virtual
+  table; messages are SQLite's (`fts3`/`fts4`: `SQL logic error`). The source's columns are reads.
+  `database.ts` refuses `DROP`, `RENAME TO`, `DROP COLUMN` and `RENAME COLUMN` of what an FTS table
+  names (`contentReader`). Not checked: a write that a trigger makes to an FTS table whose source is
+  missing.
+- SQLite 3.54.1 keeps protecting a user's table with a reserved name after `DROP TABLE` of the
+  virtual table until the schema is read again; replay does not follow this.
+- `definition` is what a known module read, and otherwise `{ arguments }`, the `ModuleToken`s. `USING m` and `USING m()` have no tokens:
+  they are the same value, written without parentheses (`virtual-tables.ts`).
+- `virtual-modules.ts` names the ten modules SQLite ships. Only they take `RENAME TO`, which
+  rewrites views, triggers and foreign-key parents as for a table.
+- `ALTER TABLE` otherwise, `CREATE INDEX` and `CREATE TRIGGER` are `IncompatibleChange` with
+  SQLite's messages. `ANALYZE` locks an attached schema, `REINDEX` does not (SQLite 3.54.1).
+- A name starting with `sqlite_` is refused by the codec check at the end of replay, as for a view.
+- Data flows: `CREATE`, `RENAME TO` and `DROP` are `TableCreated` (the visible columns, `Null`; none
+  for an unknown module), `TableRenamed` and `TableDropped` steps. An `INSERT … SELECT` between
+  virtual tables lowers the rowid as a `Column`, and the `rebuild` command keeps its target. Reads and
+  writes are described under
+  [Data flow lowering](#data-flow-lowering-adr-0048).
+- `fromDatabaseSchema` writes virtual tables last, because an index, view or trigger may have a
+  name that the virtual table reserves.
+- Migrations (SQV-07-4 and SQV-07-5, decisions A to F of ADR 0077): `typeChange.virtualTables`
+  (`src/virtual-changes.ts`) lists the answers, renames and recreations. `src/virtual-lowering.ts`
+  gives `lowerMigration` its operations, in this order: drop guards, triggers, external-content
+  tables (before the views replay will not drop under them), views, indexes, other virtual tables,
+  ordinary tables and indexes, virtual renames, then virtual creations and copies with the views they
+  name (each creation followed by its `'rebuild'`), other views, `VerifyView`, triggers. A
+  recreation or a virtual rename recreates the views and triggers of its schema.
+  `lowerMigration` gives `UnsupportedRowCopy` when the source of an external-content table is
+  rebuilt, renamed or dropped without that table being recreated.
+- Copies: `virtualCopy` (`src/virtual-changes.ts`) holds the conditions of decision D, for both the
+  offered answers and the column list. Beyond the columns listed there, it offers no `copy` into an
+  R*Tree from another module, into `geopoly` from another module (`NULL` `_shape` is refused), from
+  `geopoly` with a `HIDDEN` column (a `SELECT` of the visible columns would lose its values), or where
+  a column is named `rowid`. A `CopyVirtualTable` creates the replacement as
+  `__uncutsql_rebuild`, inserts, guards, drops the old table and renames. SQLite 3.54.1 rolls back on
+  `INSERT OR ROLLBACK` for every writable module.
+- R*Tree guard: when a coordinate comes from another module or from an auxiliary column,
+  `copyGuardSelect` counts the old rows left-joined to no equal stored row, comparing with
+  `+old IS NOT +new` so that no affinity converts a side. The data flow lowering reads it back as a
+  `fit` guard.
+- With `migrate` (draft layout), expand renames a migrated table whose name is reused to
+  `__uncutsql_old_<name>` (its shadow tables with it), then renames the kept virtual tables, then
+  creates the new virtual tables whose names are free and whose external-content source exists by
+  then; the others stay in contract. Copies and `'rebuild'` are always in contract.
+- The `drop_if_empty` guard of a table SQLite cannot scan (contentless `fts4`, contentless `fts5`
+  with `columnsize=0`) reads the shadow count record (`countRecordSelect` in `src/rebuild.ts`, also
+  used by the driver's `compact`).
+- Tests: `apps/demo/tests/virtual-tables.test.ts` generates through the CLI and applies
+  on node:sqlite.
 - SQLite passes each module argument to the module as text, unread. `ModuleArgument` is its token
   sequence, the one place where the grammar keeps tokens. `spaced` records that whitespace or
   comments preceded a token, and prints as one space: modules read the difference (`rtree` accepts
   `+label` but not `+ label`).
 - `arguments` is absent without parentheses and `[]` for `()`. An empty argument (`(a,)`) is kept.
-- The language service declares the table name only, with no columns.
-- Tests: `tests/create-virtual-table.test.ts`.
+- The language service declares the table with a `subject`, and the visible columns of a known
+  module at the span of the table's name, without `nameKey` (not renamable).
+- `CREATE TABLE … AS` over a known module's table declares the types SQLite does (`virtualReads`; a
+  hidden column without a type is `NUM`); over an unknown module it is refused.
+- Tests: `tests/create-virtual-table.test.ts`, `tests/virtual-table-replay.test.ts`,
+  `tests/virtual-tables.test.ts`, `tests/virtual-table-reads.test.ts`.
 
 ### Static replay (ADR 0036, S3-1)
 
@@ -233,9 +341,9 @@ index against table keeps `DuplicateIndex`); a differing `CREATE … IF NOT EXIS
 - [x] `DROP TABLE | INDEX | VIEW | TRIGGER [IF EXISTS] [schema.]name`
       (`src/codecs/drop-statement.ts`) is one statement member, `DROP`, with the tags `DropTable`,
       `DropIndex`, `DropView` and `DropTrigger`. `temp` scratch tables are ordinary structure.
-- [x] An unqualified name is searched in `temp`, then `main`, then the other schemas; found in
-      several of those others, it is `IncompatibleChange` (the script does not give SQLite's
-      `ATTACH` order).
+- [x] An unqualified name is searched in `temp`, then `main`, then the attached schemas in
+      attach order, then the schemas declared without `ATTACH`; found in several of those last
+      ones, it is `IncompatibleChange` (nothing gives SQLite's order).
 - [x] **H1 confirmed** on SQLite 3.54.1 (`libs/sqlite-driver/tests/replay-drop.test.ts`):
       foreign-key parents, view bodies and trigger bodies are accepted at `CREATE` and at the
       `DROP` of what they name, and fail only when used.
@@ -406,7 +514,8 @@ refuses what no longer resolves or is ambiguous. What cannot be mirrored is `Dep
       query is resolved even when nothing reads it.
 - [ ] Looser than SQLite: `INDEXED BY` accepts any index of the table's schema, not only its own.
 
-Tests: `tests/data-statements.test.ts`.
+Tests: `tests/data-statements.test.ts`. A relation of an attached schema that the script did not create
+resolves any column ([attached databases](#attached-databases-adr-0077-decisions-4-and-5)).
 
 **Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
 that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement:
@@ -470,6 +579,12 @@ Without a catalog, an unqualified column belongs to the innermost query level th
       driver reads back after in-memory native replay (`adopt`), on every conformance fixture
       (up, and up then teardown) and on rebuild, rename, add-column, drop and drop-guard
       transitions. The SQLite list of fixtures not replayable yet is empty.
+- [x] Attached schemas cannot go through the driver: `tests/attached-native.test.ts`
+      ([ADR 0077 Decision 11.4](../../docs/adr/0077-sqlite-attached-and-virtual-tables.md#decision-11--driver))
+      runs scripts on `node:sqlite` (3.54.1) and, after each statement, compares
+      `pragma_database_list` and each attached `sqlite_schema` with replay's attachment state
+      (`observeAttachments`, not a package export). It also checks that both refuse the same
+      `DETACH` statements.
 
 ### Static replay: transactions and savepoints (ADR 0053 Decision 4)
 
@@ -485,6 +600,8 @@ Transaction state is per document, and a document starts with no open transactio
 | `ROLLBACK TO name` | Restores the latest savepoint of the name, keeps it and drops those after it            | no savepoint matches        |
 
 - Names match case-insensitively.
+- `ATTACH` and `DETACH` are not undone: the attachments are kept outside the saved state. A schema
+  detached since the save does not come back with its objects.
 - The restored state carries no trace of the undone statements: objects, failed names and pending
   end-of-script references. Diagnostics they already reported stay.
 - `toDataFlow` turns the flow of each undone statement into a `StructureFlow` without steps, keeping
@@ -516,14 +633,14 @@ compares names case-insensitively and ignores the schema.
 
 ### Operational and environment statements (ADR 0053 Decisions 2, 3, 5)
 
-| Statement | Replay                                                                                   |
-| --------- | ---------------------------------------------------------------------------------------- |
-| `ANALYZE` | `main` or `temp` alone is a schema; any other name is a table, view or index             |
-| `REINDEX` | `BINARY`, `NOCASE`, `RTRIM` and `EXPRESSIONS` alone; any other name as for `ANALYZE`     |
-| `VACUUM`  | The schema is `main` or `temp`; the names in the `INTO` expression resolve with no table |
-| `EXPLAIN` | Applies its statement, keeps the diagnostics and restores the structure (`snapshot`)     |
-| `ATTACH`  | `NotModelledYet`                                                                         |
-| `DETACH`  | `NotModelledYet`                                                                         |
+| Statement | Replay                                                                                             |
+| --------- | -------------------------------------------------------------------------------------------------- |
+| `ANALYZE` | `main`, `temp` or an attached schema alone is a schema; any other name is a table, view or index   |
+| `REINDEX` | `BINARY`, `NOCASE`, `RTRIM` and `EXPRESSIONS` alone; any other name as for `ANALYZE`               |
+| `VACUUM`  | The schema is `main`, `temp` or attached; the names in the `INTO` expression resolve with no table |
+| `EXPLAIN` | Applies its statement, keeps the diagnostics and restores the structure and the locks (`snapshot`) |
+| `ATTACH`  | Adds a schema ([attached databases](#attached-databases-adr-0077-decisions-4-and-5))               |
+| `DETACH`  | Removes the schema ([attached databases](#attached-databases-adr-0077-decisions-4-and-5))          |
 
 - A missing name is `UndeclaredTable` (`UndeclaredColumn` inside `INTO`). SQLite's autoindex names
   and `sqlite_stat1` are not modelled, so they count as missing.
@@ -533,6 +650,51 @@ compares names case-insensitively and ignores the schema.
   and nothing inside `EXPLAIN`.
 - Parsing does not make a statement runnable in a migration: that is the driver's decision.
 - Tests: `tests/database-statements.test.ts`.
+
+### Attached databases (ADR 0077 Decisions 4 and 5)
+
+Checked on SQLite 3.54.1 (`node:sqlite`). Tests: `tests/attached-databases.test.ts`. An attached
+schema has a known part, the objects the document creates, and an unknown part.
+
+- A qualified name the document neither created nor dropped is an opaque relation (`Relation` kind
+  `opaque`: any column and `rowid` resolve). `DROP` of it is accepted and the name is then dropped;
+  `RENAME TO` makes the new name a known opaque relation; other `ALTER TABLE` actions, `CREATE INDEX`
+  and `CREATE TRIGGER` on it are accepted, the last two making the target known. `CREATE TABLE … AS`
+  that needs one of its column names or types is `NotModelledYet`. Names starting with `sqlite_` take
+  no DDL.
+- An unqualified name found nowhere while a database is attached is `NotModelledYet` (data
+  statements, `DROP` with or without `IF EXISTS`, `ALTER`, index and trigger targets, `ANALYZE`,
+  `REINDEX`).
+
+- `ATTACH` checks its expression with no relation in scope; a bare identifier is a string.
+  Refusals: `DuplicateNamespace` (`main`, `temp`, an attached name), `IncompatibleChange` (an
+  eleventh database). `DETACH`: `IncompatibleChange` (`main`, `temp`, locked),
+  `UndeclaredNamespace`.
+- A schema name that is neither `main`, `temp` nor attached is a schema of the model, as without
+  `ATTACH` (`CREATE TABLE aux.t` is accepted).
+- `ATTACH … AS aux` while such a schema `aux` holds objects is `DuplicateNamespace`, so that the
+  end of the attachment does not remove them.
+- With a database attached, a view or trigger outside `temp` naming another schema is
+  `IncompatibleChange`. An index or a trigger without a schema does not reach an attached table.
+- Locked: in an open transaction, a statement read or wrote the schema (through views and the
+  triggers it fires; `IF EXISTS` over a missing name and some pragmas read every schema), or
+  `BEGIN IMMEDIATE` or `EXCLUSIVE` started after the attachment. `EXPLAIN` locks nothing.
+  Known edge, not modelled: `REINDEX NOCASE` (a collation) in an open transaction locks the
+  attached schemas that use it. On SQLite 3.54.1 (node:sqlite), `BEGIN; REINDEX NOCASE; DETACH aux;`
+  fails with `database aux is locked`, while replay accepts it. After `COMMIT` or `ROLLBACK`
+  the `DETACH` succeeds.
+- `EXPLAIN ATTACH` and `EXPLAIN DETACH` check the expression only: SQLite refuses the rest when
+  the statement runs.
+- Attachments end with their document. A `temp` view or trigger that then still reads one is
+  `DependentObject`, at the statement that created it. After `DETACH`, such an object stays and
+  its references, a trigger's target included, are resolved at the end of the script.
+- An unqualified target of a `temp` trigger resolves as any unqualified name does, opaque relations
+  included. `INDEXED BY` an index that an attached file may have is accepted on an opaque table
+  only (`Catalog.hasIndex` is `undefined` there).
+- `CREATE TRIGGER` on a relation of known kind checks that kind (`InvalidTrigger`); an unknown
+  target takes the kind of the timing. A trigger dropped with its table is known as dropped.
+- After a `ROLLBACK` or `ROLLBACK TO` that follows `DETACH`, the references of `temp` objects to the
+  detached schema are unresolved, as after `DETACH` itself.
 
 ### Table options hook
 
@@ -612,6 +774,17 @@ including JSON-restored schemas, without a database connection. Its result
 includes diagnostics for invalid STRICT column types and unresolved foreign
 keys. Views are reported as unsupported relations with their declared column
 names when available.
+
+A virtual table is a relation of kind `virtualTable` (`src/semantic-virtual-tables.ts`, ADR 0077
+Decision 12). It is `unsupported`, with `sqlite.virtual-table.unsupported`, when its columns are not
+known. Visible columns of writable modules hold any value, except the R*Tree `id` and coordinates;
+those of read-only modules have the reported types. The `_shape` of `geopoly` must be inserted and
+is never `NULL`. Columns that a contentless table does not store have any value, nullable: the type
+serves reads and writes, and an insert takes any value, so it is wider than the `NULL` a read
+returns. `hiddenColumns` holds `rowid`
+(unless a column takes the name, or the module is an R*Tree), then the module's hidden columns:
+`rank` is real, the table-named column opaque, `docid` integer. The key is `rowid`, or the R*Tree
+`id`.
 
 ### Type-change review
 
@@ -713,6 +886,47 @@ base and head, two runs each. Medians in ms, run 1 / run 2:
 All three are within budget in both runs. The base's first synthetic `parse` (917 ms) is an outlier
 of a three-sample measure; the earlier SQG-09-3 run on `0758087c` gave 1.01, 1.08 and 1.00.
 
+### Attached databases and virtual tables roadmap (ADR 0077)
+
+Baseline of the [roadmap](../../docs/roadmaps/sqlite-attached-virtual.md) (SQV-01, 2026-12-27, load
+about 4 to 5), from `pnpm bench:dialects`:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: ad653e2e
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Document                                       | Bytes  | Stmts | Operation                             | Median ms | p95 ms   |
+| ---------------------------------------------- | ------ | ----- | ------------------------------------- | --------- | -------- |
+| synthetic (200 tables)                         | 257203 | 766   | parse                                 | 744.485   | 862.566  |
+| synthetic (200 tables)                         | 257203 | 766   | format (encode)                       | 140.085   | 179.709  |
+| synthetic (200 tables)                         | 257203 | 766   | toDatabaseSchema                      | 368.811   | 408.616  |
+| synthetic (200 tables)                         | 257203 | 766   | analyzeSchema (diagnostics + outline) | 1292.900  | 1298.372 |
+| synthetic (200 tables) + trailing syntax error | 257249 | 767   | analyzeSchema (diagnostics + outline) | 792.920   | 851.828  |
+
+Sum of the `parse` medians of the 9 SQLite demo files: 9.677 ms.
+
+Budget: at SQV-09, run `pnpm bench:dialects` with default parameters on `ad653e2e` and on the final
+commit, on the same machine, in the same session. On the final commit, each of these may be at most
+25% higher: the synthetic (200 tables) `parse` median, `analyzeSchema (diagnostics + outline)` median
+(`languageService.analyze`) and `toDatabaseSchema` median, and the sum of the demo files' `parse`
+medians. Above budget, SQV-09 does not close.
+
+**Result (SQV-09).** `pnpm bench:dialects` with default parameters, both commits measured on
+2026-12-28 in one session (node v24.22.3, Apple M1 Pro, load about 4 to 8), alternating head and
+base. Medians in ms, run 1 / run 2 / run 3:
+
+| Measure                                                        | `ad653e2e` (base)              | `5867d5a9` (final)             | Ratio              | Limit |
+| -------------------------------------------------------------- | ------------------------------ | ------------------------------ | ------------------ | ----- |
+| synthetic (200 tables) `parse`                                 | 675.720 / 681.248 / 665.003    | 680.555 / 668.433 / 682.425    | 1.01 / 0.98 / 1.03 | 1.25  |
+| synthetic (200 tables) `analyzeSchema (diagnostics + outline)` | 1102.844 / 1138.946 / 1111.873 | 1141.871 / 1403.277 / 1165.577 | 1.04 / 1.23 / 1.05 | 1.25  |
+| synthetic (200 tables) `toDatabaseSchema`                      | 330.508 / 333.769 / 324.931    | 357.019 / 533.574 / 366.632    | 1.08 / 1.60 / 1.13 | 1.25  |
+| sum of the 9 SQLite demo files' `parse`                        | 8.083 / 8.013 / 7.677          | 7.735 / 8.132 / 7.834          | 0.96 / 1.01 / 1.02 | 1.25  |
+
+All four are within budget. Run 2 put the final `toDatabaseSchema` above it (a three-sample
+measure); run 3 is the rerun and did not confirm it.
+
 ## Migration script format
 
 `encodeMigration` writes a script that `@uncutsql/sqlite-driver` executes and that a second driver
@@ -730,7 +944,12 @@ A plan with no operation is `BEGIN;`, `COMMIT;`, or `""` in a profile without an
 
 Inside the envelope, the scratch tables live in `temp`: `temp.__uncutsql_drop_guard` for a drop
 guard (`CREATE TABLE`, `INSERT OR ROLLBACK INTO`, `DROP TABLE`) and `temp.__uncutsql_migration_guard`
-for a rebuild or view drop. The driver accepts `main` and `temp` names only and no ATTACH or
+for a rebuild or view drop. Virtual tables are written as `CREATE VIRTUAL TABLE` (schema-qualified,
+never `IF NOT EXISTS`), `ALTER TABLE … RENAME TO`, `DROP TABLE` and
+`INSERT INTO <t> (<t>) VALUES ('rebuild');`. A copy of a virtual table is, in this order, the
+replacement's `CREATE VIRTUAL TABLE` as `__uncutsql_rebuild`, `INSERT OR ROLLBACK INTO … SELECT` of
+`rowid` (an R*Tree's `id`) and the columns, the guard in `temp.__uncutsql_fit_guard` when a value
+could be converted, `DROP TABLE` and `ALTER TABLE … RENAME TO`. The driver accepts `main` and `temp` names only and no ATTACH or
 DETACH; savepoints are allowed in the body. Its only other body PRAGMA is `foreign_key_check`.
 
 This format is a contract. A change to it is a breaking change of this package and is recorded
@@ -861,6 +1080,19 @@ transaction envelope and with `envelope: "none"` inside a caller transaction.
 Changes to the published entry points (`index.ts`, `tokens.ts`, `language-service.ts`) made
 while the grammar is assembled from factories
 ([ADR 0002](../../docs/adr/0002-multi-dialect-grammar-composition.md), Decision 11).
+
+### Virtual tables are modelled (SQV-03)
+
+- Replay applies `CREATE VIRTUAL TABLE` instead of refusing it with `NotModelledYet`.
+- `SqliteModelObject` includes `CreateVirtualTable`, which `fromDatabaseSchema` returns last,
+  after the tables, indexes, views and triggers. The data-resolution `Relation` union has `virtual` and `shadow` kinds.
+- `lowerMigration` writes virtual tables (see [Virtual tables](#virtual-tables-adr-0077-decisions-6-to-8)).
+- `typeChange` has `virtualTables`, `MigrationOperation` has `CreateVirtualTable` and
+  `RebuildVirtualTable`, and `CheckDrop` has `record`.
+- `fts5` arguments are read (SQV-04): its `definition` is typed, its columns are known and the
+  arguments SQLite refuses are refused.
+- Reserved shadow names and changes to shadow tables are refused (`RelationNameCollision`,
+  `IncompatibleChange`, `NotModelledYet` for an index).
 
 ### `CREATE VIRTUAL TABLE` parses (SQG-08)
 
@@ -1324,6 +1556,39 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
   defaults and generated values are `Opaque`.
 - Generated columns are marked with the table's columns their expression reads (`generatedReads`,
   `src/phases.ts`, which also orders added columns).
+- Reads of virtual tables (ADR 0077 Decisions 7 and 9.1): a known module's table lowers as a table
+  with its visible columns (`readableTable` in `database.ts`: no key but the R\*Tree `id`, 32-bit
+  `domains` for coordinates, unstored contentless `fts5` columns as `Null`). `dbstat` and unknown
+  modules read every table; an external-content table reads itself and its source, with `Opaque`
+  rows in a query. A call form with arguments is `Filtered` by an `OpaqueCondition`.
+- Writes to virtual tables (ADR 0077 Decisions 9.2 to 9.4), `tests/virtual-table-writes.test.ts`:
+  - A known module's table is written as a table. An unknown module's, and a shadow table, have
+    `Opaque` rows and no domains; an external-content table has no domains. No foreign-key action
+    runs on a virtual table.
+  - `virtualWriteRefusal` (`virtual-tables.ts`) holds SQLite's refusals (3.54.1): upsert,
+    `UPDATE`/`DELETE … RETURNING`, contentless `UPDATE`/`DELETE`. `OR` verbs and `INSERT …
+    RETURNING` are accepted.
+  - An insert that gives the `<table>` column of `fts3`/`fts4`/`fts5` non-`NULL` literals is a
+    command: a `write: "none"` flow. With a non-literal value the rows are `Opaque`. What the
+    command itself refuses (`'delete-all'` on an ordinary table …) is only `mayAbort`.
+  - R\*Tree (`virtual-fit.ts`): `id` and coordinates are lowered without affinity conversion, and
+    `domains.targets` holds what they keep exactly. A literal is judged by representability
+    (`Math.fround`), never by the converted value. A `NULL` that would be stored is an `altered`
+    literal, so that core does not take it for one that fails on a written row. A top-level `CAST`
+    is wrapped in an implicit `Convert`, so the hook is asked. Coordinates are `NOT NULL` on reads.
+  - Cost preview: no ADR 0049 Decision 7 item states FTS index maintenance (`IndexBuild` names an
+    index of the schema), so FTS writes add none beyond their rows and the write lock.
+- Full-text rules (`data-resolution.ts`): each source column has a mark that follows it through
+  subqueries, views, `WITH` and compound queries. `MATCH` and the auxiliary functions are refused
+  only on a marked-as-other column, or on another expression when every source is known. R\*Tree
+  columns are never refused (the application's geometry functions). Messages are node:sqlite
+  3.54.1's. A contentless `fts4` source needs a `MATCH` on it among the `AND` terms of `WHERE` or
+  `ON`. These refusals apply to data statements only, not to the view and trigger bodies that
+  `DROP COLUMN` and `RENAME COLUMN` resolve.
+- Accepted although SQLite refuses it: `MATCH` under `OR`, `NOT` or in a result column, `NOT
+  MATCH`, a second `MATCH` on `fts3`/`fts4`, and `MATCH` through a subquery SQLite does not flatten
+  (`LIMIT`, `DISTINCT`). Refused although SQLite accepts it: `MATCH` through a view or subquery
+  over a contentless `fts4` table whose own body has no `MATCH`.
 - Data statements: a written column is `Opaque` over the reads of its value, except as under
   [values](#values-and-domains); an insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE`, `MayMultiply` with
   joins, and `Opaque` for conflict clauses, aggregates, grouping, `LIMIT`, compounds, derived
@@ -1346,6 +1611,10 @@ structure before it (`src/data-flow.ts`). `sqliteModel` provides it, so libSQL a
   other than `NO ACTION` and `RESTRICT`, followed through what those writes fire. An upsert also
   updates; `OR REPLACE`, `REPLACE` and `ON CONFLICT REPLACE` also delete. A trigger body writing a
   view or a name not declared at the statement gives `every table`.
+- An opaque relation of an attached schema: its reads are `Opaque` values and rows, and it is named
+  in `sources` and `reads`; a write is a flow on it with `Opaque` rows, `mayAbort` and no domains. A
+  trigger that writes it lists it in `sideWrites`. Known attached tables lower as others; their
+  domains carry the `sqlite:attached` option, under which the fit guard asks nothing.
 - `REPLACE INTO` lowers as `INSERT OR REPLACE INTO`. An alias, `INDEXED BY` and `RETURNING` change
   nothing written (`RETURNING` adds reads).
 - `UPDATE OR IGNORE` and `OR REPLACE` rows are `Opaque`; an `UPDATE`'s `OR` verb also governs its
@@ -1453,6 +1722,7 @@ alters leaves no trace. So SQLite writes no fit guards and E3's row selection do
 
 | Column                              | The value may be            | Answer            | Engine                                     |
 | ----------------------------------- | --------------------------- | ----------------- | ------------------------------------------ |
+| R\*Tree `id` and coordinates        | anything not proven to fit  | `NoGuardPossible` | converted; `NULL` and text as 0            |
 | `INTEGER`, `NUMERIC`                | text, or any value          | `NoGuardPossible` | `'0012'` is stored as 12, `'1e2'` as 100   |
 | `REAL`                              | text, or any value          | `NoGuardPossible` | `'0012'` is stored as 12.0                 |
 | `REAL`                              | an integer beyond 2^53      | `NoGuardPossible` | rounded                                    |

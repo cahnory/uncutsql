@@ -50,7 +50,10 @@ export const withAttachedTo = (
 };
 
 /** The name of an index of the table `table` that another index can name. */
-export const referenceTo = (table: DatabaseTable, index: DatabaseIndex): IndexReference => ({
+export const referenceTo = (
+  table: Pick<DatabaseTable, "identity">,
+  index: DatabaseIndex,
+): IndexReference => ({
   name: index.name,
   schema: table.identity.schema!,
 });

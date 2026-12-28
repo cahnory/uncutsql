@@ -12,7 +12,7 @@ import type { AlterTypeSet, CreateBaseType } from "../codecs/create-type.ts";
 import { builtinFunctions } from "./builtin-catalog.ts";
 import { columnTypeMessage, fromDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { defaultNamespace, memberOfKey, relationIdentity } from "./identity.ts";
 import { reference, sameType, withoutModifiers } from "./range-types.ts";
 
 const key = (name: string): string => `postgresql:${name}`;
@@ -473,7 +473,7 @@ export const baseStatement = (
         "collatable",
       ].map(key),
     );
-    if (Object.keys(type.definition).some((item) => !known.has(item))) {
+    if (Object.keys(type.definition).some((item) => item !== memberOfKey && !known.has(item))) {
       return yield* malformed();
     }
     const read = (option: string): unknown => type.definition[key(option)];

@@ -188,17 +188,29 @@ test("an operator class follows the declaration, qualifier and method rules", ()
   }
 });
 
-test("unknown names stay rejected", () => {
-  for (const [sql, form] of [
-    ["USING rum (title)", "index access method rum"],
-    ["USING gin (title public.gin_other_ops)", "operator class public.gin_other_ops"],
-  ] as const) {
-    const result = Effect.runSync(
-      Effect.result(schemaDocument.decode(`CREATE INDEX i ON t ${sql}`)),
-    );
-    assert.ok(Result.isFailure(result), sql);
-    assert.ok(JSON.stringify(result.failure).includes(`${form} is not supported`), sql);
-  }
+test("unknown names parse and replay refuses them", () => {
+  const result = Effect.runSync(
+    Effect.result(
+      schemaDocument.decode("CREATE INDEX i ON t USING gin (title public.gin_other_ops)"),
+    ),
+  );
+  assert.ok(Result.isSuccess(result));
+  assert.deepEqual(
+    problems(`${posts} CREATE INDEX i ON t USING gin (title public.gin_other_ops)`),
+    [
+      [
+        "UndeclaredOperatorClass",
+        'operator class "public.gin_other_ops" does not exist for access method "gin"',
+      ],
+    ],
+  );
+  assert.deepEqual(problems(`${posts} CREATE INDEX i ON t (title nope)`), [
+    ["UndeclaredOperatorClass", 'operator class "nope" does not exist for access method "btree"'],
+  ]);
+  // A method no statement declares parses and is refused by replay (ADR 0073 Decision 6.3).
+  assert.deepEqual(problems(`${posts} CREATE INDEX i ON t USING rum (title)`), [
+    ["UndeclaredIndexMethod", 'CREATE INDEX public.i: access method "rum" does not exist'],
+  ]);
 });
 
 test("a model with an unknown method or class qualifier is not written", () => {

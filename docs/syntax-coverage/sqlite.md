@@ -8,9 +8,9 @@ Each form of the SQLite grammar has example statements (probes) that the engine 
 
 Coverage: **100.0%**. Of 431 forms, 431 are covered, 0 partial and 0 missing; 855 of 855 probes parse.
 
-Modelled: **92.3%**. Of 855 probes, 789 are modelled, 5 refused by design, 28 not modelled yet, 33 blocked by setup and 0 defects; 0 do not parse.
+Modelled: **100.0%**. Of 855 probes, 849 are modelled, 6 refused by design, 0 not modelled yet, 0 blocked by setup and 0 defects; 0 do not parse.
 
-Rejection probes: the dialect refuses 85 of 85.
+Rejection probes: the dialect refuses 102 of 102.
 
 Model defects: none.
 
@@ -24,28 +24,28 @@ Model defects: none.
 | [Function calls](#function-calls) | 100.0% | 10 | 10 | 0 | 0 | 15 / 15 | 100.0% | 15 / 15 | 0 | 0 | 0 | 0 |
 | [Window definitions](#window-definitions) | 100.0% | 18 | 18 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 0 | 0 | 0 | 0 |
 | [SELECT core](#select-core) | 100.0% | 13 | 13 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
-| [FROM clause](#from-clause) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 | 92.3% | 20 / 22 | 0 | 0 | 2 | 0 |
+| [FROM clause](#from-clause) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 | 100.0% | 22 / 22 | 1 | 0 | 0 | 0 |
 | [Joins](#joins) | 100.0% | 12 | 12 | 0 | 0 | 22 / 22 | 100.0% | 22 / 22 | 0 | 0 | 0 | 0 |
 | [Compound SELECT, ORDER BY and LIMIT](#compound-select-order-by-and-limit) | 100.0% | 14 | 14 | 0 | 0 | 19 / 19 | 100.0% | 19 / 19 | 0 | 0 | 0 | 0 |
 | [WITH clause](#with-clause) | 100.0% | 11 | 11 | 0 | 0 | 13 / 13 | 100.0% | 13 / 13 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
-| [INSERT and REPLACE](#insert-and-replace) | 100.0% | 19 | 19 | 0 | 0 | 33 / 33 | 94.7% | 31 / 33 | 0 | 0 | 2 | 0 |
-| [UPDATE and DELETE](#update-and-delete) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 86.7% | 25 / 29 | 0 | 0 | 4 | 0 |
-| [CREATE TABLE](#create-table) | 100.0% | 7 | 7 | 0 | 0 | 13 / 13 | 85.7% | 10 / 13 | 1 | 0 | 3 | 0 |
+| [INSERT and REPLACE](#insert-and-replace) | 100.0% | 19 | 19 | 0 | 0 | 33 / 33 | 100.0% | 33 / 33 | 0 | 0 | 0 | 0 |
+| [UPDATE and DELETE](#update-and-delete) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 100.0% | 29 / 29 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE](#create-table) | 100.0% | 7 | 7 | 0 | 0 | 13 / 13 | 100.0% | 13 / 13 | 1 | 0 | 0 | 0 |
 | [Type names](#type-names) | 100.0% | 6 | 6 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [Column constraints](#column-constraints) | 100.0% | 16 | 16 | 0 | 0 | 26 / 26 | 100.0% | 26 / 26 | 0 | 0 | 0 | 0 |
 | [Conflict clauses](#conflict-clauses) | 100.0% | 5 | 5 | 0 | 0 | 5 / 5 | 100.0% | 5 / 5 | 0 | 0 | 0 | 0 |
 | [Table constraints](#table-constraints) | 100.0% | 6 | 6 | 0 | 0 | 9 / 9 | 100.0% | 9 / 9 | 0 | 0 | 0 | 0 |
 | [Foreign key clauses](#foreign-key-clauses) | 100.0% | 9 | 9 | 0 | 0 | 20 / 20 | 100.0% | 20 / 20 | 0 | 0 | 0 | 0 |
 | [Table options](#table-options) | 100.0% | 3 | 3 | 0 | 0 | 4 / 4 | 100.0% | 4 / 4 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE](#alter-table) | 100.0% | 8 | 8 | 0 | 0 | 19 / 19 | 87.5% | 17 / 19 | 0 | 0 | 2 | 0 |
-| [Indexes, views and triggers](#indexes-views-and-triggers) | 100.0% | 32 | 32 | 0 | 0 | 57 / 57 | 93.8% | 53 / 57 | 1 | 0 | 4 | 0 |
-| [Virtual tables](#virtual-tables) | 100.0% | 20 | 20 | 0 | 0 | 34 / 34 | 0.0% | 0 / 34 | 0 | 25 | 9 | 0 |
+| [ALTER TABLE](#alter-table) | 100.0% | 8 | 8 | 0 | 0 | 19 / 19 | 100.0% | 19 / 19 | 0 | 0 | 0 | 0 |
+| [Indexes, views and triggers](#indexes-views-and-triggers) | 100.0% | 32 | 32 | 0 | 0 | 57 / 57 | 100.0% | 57 / 57 | 1 | 0 | 0 | 0 |
+| [Virtual tables](#virtual-tables) | 100.0% | 20 | 20 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [Transactions](#transactions) | 100.0% | 10 | 10 | 0 | 0 | 21 / 21 | 100.0% | 21 / 21 | 0 | 0 | 0 | 0 |
-| [Databases and maintenance](#databases-and-maintenance) | 100.0% | 12 | 12 | 0 | 0 | 24 / 24 | 66.7% | 15 / 24 | 0 | 3 | 6 | 0 |
-| [PRAGMA statement](#pragma-statement) | 100.0% | 7 | 7 | 0 | 0 | 15 / 15 | 85.7% | 14 / 15 | 0 | 0 | 1 | 0 |
+| [Databases and maintenance](#databases-and-maintenance) | 100.0% | 12 | 12 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
+| [PRAGMA statement](#pragma-statement) | 100.0% | 7 | 7 | 0 | 0 | 15 / 15 | 100.0% | 15 / 15 | 0 | 0 | 0 | 0 |
 | [Pragmas](#pragmas) | 100.0% | 61 | 61 | 0 | 0 | 163 / 163 | 100.0% | 163 / 163 | 3 | 0 | 0 | 0 |
-| **All** | 100.0% | 431 | 431 | 0 | 0 | 855 / 855 | 92.3% | 794 / 855 | 5 | 28 | 33 | 0 |
+| **All** | 100.0% | 431 | 431 | 0 | 0 | 855 / 855 | 100.0% | 855 / 855 | 6 | 0 | 0 | 0 |
 
 ## Lexical structure
 
@@ -231,7 +231,7 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [FROM table](https://sqlite.org/lang_select.html#fromclause) | covered | 1 / 1 | modelled | 1 / 1 |
-| [FROM schema.table](https://sqlite.org/lang_select.html#fromclause) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [FROM schema.table](https://sqlite.org/lang_select.html#fromclause) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Table alias with AS](https://sqlite.org/lang_select.html#fromclause) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Table alias without AS](https://sqlite.org/lang_select.html#fromclause) | covered | 1 / 1 | modelled | 1 / 1 |
 | [INDEXED BY](https://sqlite.org/lang_indexedby.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -244,10 +244,9 @@ Model defects: none.
 | [Parenthesized table list](https://sqlite.org/syntax/table-or-subquery.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Parenthesized join](https://sqlite.org/syntax/table-or-subquery.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes blocked by setup</summary>
+<details><summary>Refused by design</summary>
 
-- FROM schema.table: `CREATE VIEW v AS SELECT a FROM main.u;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- FROM schema.table: `CREATE VIEW temp.v AS SELECT a FROM aux.x;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
+- FROM schema.table: `CREATE VIEW temp.v AS SELECT a FROM aux.x;` — DependentObject: CREATE VIEW temp.v: it reads database aux, which is detached at the end of the document; drop it before
 
 </details>
 
@@ -320,7 +319,7 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [INSERT INTO … VALUES](https://sqlite.org/lang_insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [INSERT with a column list](https://sqlite.org/lang_insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [INSERT into schema.table](https://sqlite.org/lang_insert.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [INSERT into schema.table](https://sqlite.org/lang_insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [INSERT with a table alias (AS alias)](https://sqlite.org/lang_insert.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [INSERT … SELECT](https://sqlite.org/lang_insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [INSERT … DEFAULT VALUES](https://sqlite.org/lang_insert.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -338,13 +337,6 @@ Model defects: none.
 | [INSERT … RETURNING](https://sqlite.org/lang_returning.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Upsert … RETURNING](https://sqlite.org/lang_returning.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes blocked by setup</summary>
-
-- INSERT into schema.table: `INSERT INTO main.t(a) VALUES (2);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- INSERT into schema.table: `INSERT INTO aux.x VALUES (2);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-
-</details>
-
 ## UPDATE and DELETE
 
 | Form | Status | Parsed | Model | Modelled |
@@ -352,27 +344,18 @@ Model defects: none.
 | [UPDATE … SET](https://sqlite.org/lang_update.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [UPDATE SET (column list) = row value](https://sqlite.org/lang_update.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [UPDATE OR ROLLBACK / ABORT / REPLACE / FAIL / IGNORE](https://sqlite.org/lang_update.html) | covered | 5 / 5 | modelled | 5 / 5 |
-| [UPDATE schema.table](https://sqlite.org/lang_update.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [UPDATE schema.table](https://sqlite.org/lang_update.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [UPDATE with a table alias](https://sqlite.org/syntax/qualified-table-name.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [UPDATE … INDEXED BY / NOT INDEXED](https://sqlite.org/lang_indexedby.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [UPDATE … FROM](https://sqlite.org/lang_update.html#upfrom) | covered | 2 / 2 | modelled | 2 / 2 |
 | [UPDATE … RETURNING](https://sqlite.org/lang_returning.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [WITH … UPDATE](https://sqlite.org/lang_update.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DELETE FROM](https://sqlite.org/lang_delete.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [DELETE FROM schema.table](https://sqlite.org/lang_delete.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [DELETE FROM schema.table](https://sqlite.org/lang_delete.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DELETE with a table alias](https://sqlite.org/syntax/qualified-table-name.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DELETE … INDEXED BY / NOT INDEXED](https://sqlite.org/lang_indexedby.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DELETE … RETURNING](https://sqlite.org/lang_returning.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [WITH … DELETE](https://sqlite.org/lang_delete.html) | covered | 1 / 1 | modelled | 1 / 1 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- UPDATE schema.table: `UPDATE main.t SET a = 2;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- UPDATE schema.table: `UPDATE aux.x SET a = 2;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- DELETE FROM schema.table: `DELETE FROM main.t WHERE a = 2;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- DELETE FROM schema.table: `DELETE FROM aux.x;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-
-</details>
 
 ## CREATE TABLE
 
@@ -381,18 +364,10 @@ Model defects: none.
 | [CREATE TABLE](https://sqlite.org/lang_createtable.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TEMP / TEMPORARY TABLE](https://sqlite.org/lang_createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE IF NOT EXISTS](https://sqlite.org/lang_createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE TABLE schema.table](https://sqlite.org/lang_createtable.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [CREATE TABLE schema.table](https://sqlite.org/lang_createtable.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TABLE … AS SELECT](https://sqlite.org/lang_createtable.html#createtabas) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Column definition without a type](https://sqlite.org/lang_createtable.html#tablecoldef) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Column definition with a type](https://sqlite.org/lang_createtable.html#tablecoldef) | covered | 1 / 1 | modelled | 1 / 1 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE TABLE schema.table: `CREATE TABLE main.mt(a);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- CREATE TABLE schema.table: `CREATE TABLE temp.tmt(a);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- CREATE TABLE schema.table: `CREATE TABLE aux.at(a);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-
-</details>
 
 <details><summary>Refused by design</summary>
 
@@ -479,7 +454,7 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … RENAME TO](https://sqlite.org/lang_altertable.html#altertabrename) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … RENAME TO](https://sqlite.org/lang_altertable.html#altertabrename) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … RENAME [COLUMN] … TO](https://sqlite.org/lang_altertable.html#altertabmvcol) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ADD [COLUMN]](https://sqlite.org/lang_altertable.html#altertabaddcol) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … DROP [COLUMN]](https://sqlite.org/lang_altertable.html#altertabdropcol) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -488,13 +463,6 @@ Model defects: none.
 | [ALTER TABLE … ALTER [COLUMN] … SET NOT NULL](https://sqlite.org/lang_altertable.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ALTER [COLUMN] … DROP NOT NULL](https://sqlite.org/lang_altertable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER TABLE … RENAME TO: `ALTER TABLE t RENAME TO t2;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- ALTER TABLE … RENAME TO: `ALTER TABLE aux.x RENAME TO x2;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-
-</details>
-
 ## Indexes, views and triggers
 
 | Form | Status | Parsed | Model | Modelled |
@@ -502,14 +470,14 @@ Model defects: none.
 | [CREATE INDEX](https://sqlite.org/lang_createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE UNIQUE INDEX](https://sqlite.org/lang_createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE INDEX IF NOT EXISTS](https://sqlite.org/lang_createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE INDEX schema.index](https://sqlite.org/lang_createindex.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE INDEX schema.index](https://sqlite.org/lang_createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Indexed column with COLLATE / ASC / DESC](https://sqlite.org/syntax/indexed-column.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Index on expressions](https://sqlite.org/expridx.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Partial index (WHERE)](https://sqlite.org/partialindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE VIEW](https://sqlite.org/lang_createview.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TEMP / TEMPORARY VIEW](https://sqlite.org/lang_createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE VIEW IF NOT EXISTS](https://sqlite.org/lang_createview.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE VIEW schema.view](https://sqlite.org/lang_createview.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE VIEW schema.view](https://sqlite.org/lang_createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE VIEW with a column list](https://sqlite.org/lang_createview.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TRIGGER](https://sqlite.org/lang_createtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TEMP / TEMPORARY TRIGGER](https://sqlite.org/lang_createtrigger.html#temptrig) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -532,15 +500,6 @@ Model defects: none.
 | [DROP TRIGGER](https://sqlite.org/lang_droptrigger.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [DROP TABLE](https://sqlite.org/lang_droptable.html) | covered | 3 / 3 | modelled | 3 / 3 |
 
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE INDEX schema.index: `CREATE INDEX main.t_c ON t(c);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- CREATE INDEX schema.index: `CREATE INDEX aux.x_a ON x(a);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- CREATE VIEW schema.view: `CREATE VIEW main.mv AS SELECT a FROM t;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- CREATE VIEW schema.view: `CREATE VIEW aux.av AS SELECT a FROM x;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-
-</details>
-
 <details><summary>Refused by design</summary>
 
 - CREATE VIEW IF NOT EXISTS: `CREATE VIEW IF NOT EXISTS w AS SELECT a FROM t;` — IgnoredIfNotExists: CREATE VIEW IF NOT EXISTS w: differs from the existing view and would be skipped
@@ -551,70 +510,26 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE VIRTUAL TABLE … USING module(arguments)](https://sqlite.org/lang_createvtab.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE VIRTUAL TABLE … USING module without arguments](https://sqlite.org/lang_createvtab.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE VIRTUAL TABLE IF NOT EXISTS](https://sqlite.org/lang_createvtab.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE VIRTUAL TABLE schema.table](https://sqlite.org/lang_createvtab.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [Module argument: key = value](https://sqlite.org/lang_createvtab.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [Module argument: double-quoted or string token sequence](https://sqlite.org/lang_createvtab.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [Module argument: column with type and options](https://sqlite.org/lang_createvtab.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [Module argument: nested parentheses](https://sqlite.org/lang_createvtab.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [Module argument: prefix operator token (+aux)](https://sqlite.org/rtree.html#auxiliary_columns) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [fts5](https://sqlite.org/fts5.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [fts5vocab](https://sqlite.org/fts5.html#the_fts5vocab_virtual_table_module) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [fts4](https://sqlite.org/fts3.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [fts3](https://sqlite.org/fts3.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [fts4aux](https://sqlite.org/fts3.html#fts4aux) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [fts3tokenize](https://sqlite.org/fts3.html#querying_tokenizers) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [rtree](https://sqlite.org/rtree.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [rtree_i32](https://sqlite.org/rtree.html#integer_valued_r_trees) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [geopoly](https://sqlite.org/geopoly.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [dbstat](https://sqlite.org/dbstat.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [Full-text MATCH on a table name](https://sqlite.org/fts5.html#full_text_query_syntax) | covered | 2 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not modelled yet</summary>
-
-- CREATE VIRTUAL TABLE … USING module(arguments): `CREATE VIRTUAL TABLE docs USING fts5(body);` — NotModelledYet: CREATE VIRTUAL TABLE main.docs USING fts5: virtual tables are not supported yet
-- CREATE VIRTUAL TABLE … USING module without arguments: `CREATE VIRTUAL TABLE stat USING dbstat;` — NotModelledYet: CREATE VIRTUAL TABLE main.stat USING dbstat: virtual tables are not supported yet
-- CREATE VIRTUAL TABLE IF NOT EXISTS: `CREATE VIRTUAL TABLE IF NOT EXISTS docs2 USING fts5(body);` — NotModelledYet: CREATE VIRTUAL TABLE main.docs2 USING fts5: virtual tables are not supported yet
-- Module argument: key = value: `CREATE VIRTUAL TABLE kv1 USING fts5(body, tokenize = 'porter ascii');` — NotModelledYet: CREATE VIRTUAL TABLE main.kv1 USING fts5: virtual tables are not supported yet
-- Module argument: key = value: `CREATE VIRTUAL TABLE kv2 USING fts5(body, prefix = 2, detail = none, columnsize = 0);` — NotModelledYet: CREATE VIRTUAL TABLE main.kv2 USING fts5: virtual tables are not supported yet
-- Module argument: key = value: `CREATE VIRTUAL TABLE kv3 USING fts4(body, tokenize=porter);` — NotModelledYet: CREATE VIRTUAL TABLE main.kv3 USING fts4: virtual tables are not supported yet
-- Module argument: double-quoted or string token sequence: `CREATE VIRTUAL TABLE ts1 USING fts5(body, tokenize = "unicode61 remove_diacritics 2");` — NotModelledYet: CREATE VIRTUAL TABLE main.ts1 USING fts5: virtual tables are not supported yet
-- Module argument: double-quoted or string token sequence: `CREATE VIRTUAL TABLE ts2 USING fts4(body, tokenize=unicode61 "tokenchars=.");` — NotModelledYet: CREATE VIRTUAL TABLE main.ts2 USING fts4: virtual tables are not supported yet
-- Module argument: double-quoted or string token sequence: `CREATE VIRTUAL TABLE ts3 USING fts5(body, content='');` — NotModelledYet: CREATE VIRTUAL TABLE main.ts3 USING fts5: virtual tables are not supported yet
-- Module argument: column with type and options: `CREATE VIRTUAL TABLE ca1 USING fts5(title, body UNINDEXED);` — NotModelledYet: CREATE VIRTUAL TABLE main.ca1 USING fts5: virtual tables are not supported yet
-- Module argument: column with type and options: `CREATE VIRTUAL TABLE ca2 USING fts4(title TEXT, body TEXT, notindexed=title);` — NotModelledYet: CREATE VIRTUAL TABLE main.ca2 USING fts4: virtual tables are not supported yet
-- Module argument: nested parentheses: `CREATE VIRTUAL TABLE np USING fts4(title VARCHAR(10), body DECIMAL(5, 2));` — NotModelledYet: CREATE VIRTUAL TABLE main.np USING fts4: virtual tables are not supported yet
-- Module argument: prefix operator token (+aux): `CREATE VIRTUAL TABLE rt_aux USING rtree(id, x0, x1, +label TEXT);` — NotModelledYet: CREATE VIRTUAL TABLE main.rt_aux USING rtree: virtual tables are not supported yet
-- fts5: `CREATE VIRTUAL TABLE f5 USING fts5(title, body);` — NotModelledYet: CREATE VIRTUAL TABLE main.f5 USING fts5: virtual tables are not supported yet
-- fts4: `CREATE VIRTUAL TABLE f4 USING fts4(title, body);` — NotModelledYet: CREATE VIRTUAL TABLE main.f4 USING fts4: virtual tables are not supported yet
-- fts3: `CREATE VIRTUAL TABLE f3 USING fts3(title, body);` — NotModelledYet: CREATE VIRTUAL TABLE main.f3 USING fts3: virtual tables are not supported yet
-- fts3: `CREATE VIRTUAL TABLE f3b USING fts3;` — NotModelledYet: CREATE VIRTUAL TABLE main.f3b USING fts3: virtual tables are not supported yet
-- fts3tokenize: `CREATE VIRTUAL TABLE tok USING fts3tokenize(simple);` — NotModelledYet: CREATE VIRTUAL TABLE main.tok USING fts3tokenize: virtual tables are not supported yet
-- fts3tokenize: `CREATE VIRTUAL TABLE tok2 USING fts3tokenize('porter');` — NotModelledYet: CREATE VIRTUAL TABLE main.tok2 USING fts3tokenize: virtual tables are not supported yet
-- rtree: `CREATE VIRTUAL TABLE rt1 USING rtree(id, minx, maxx);` — NotModelledYet: CREATE VIRTUAL TABLE main.rt1 USING rtree: virtual tables are not supported yet
-- rtree: `CREATE VIRTUAL TABLE rt2 USING rtree(id, minx, maxx, miny, maxy);` — NotModelledYet: CREATE VIRTUAL TABLE main.rt2 USING rtree: virtual tables are not supported yet
-- rtree_i32: `CREATE VIRTUAL TABLE rti USING rtree_i32(id, minx, maxx);` — NotModelledYet: CREATE VIRTUAL TABLE main.rti USING rtree_i32: virtual tables are not supported yet
-- geopoly: `CREATE VIRTUAL TABLE gp1 USING geopoly();` — NotModelledYet: CREATE VIRTUAL TABLE main.gp1 USING geopoly: virtual tables are not supported yet
-- geopoly: `CREATE VIRTUAL TABLE gp2 USING geopoly(label, kind);` — NotModelledYet: CREATE VIRTUAL TABLE main.gp2 USING geopoly: virtual tables are not supported yet
-- dbstat: `CREATE VIRTUAL TABLE stat2 USING dbstat(main);` — NotModelledYet: CREATE VIRTUAL TABLE main.stat2 USING dbstat: virtual tables are not supported yet
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE VIRTUAL TABLE schema.table: `CREATE VIRTUAL TABLE main.docs3 USING fts5(body);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- CREATE VIRTUAL TABLE schema.table: `CREATE VIRTUAL TABLE aux.docs4 USING fts5(body);` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- fts5vocab: `CREATE VIRTUAL TABLE f5v1 USING fts5vocab(f5, row);` — setup statement 1: CREATE VIRTUAL TABLE main.f5 USING fts5: virtual tables are not supported yet
-- fts5vocab: `CREATE VIRTUAL TABLE temp.f5v2 USING fts5vocab(main, f5, col);` — setup statement 1: CREATE VIRTUAL TABLE main.f5 USING fts5: virtual tables are not supported yet
-- fts5vocab: `CREATE VIRTUAL TABLE f5v3 USING fts5vocab('f5', 'instance');` — setup statement 1: CREATE VIRTUAL TABLE main.f5 USING fts5: virtual tables are not supported yet
-- fts4aux: `CREATE VIRTUAL TABLE f4a USING fts4aux(f4);` — setup statement 1: CREATE VIRTUAL TABLE main.f4 USING fts4: virtual tables are not supported yet
-- fts4aux: `CREATE VIRTUAL TABLE temp.f4b USING fts4aux(main, f4);` — setup statement 1: CREATE VIRTUAL TABLE main.f4 USING fts4: virtual tables are not supported yet
-- Full-text MATCH on a table name: `CREATE VIEW v AS SELECT title FROM f5 WHERE f5 MATCH 'word';` — setup statement 1: CREATE VIRTUAL TABLE main.f5 USING fts5: virtual tables are not supported yet
-- Full-text MATCH on a table name: `CREATE VIEW v AS SELECT title FROM f5('word');` — setup statement 1: CREATE VIRTUAL TABLE main.f5 USING fts5: virtual tables are not supported yet
-
-</details>
+| [CREATE VIRTUAL TABLE … USING module(arguments)](https://sqlite.org/lang_createvtab.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE VIRTUAL TABLE … USING module without arguments](https://sqlite.org/lang_createvtab.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE VIRTUAL TABLE IF NOT EXISTS](https://sqlite.org/lang_createvtab.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE VIRTUAL TABLE schema.table](https://sqlite.org/lang_createvtab.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Module argument: key = value](https://sqlite.org/lang_createvtab.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Module argument: double-quoted or string token sequence](https://sqlite.org/lang_createvtab.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Module argument: column with type and options](https://sqlite.org/lang_createvtab.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Module argument: nested parentheses](https://sqlite.org/lang_createvtab.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Module argument: prefix operator token (+aux)](https://sqlite.org/rtree.html#auxiliary_columns) | covered | 1 / 1 | modelled | 1 / 1 |
+| [fts5](https://sqlite.org/fts5.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [fts5vocab](https://sqlite.org/fts5.html#the_fts5vocab_virtual_table_module) | covered | 3 / 3 | modelled | 3 / 3 |
+| [fts4](https://sqlite.org/fts3.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [fts3](https://sqlite.org/fts3.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [fts4aux](https://sqlite.org/fts3.html#fts4aux) | covered | 2 / 2 | modelled | 2 / 2 |
+| [fts3tokenize](https://sqlite.org/fts3.html#querying_tokenizers) | covered | 2 / 2 | modelled | 2 / 2 |
+| [rtree](https://sqlite.org/rtree.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [rtree_i32](https://sqlite.org/rtree.html#integer_valued_r_trees) | covered | 1 / 1 | modelled | 1 / 1 |
+| [geopoly](https://sqlite.org/geopoly.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [dbstat](https://sqlite.org/dbstat.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Full-text MATCH on a table name](https://sqlite.org/fts5.html#full_text_query_syntax) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## Transactions
 
@@ -635,55 +550,30 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ATTACH [DATABASE]](https://sqlite.org/lang_attach.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [DETACH [DATABASE]](https://sqlite.org/lang_detach.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ATTACH [DATABASE]](https://sqlite.org/lang_attach.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [DETACH [DATABASE]](https://sqlite.org/lang_detach.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ANALYZE](https://sqlite.org/lang_analyze.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ANALYZE schema](https://sqlite.org/lang_analyze.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ANALYZE schema](https://sqlite.org/lang_analyze.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ANALYZE [schema.]table-or-index](https://sqlite.org/lang_analyze.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [REINDEX](https://sqlite.org/lang_reindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [REINDEX collation-name](https://sqlite.org/lang_reindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [REINDEX [schema.]table-or-index](https://sqlite.org/lang_reindex.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [REINDEX EXPRESSIONS](https://sqlite.org/lang_reindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [VACUUM](https://sqlite.org/lang_vacuum.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [VACUUM schema](https://sqlite.org/lang_vacuum.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [VACUUM schema](https://sqlite.org/lang_vacuum.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [VACUUM INTO](https://sqlite.org/lang_vacuum.html#vacuuminto) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes not modelled yet</summary>
-
-- ATTACH [DATABASE]: `ATTACH ':memory:' AS a1;` — NotModelledYet: ATTACH DATABASE … AS a1: attached databases are not supported yet
-- ATTACH [DATABASE]: `ATTACH DATABASE ':memory:' AS a2;` — NotModelledYet: ATTACH DATABASE … AS a2: attached databases are not supported yet
-- ATTACH [DATABASE]: `ATTACH ':mem' \|\| 'ory:' AS a3;` — NotModelledYet: ATTACH DATABASE … AS a3: attached databases are not supported yet
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- DETACH [DATABASE]: `DETACH aux;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- DETACH [DATABASE]: `DETACH DATABASE aux;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- ANALYZE schema: `ANALYZE main;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- ANALYZE schema: `ANALYZE aux;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- VACUUM schema: `VACUUM main;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-- VACUUM schema: `VACUUM aux;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-
-</details>
 
 ## PRAGMA statement
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [PRAGMA name](https://sqlite.org/pragma.html#syntax) | covered | 1 / 1 | modelled | 1 / 1 |
-| [PRAGMA schema.name](https://sqlite.org/pragma.html#syntax) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [PRAGMA schema.name](https://sqlite.org/pragma.html#syntax) | covered | 1 / 1 | modelled | 1 / 1 |
 | [PRAGMA name = value](https://sqlite.org/pragma.html#syntax) | covered | 1 / 1 | modelled | 1 / 1 |
 | [PRAGMA name(value)](https://sqlite.org/pragma.html#syntax) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Pragma value: signed number](https://sqlite.org/syntax/pragma-value.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Pragma value: name or keyword](https://sqlite.org/syntax/pragma-value.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [Pragma value: string literal](https://sqlite.org/syntax/pragma-value.html) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- PRAGMA schema.name: `PRAGMA aux.user_version;` — setup statement 4: ATTACH DATABASE … AS aux: attached databases are not supported yet
-
-</details>
 
 ## Pragmas
 

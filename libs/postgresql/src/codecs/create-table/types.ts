@@ -1,5 +1,6 @@
 import type { IndexTerm } from "../create-index.ts";
 import type { Expression } from "../expression/types.ts";
+import type { CreateOption } from "../options.ts";
 import type { Query, SortOperator } from "../query/types.ts";
 import type { SerialTypeName, TypeName } from "../type-name.ts";
 
@@ -150,6 +151,8 @@ export interface ColumnDefinition {
   readonly compression?: string;
   readonly constraints: readonly ColumnConstraint[];
   readonly name: string;
+  /** `OPTIONS (…)` of a column of a foreign table (ADR 0073 Decision 9.1), after `COMPRESSION`. */
+  readonly options?: readonly CreateOption[];
   readonly storage?: string;
   readonly type: SerialTypeName | TypeName;
 }

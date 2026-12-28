@@ -2,16 +2,19 @@
 // when a committed report differs. SQLite probes run on node:sqlite on every run. `--native` runs the
 // registered server catalogs and records each catalog digest in catalogs/<dialect>/native.json.
 // `--dialect` restricts only that native run; `--output` overrides the report directory (used by tests).
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { Worker } from "node:worker_threads";
 
 import { mysqlCatalog } from "../catalogs/mysql/index.ts";
 import { postgresqlCatalog } from "../catalogs/postgresql/index.ts";
 import { sqliteCatalog } from "../catalogs/sqlite/index.ts";
 import { analyzeCatalog } from "./analyze.ts";
+import type { SectionResult } from "./analyze.ts";
 import type { Catalog } from "./catalog.ts";
-import { catalogProblems } from "./catalog.ts";
+import { catalogProblems, splitSections } from "./catalog.ts";
 import {
   digest,
   nativeRecordPath,
@@ -20,8 +23,9 @@ import {
   selectNativeCatalogs,
 } from "./native-record.ts";
 import type { NativeRecord, ServerDialect } from "./native-record.ts";
+import type { PostgresqlWorkerData } from "./postgresql-worker.ts";
 import { renderReport } from "./render.ts";
-import { sqliteFailures } from "./sqlite-native.ts";
+import type { SqliteWorkerData, SqliteWorkerMessage } from "./sqlite-worker.ts";
 
 const command = "pnpm coverage:syntax";
 const defaultOutput = resolve(import.meta.dirname, "../../../docs/syntax-coverage");
@@ -42,6 +46,13 @@ const loaders: Readonly<Record<ServerDialect, () => Promise<{ embeddedCheck: Emb
 };
 
 const engineName = (dialect: ServerDialect) => (dialect === "mysql" ? "MySQL" : "PostgreSQL");
+
+const sentenceOf = (catalog: Catalog) =>
+  nativeSentence(
+    catalog,
+    catalog.dialect === "sqlite" ? undefined : readNativeRecord(catalog.dialect),
+    command,
+  );
 
 const fail = (lines: readonly string[]): never => {
   process.stderr.write(`${lines.join("\n")}\n`);
@@ -79,23 +90,78 @@ const { values } = parseArgs({
   },
 });
 
-const catalogs = [sqliteCatalog, postgresqlCatalog, mysqlCatalog];
-const nativeCatalogs = [postgresqlCatalog, mysqlCatalog];
 const problems = [sqliteCatalog, postgresqlCatalog, mysqlCatalog].flatMap((catalog) =>
   catalogProblems(catalog).map((problem) => `${catalog.dialect}: ${problem}`),
 );
 if (problems.length > 0) {
   fail(["The probe catalogs have mistakes:", ...problems]);
 }
-const invalid = sqliteFailures(sqliteCatalog);
-if (invalid.length > 0) {
-  fail([`${invalid.length} SQLite probes fail the check on node:sqlite:`, ...invalid]);
-}
+
+/** Starts the worker `file` and resolves to the one message it posts; a failed worker rejects. */
+const startWorker = async <Message>(
+  file: string,
+  name: string,
+  workerData: unknown,
+): Promise<Message> => {
+  const worker = new Worker(new URL(file, import.meta.url), { workerData });
+  // Both reject on the worker's `error`; a message is always delivered before `exit`.
+  const [message] = (await Promise.race([
+    once(worker, "message"),
+    once(worker, "exit").then(() => []),
+  ])) as [Message?];
+  return message ?? fail([`The ${name} worker exited without a result`]);
+};
+
+// The SQLite half runs in a worker, beside the PostgreSQL half.
+const startSqlite = async (): Promise<string> => {
+  const workerData: SqliteWorkerData = {
+    command,
+    nativeSentence: sentenceOf(sqliteCatalog),
+  };
+  const message = await startWorker<SqliteWorkerMessage>(
+    "./sqlite-worker.ts",
+    "SQLite",
+    workerData,
+  );
+  return "failures" in message
+    ? fail([
+        `${message.failures.length} SQLite probes fail the check on node:sqlite:`,
+        ...message.failures,
+      ])
+    : message.text;
+};
+
+/** Threads that share the PostgreSQL analysis: this one and `postgresqlParts - 1` workers. */
+const postgresqlParts = 2;
+
+const analyzePostgresql = async (): Promise<SectionResult[]> => {
+  const parts = splitSections(postgresqlCatalog.sections, postgresqlParts);
+  // This thread takes the last part, the slowest one: its modules are loaded, while a worker first
+  // loads its own. Workers start before this thread's analysis, which is synchronous.
+  const workers = parts.slice(0, -1).map((_, part) => {
+    const workerData: PostgresqlWorkerData = { part, parts: postgresqlParts };
+    return startWorker<SectionResult[]>("./postgresql-worker.ts", "PostgreSQL", workerData);
+  });
+  const own = analyzeCatalog({ ...postgresqlCatalog, sections: parts.at(-1)! });
+  return [...(await Promise.all(workers)), own].flat();
+};
+
+const renderPostgresql = async () => {
+  const results = await analyzePostgresql();
+  return renderReport(postgresqlCatalog, results, sentenceOf(postgresqlCatalog), command);
+};
+
+const renderMysql = () =>
+  renderReport(mysqlCatalog, analyzeCatalog(mysqlCatalog), sentenceOf(mysqlCatalog), command);
+
+const sqlite = startSqlite();
 if (values.native) {
+  // A SQLite failure stops the run before the native check, whose record the sentence reads.
+  await sqlite;
   if (values.check) {
     fail(["--check reads the recorded native check; it cannot be combined with --native"]);
   }
-  const selection = selectNativeCatalogs(nativeCatalogs, values.dialect);
+  const selection = selectNativeCatalogs([postgresqlCatalog, mysqlCatalog], values.dialect);
   const selected = "error" in selection ? fail([selection.error]) : selection.catalogs;
   for (const catalog of selected) {
     await runNative(catalog);
@@ -103,17 +169,16 @@ if (values.native) {
 } else if (values.dialect !== undefined) {
   fail(["--dialect requires --native"]);
 }
+const postgresqlText = await renderPostgresql();
+const reports = [
+  { dialect: sqliteCatalog.dialect, text: await sqlite },
+  { dialect: postgresqlCatalog.dialect, text: postgresqlText },
+  { dialect: mysqlCatalog.dialect, text: renderMysql() },
+];
 
 const stale: string[] = [];
-for (const catalog of catalogs) {
-  const record = catalog.dialect === "sqlite" ? undefined : readNativeRecord(catalog.dialect);
-  const text = renderReport(
-    catalog,
-    analyzeCatalog(catalog),
-    nativeSentence(catalog, record, command),
-    command,
-  );
-  const path = join(values.output, `${catalog.dialect}.md`);
+for (const { dialect, text } of reports) {
+  const path = join(values.output, `${dialect}.md`);
   if (values.check) {
     if (!existsSync(path) || readFileSync(path, "utf8") !== text) {
       stale.push(`${relative(process.cwd(), path)} is stale; run \`${command}\``);

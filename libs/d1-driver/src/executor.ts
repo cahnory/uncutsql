@@ -20,7 +20,12 @@ import type {
   MigrationSource,
 } from "@uncutsql/core";
 import { lowercaseAscii } from "@uncutsql/core/utils";
-import { schema, toDatabaseSchema } from "@uncutsql/sqlite";
+import {
+  createdShadowTables,
+  reservedShadowNames,
+  schema,
+  toDatabaseSchema,
+} from "@uncutsql/sqlite";
 
 import { D1ExecutionError, describeCause } from "./error.ts";
 import { remoteTransport, unknownOutcome } from "./remote.ts";
@@ -43,8 +48,11 @@ const guardDdl = `CREATE TABLE ${guardTable} (tip INTEGER CONSTRAINT ${tipConstr
 
 const fail = (message: string) => Effect.fail(new D1ExecutionError({ message }));
 
-/** The `main` objects of `sqlite_schema`, without `sqlite_…` and `_cf_…` (D1-11). */
-const schemaQuery = String.raw`SELECT type, name, tbl_name, sql FROM main.sqlite_schema WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\' AND name NOT LIKE '\_cf\_%' ESCAPE '\' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 WHEN 'index' THEN 2 ELSE 3 END, name`;
+/**
+ * The `main` objects of `sqlite_schema`, without `sqlite_…` and `_cf_…` (D1-11). A virtual table is
+ * a table without a root page; they come after the ordinary tables, in creation order.
+ */
+const schemaQuery = String.raw`SELECT type, name, tbl_name, sql, type = 'table' AND rootpage = 0 AS virtual FROM main.sqlite_schema WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\' AND name NOT LIKE '\_cf\_%' ESCAPE '\' ORDER BY CASE type WHEN 'table' THEN iif(rootpage = 0, 1, 0) WHEN 'view' THEN 2 WHEN 'index' THEN 3 ELSE 4 END, iif(type = 'table' AND rootpage = 0, rowid, 0), name`;
 const columnsQuery = `SELECT name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo('${historyName}')`;
 const historyQuery = (limit: number) =>
   `SELECT id, sha256, dialect, format_version, database_json FROM ${historyTable} ORDER BY id DESC LIMIT ${limit}`;
@@ -68,7 +76,18 @@ interface LiveState {
 const sameName = (name: unknown, expected: string) =>
   typeof name === "string" && lowercaseAscii(name) === expected;
 
-/** Decodes `sqlite_schema` rows into the model, with SQLite's grammar. */
+/** The statements of `sqlite_schema` rows, read with SQLite's grammar. */
+const decodeStatements = (objects: readonly Row[]) =>
+  schema
+    .decode(objects.map((object) => String(object.sql)).join(";\n"))
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new D1ExecutionError({ message: `Unsupported live schema syntax: ${error.message}` }),
+      ),
+    );
+
+/** Decodes `sqlite_schema` rows into the model. */
 const decodeObjects = (objects: readonly Row[]) =>
   Effect.gen(function* () {
     const unsupported = objects.find(
@@ -79,17 +98,45 @@ const decodeObjects = (objects: readonly Row[]) =>
         `Unsupported live schema object ${String(unsupported.type)} ${JSON.stringify(unsupported.name)}`,
       );
     }
-    const ast = yield* schema
-      .decode(objects.map((object) => String(object.sql)).join(";\n"))
-      .pipe(
-        Effect.mapError(
-          (error) =>
-            new D1ExecutionError({ message: `Unsupported live schema syntax: ${error.message}` }),
-        ),
-      );
-    return yield* toDatabaseSchema(ast).pipe(
+    return yield* toDatabaseSchema(yield* decodeStatements(objects)).pipe(
       Effect.mapError((error) => new D1ExecutionError({ message: error.message })),
     );
+  });
+
+/**
+ * The rows without the shadow tables that SQLite created with the virtual tables (ADR 0077 Decision
+ * 11.2), told from the rows alone. The virtual tables are read without the ordinary tables that hold
+ * a name their module reserves; of those, only the ones the module created are left out, so a user's
+ * table may hold a reserved name. Without a virtual table, nothing is read.
+ */
+const withoutShadows = (rows: readonly Row[]) =>
+  Effect.gen(function* () {
+    const virtual = rows.filter((row) => row.virtual === 1);
+    if (!virtual.length) {
+      return rows;
+    }
+    const reserved = new Set(
+      (yield* decodeStatements(virtual)).flatMap((statement) =>
+        statement._tag === "CreateVirtualTable"
+          ? reservedShadowNames({
+              identity: { catalog: "main", name: lowercaseAscii(statement.name) },
+              module: lowercaseAscii(statement.module),
+            })
+          : [],
+      ),
+    );
+    const ordinary = (row: Row) => row.type === "table" && row.virtual !== 1;
+    const { virtualTables = [] } = yield* decodeObjects(
+      rows.filter(
+        (row) =>
+          row.type === "table" &&
+          !(ordinary(row) && reserved.has(lowercaseAscii(String(row.name)))),
+      ),
+    );
+    const created = new Set(
+      virtualTables.flatMap((table) => createdShadowTables(table).map((item) => item.name)),
+    );
+    return rows.filter((row) => !(ordinary(row) && created.has(lowercaseAscii(String(row.name)))));
   });
 
 const historyColumns = ["id", "sha256", "dialect", "format_version", "database_json", "applied_at"];
@@ -168,7 +215,7 @@ const readState = (transport: D1Transport, down: boolean) =>
         );
       }
     }
-    objects = objects.filter((row) => !sameName(row.name, historyName));
+    objects = yield* withoutShadows(objects.filter((row) => !sameName(row.name, historyName)));
     const empty: DatabaseSchema = { tables: [] };
     let snapshot = empty;
     let previous = empty;
@@ -210,7 +257,7 @@ const replay = (objects: readonly Row[], statements: readonly string[], id: numb
         database.close();
       }
     },
-  }).pipe(Effect.flatMap(decodeObjects));
+  }).pipe(Effect.flatMap(withoutShadows), Effect.flatMap(decodeObjects));
 
 /** The objects a schema difference concerns. */
 const changedObjects = (changes: DatabaseDiff["changes"]): string => {
@@ -323,8 +370,8 @@ const replayPrefix = (prefix: readonly MigrationSource[]) =>
           return yield* fail("Invalid migration IDs, SQL or checksums");
         }
         const snapshots: { migration: MigrationSource; schema: DatabaseSchema }[] = [];
+        let current: readonly Row[] = [];
         for (const migration of prefix) {
-          const current = scratch.prepare(schemaQuery).all() as Row[];
           const statements = yield* splitScript(
             migration.sql,
             current.map((object) => String(object.sql)),
@@ -345,8 +392,10 @@ const replayPrefix = (prefix: readonly MigrationSource[]) =>
           if (yield* replayed(() => scratch.prepare("PRAGMA foreign_key_check").get())) {
             return yield* fail(`Replay migration ${migration.id}: foreign-key violation`);
           }
-          const objects = yield* replayed(() => scratch.prepare(schemaQuery).all() as Row[]);
-          snapshots.push({ migration, schema: yield* decodeObjects(objects) });
+          current = yield* withoutShadows(
+            yield* replayed(() => scratch.prepare(schemaQuery).all() as Row[]),
+          );
+          snapshots.push({ migration, schema: yield* decodeObjects(current) });
         }
         return snapshots;
       }),
@@ -388,7 +437,12 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
   ): Effect.Effect<ExecutionResult, D1ExecutionError | V, RV> =>
     Effect.gen(function* () {
       if (
-        [...desired.tables, ...(desired.views ?? []), ...(desired.triggers ?? [])].some(
+        [
+          ...desired.tables,
+          ...(desired.virtualTables ?? []),
+          ...(desired.views ?? []),
+          ...(desired.triggers ?? []),
+        ].some(
           (object) =>
             object.identity.catalog !== "main" ||
             object.identity.schema !== undefined ||
@@ -417,7 +471,12 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
                 "Database checkpoint is not a matching prefix of the supplied migrations",
               );
             }
-            if (state.lastId === 0 && (state.live.tables.length || state.live.views?.length)) {
+            if (
+              state.lastId === 0 &&
+              (state.live.tables.length ||
+                state.live.virtualTables?.length ||
+                state.live.views?.length)
+            ) {
               return yield* fail(
                 "Refusing to adopt a nonempty database without applied migration history. Use adopt <database> <migration-number> to verify and initialize its history.",
               );
@@ -517,7 +576,8 @@ export const makeExecutor = (open: OpenTarget): MigrationExecutor<D1ExecutionErr
           ) {
             return yield* fail("Database already contains migration history or a reserved object");
           }
-          yield* verify(yield* decodeObjects(objects), tip.schema);
+          // The guard and the reserved names compare every row; the model leaves out the shadows.
+          yield* verify(yield* decodeObjects(yield* withoutShadows(objects)), tip.schema);
           // Without `IF NOT EXISTS`, the history's creation also fails if another run created it.
           yield* transport
             .batch([

@@ -78,6 +78,8 @@ export interface PostgresNames {
   readonly columnId: Codec<string>;
   /** `ColLabel`: labels after AS. Any keyword bare. */
   readonly columnLabel: Codec<string>;
+  /** `IDENT`: a quoted name or a word that is no keyword. */
+  readonly identifier: Codec<string>;
   /** `type_function_name`: function names. Bare unreserved or type/function-name keywords. */
   readonly typeFunctionName: Codec<string>;
 }
@@ -101,11 +103,12 @@ const name = (excluded: ReadonlySet<string>, quoted: ReadonlySet<string>): Codec
  * safe and not a reserved, column-name or type/function-name keyword.
  */
 export const postgresNames = (lexicon: PostgresLexicon): PostgresNames => {
-  const { columnName, reserved, typeFunctionName } = copyLexicon(lexicon);
+  const { columnName, reserved, typeFunctionName, unreserved } = copyLexicon(lexicon);
   const quoted = quotedOnEncode({ columnName, reserved, typeFunctionName, unreserved: new Set() });
   return Object.freeze({
     columnId: name(union(reserved, typeFunctionName), quoted),
     columnLabel: name(new Set(), quoted),
+    identifier: name(union(reserved, typeFunctionName, columnName, unreserved), quoted),
     typeFunctionName: name(union(reserved, columnName), quoted),
   });
 };

@@ -19,7 +19,9 @@ const prints = (sql: string): string[] => {
     );
   }
   const found: DataStatementUse[] = [];
-  const run = Effect.flatMap(dialect.parse(`${structure}${sql}`), (ast) =>
+  // LOCK TABLE runs only inside a transaction block.
+  const block = /^lock\b/i.test(sql) ? "BEGIN;\n" : "";
+  const run = Effect.flatMap(dialect.parse(`${structure}${block}${sql}`), (ast) =>
     dialect.toDatabaseSchema(ast, "after", { onDataStatement: (u) => found.push(u) }),
   );
   Effect.runSync(run);

@@ -1,5 +1,39 @@
 # @uncutsql/duckdb
 
+## 0.8.1
+
+### Patch Changes
+
+- 2dc007d: `fromDatabaseSchema` and lowering refuse the core lists that DuckDB does not model, privileges and default privileges, with `EncodeError`.
+- Updated dependencies [2dc007d]
+  - @uncutsql/core@0.21.0
+
+## 0.8.0
+
+### Minor Changes
+
+- cee34b4: **Breaking:** `fromDatabaseSchema` and lowering refuse the core lists that DuckDB does not model, operators, operator families, casts, conversions, languages, transforms, access methods, text search objects, foreign data, publications, subscriptions and security labels, with `UnsupportedOperator`, `UnsupportedOperatorFamily`, `UnsupportedCast`, `UnsupportedConversion`, `UnsupportedLanguage`, `UnsupportedTransform`, `UnsupportedAccessMethod`, `UnsupportedTextSearch`, `UnsupportedForeignData`, `UnsupportedPublication`, `UnsupportedSubscription` and `UnsupportedSecurityLabel`. Externals of the new kinds (`publications`, `foreignData`) are refused with `UnsupportedExternal`, and `publicationMembers` with `UnsupportedPublication`.
+
+  Breaking: `MigrationDiagnosticCode` gains those codes. Breaking for exhaustive consumers.
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+  - @uncutsql/core@0.20.0
+
+## 0.7.0
+
+### Minor Changes
+
+- 5311ad9: **Breaking:** `fromDatabaseSchema` and lowering refuse the core lists that DuckDB does not model, rules, policies, event triggers and statistics, with `UnsupportedRule`, `UnsupportedPolicy`, `UnsupportedEventTrigger` and `UnsupportedStatistics`.
+
+  Breaking: `MigrationDiagnosticCode` gains those four codes. Breaking for exhaustive consumers.
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+  - @uncutsql/core@0.19.0
+
 ## 0.6.2
 
 ### Patch Changes

@@ -134,7 +134,7 @@ test("CLI check reports a statement not supported yet with its file, and no othe
 
   f.put(
     "schema/b.uncut.sql",
-    "CREATE TABLE b (id integer);\nCREATE VIRTUAL TABLE x USING fts5(a);\n",
+    "CREATE TABLE b (id integer);\nCREATE TABLE x AS SELECT rowid FROM b;\n",
   );
   const result = f.run(["check"]);
   assert.equal(result.status, 1);
@@ -142,9 +142,12 @@ test("CLI check reports a statement not supported yet with its file, and no othe
   assert.match(result.stderr, /schema\/b\.uncut\.sql: statement 2: .*not supported yet/);
   assert.doesNotMatch(result.stderr, /missing/);
 
-  const stdin = f.run(["check", "-"], "CREATE VIRTUAL TABLE x USING fts5(a);");
+  const stdin = f.run(
+    ["check", "-"],
+    "CREATE TABLE b (id integer);\nCREATE TABLE x AS SELECT rowid FROM b;",
+  );
   assert.equal(stdin.status, 1);
-  assert.match(stdin.stderr, /<stdin>: statement 1: .*not supported yet/);
+  assert.match(stdin.stderr, /<stdin>: statement 2: .*not supported yet/);
 });
 
 test("CLI flags override config and explicit config resolves relative module paths from its directory", () => {

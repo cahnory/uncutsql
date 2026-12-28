@@ -24,10 +24,12 @@ import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.t
 import type { DataType, EnumDataType } from "../model/data-type.ts";
 import { renameReferences } from "../model/enum-renames.ts";
 import type { TypeTarget } from "../model/enum-renames.ts";
+import { isForeignTable } from "../model/foreign-tables.ts";
 import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
 import { attributesOf } from "../model/types.ts";
 import {
+  declaredAssignment,
   enumRetype,
   involvesExtensionType,
   keepsEveryValue,
@@ -457,18 +459,26 @@ export const typeConversion = ({
   const enumConversion = enumRetype(source, target);
   const assignment =
     generation(before.column) !== undefined || generation(after.column) !== undefined;
+  // A declared assignment or implicit cast converts through its own function (ADR 0073 Decision 5.3).
+  const viaCast = declaredAssignment(source, target, after.schema.casts);
   if (
     schemaValueEqual(currentSource, target) ||
-    (isEnumDataType(source) || isEnumDataType(target)
-      ? enumConversion === undefined || assignment
-      : !migrationCastable(source, target) ||
-        (involvesExtensionType(source, target) && !isPgvector(target))) ||
+    (viaCast
+      ? false
+      : isEnumDataType(source) || isEnumDataType(target)
+        ? enumConversion === undefined || assignment
+        : !migrationCastable(source, target) ||
+          (involvesExtensionType(source, target) && !isPgvector(target))) ||
     generatedReaders(before.table, before.column.name).length !== 0
   ) {
     return undefined;
   }
   if (generation(after.column)?.properties.storage === "VIRTUAL") {
     return { assignment: true, classification: "lossless" };
+  }
+  if (viaCast) {
+    // The function may fail on and alter any value, and the dialect cannot state when: the fit check asks.
+    return { assignment: true, classification: "both" };
   }
   if (isPgvector(target)) {
     return vectorConversion(source, target, assignment);
@@ -1657,6 +1667,7 @@ export const typeChange: TypeChangeSupport = {
           : typeLabel(typeOf(after.column)),
     };
   },
+  holdsNoData: isForeignTable,
   typeAttributes: (type) =>
     type.kind === "composite" ? attributesOf(type).map((item) => item.name) : undefined,
   usesType: (column, type, schema) =>

@@ -20,13 +20,14 @@ import { baseStatement } from "./base-types.ts";
 import { rangeCollationKey } from "./collation-keys.ts";
 import { columnTypeMessage, fromDataType, isCompositeDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { relationIdentity } from "./identity.ts";
+import { memberOfKey, relationIdentity } from "./identity.ts";
 import {
   canonicalKey,
   constructorKey,
   multirangeIdentity,
   multirangeKey,
   opclassKey,
+  opclassSchemaKey,
   subtypeDiffKey,
   subtypeKey,
 } from "./range-types.ts";
@@ -267,10 +268,12 @@ const rangeStatement = (
     const known = [
       subtypeKey,
       opclassKey,
+      opclassSchemaKey,
       rangeCollationKey,
       canonicalKey,
       subtypeDiffKey,
       multirangeKey,
+      memberOfKey,
     ];
     const malformed = () => refuse(`Range type ${label(type.identity)} has a malformed definition`);
     if (type.definition[constructorKey] !== undefined) {
@@ -325,7 +328,16 @@ const rangeStatement = (
         : {}),
       subtype: subtype.success,
       ...(subtypeDiff === undefined ? {} : { subtypeDiff }),
-      ...(typeof opclass === "string" ? { subtypeOpclass: { name: opclass } } : {}),
+      ...(typeof opclass === "string"
+        ? {
+            subtypeOpclass: {
+              name: opclass,
+              ...(typeof type.definition[opclassSchemaKey] === "string"
+                ? { schema: type.definition[opclassSchemaKey] }
+                : {}),
+            },
+          }
+        : {}),
       ...target,
     };
   });
@@ -366,13 +378,16 @@ export const createTypeStatements = (
       }
       const target = { name: item.name, schema: identity["schema"] };
       if (item.kind === "shell") {
-        if (Object.keys(item.definition).length > 0) {
+        if (Object.keys(item.definition).some((key) => key !== memberOfKey)) {
           return yield* refuse(`Shell type ${label(item.identity)} has a definition`);
         }
         statements.push({ _tag: "CreateShellType", ...target });
       } else if (item.kind === "composite") {
         const attributes = item.definition[attributesKey];
-        if (!Array.isArray(attributes) || Object.keys(item.definition).length !== 1) {
+        if (
+          !Array.isArray(attributes) ||
+          Object.keys(item.definition).filter((key) => key !== memberOfKey).length !== 1
+        ) {
           return yield* refuse(`Composite type ${label(item.identity)} has a malformed definition`);
         }
         statements.push({

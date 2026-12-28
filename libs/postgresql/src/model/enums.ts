@@ -29,6 +29,7 @@ import {
   relationIdentity,
 } from "./identity.ts";
 import { rangeOfMultirange } from "./range-types.ts";
+import { schemaName } from "./schema-elements.ts";
 
 /** A problem of an enum declaration or reference; `code` is the diagnostic code. */
 export interface EnumProblem {
@@ -116,7 +117,12 @@ export const enumScope = (
   const namespaces = new Set<string>(predefinedNamespaces);
   for (const statement of statements) {
     if (statement._tag === "CreateSchema") {
-      namespaces.add(statement.name);
+      const name = schemaName(statement);
+      if (name !== undefined) {
+        namespaces.add(name);
+      }
+    } else if (statement._tag === "AlterSchemaRename") {
+      namespaces.add(statement.target);
     } else if (
       statement._tag === "CreateEnumType" ||
       statement._tag === "CreateBaseType" ||
@@ -167,7 +173,18 @@ export const resolveUserTypes = <T>(
   onExternal?: (item: DatabaseEnum) => void,
 ): { readonly problems: readonly EnumProblem[]; readonly statement: T } => {
   const found = new Map<string, EnumProblem>();
-  const onShell = (statement as { readonly _tag?: string })._tag === "DeclareExternalFunction";
+  // A function of another language than SQL may name a shell type (PostgreSQL 18 `compute_return_type`
+  // and `interpret_function_parameter_list` only notice it); SQL functions refuse it.
+  const written = statement as {
+    readonly _tag?: string;
+    readonly options?: readonly { readonly _tag: string; readonly name?: string }[];
+  };
+  const onShell =
+    written._tag === "DeclareExternalFunction" ||
+    (written._tag === "CreateFunction" &&
+      (written.options ?? []).some(
+        (option) => option._tag === "Language" && option.name !== "sql",
+      ));
   const undefinedType = (message: string, column: string | undefined) => {
     found.set(JSON.stringify([message, column ?? null]), {
       code: "UndeclaredType",

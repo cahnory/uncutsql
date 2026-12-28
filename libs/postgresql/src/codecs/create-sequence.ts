@@ -13,7 +13,6 @@ import {
   need,
   phrase,
   reader,
-  rejectForms,
   sequenceOptionGroup,
   take,
 } from "./create-table/clauses.ts";
@@ -46,15 +45,20 @@ export interface SequenceOwnedBy {
 /** An option of `CREATE SEQUENCE`: the identity options, `AS` and `OWNED BY`. */
 export type CreateSequenceOption = SequenceAs | SequenceOption | SequenceOwnedBy;
 
+/** `TEMP`, `LOCAL TEMP` and `GLOBAL TEMP` are `TEMPORARY`. */
+export type SequencePersistence = "TEMPORARY" | "UNLOGGED";
+
 /**
- * `CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]` (ADR 0022 Decision 2). The options
- * keep their written order.
+ * `CREATE [TEMPORARY | UNLOGGED] SEQUENCE [IF NOT EXISTS] [schema.]name [option …]` (ADR 0022
+ * Decision 2, ADR 0061 Decision 6.3). The options keep their written order.
  */
 export interface CreateSequence {
   readonly _tag: "CreateSequence";
   readonly ifNotExists: boolean;
   readonly name: string;
   readonly options: readonly CreateSequenceOption[];
+  /** Absent for a permanent, logged sequence. */
+  readonly persistence?: SequencePersistence;
   readonly schema?: string;
 }
 
@@ -73,12 +77,33 @@ const words = {
   sequence: keyword("SEQUENCE"),
 };
 
-/** Forms between CREATE and SEQUENCE, outside the subset. */
-const rejectedPersistence: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("TEMPORARY"), "TEMPORARY"],
-  [keyword("TEMP"), "TEMPORARY"],
-  [keyword("UNLOGGED"), "UNLOGGED"],
-];
+const persistenceWords = {
+  global: keyword("GLOBAL"),
+  local: keyword("LOCAL"),
+  temp: keyword("TEMP"),
+  temporary: keyword("TEMPORARY"),
+  unlogged: keyword("UNLOGGED"),
+};
+
+/** `[LOCAL | GLOBAL] TEMP | TEMPORARY` or `UNLOGGED`, between CREATE and SEQUENCE (PostgreSQL's OptTemp). */
+const decodePersistence = (
+  state: Reader,
+): Effect.Effect<SequencePersistence | undefined, ParseError> =>
+  Effect.gen(function* () {
+    if ((yield* take(state, persistenceWords.unlogged)) !== undefined) {
+      return "UNLOGGED" as const;
+    }
+    const scoped =
+      (yield* take(state, persistenceWords.local)) !== undefined ||
+      (yield* take(state, persistenceWords.global)) !== undefined;
+    if (
+      (yield* take(state, persistenceWords.temporary)) !== undefined ||
+      (yield* take(state, persistenceWords.temp)) !== undefined
+    ) {
+      return "TEMPORARY" as const;
+    }
+    return scoped ? yield* rejectAt(state.cursor, "TEMPORARY or TEMP") : undefined;
+  });
 
 /** Options PostgreSQL rejects or that change nothing in a declaration. */
 const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
@@ -92,7 +117,7 @@ const optionGroup = (option: CreateSequenceOption): OptionGroup | "as" | "owner"
   option._tag === "As" ? "as" : option._tag === "OwnedBy" ? "owner" : sequenceOptionGroup(option);
 
 /** Reads the target of `OWNED BY`: `NONE` or `[schema.]table.column`. Shared with `ALTER SEQUENCE`. */
-export const decodeSequenceOwner = (
+const decodeSequenceOwner = (
   names: PostgresNames,
   state: Reader,
 ): Effect.Effect<SequenceOwnedBy["owner"], ParseError> =>
@@ -116,6 +141,22 @@ export const decodeSequenceOwner = (
       : { column: third, schema: first, table: second };
   });
 
+/** Reads `AS type` or `OWNED BY …`, or `undefined` when neither starts here. Shared with `ALTER SEQUENCE`. */
+export const decodeAsOrOwnedBy = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  state: Reader,
+): Effect.Effect<SequenceAs | SequenceOwnedBy | undefined, ParseError> =>
+  Effect.gen(function* () {
+    if ((yield* take(state, words.as)) !== undefined) {
+      return { _tag: "As" as const, type: yield* need(state, typeName) };
+    }
+    if ((yield* take(state, words.ownedBy)) !== undefined) {
+      return { _tag: "OwnedBy" as const, owner: yield* decodeSequenceOwner(names, state) };
+    }
+    return undefined;
+  });
+
 /** Writes `[schema.]table.column`. */
 export const encodeSequenceOwner = (
   names: PostgresNames,
@@ -136,18 +177,14 @@ export const createSequenceRule = ({
   names,
   typeName,
 }: CreateSequenceRules): Codec<CreateSequence> => {
-  const decodeOwner = (state: Reader) => decodeSequenceOwner(names, state);
   const decodeOption = (
     state: Reader,
   ): Effect.Effect<CreateSequenceOption | undefined, ParseError> =>
     Effect.gen(function* () {
-      if ((yield* take(state, words.as)) !== undefined) {
-        return { _tag: "As" as const, type: yield* need(state, typeName) };
-      }
-      if ((yield* take(state, words.ownedBy)) !== undefined) {
-        return { _tag: "OwnedBy" as const, owner: yield* decodeOwner(state) };
-      }
-      return yield* decodeSequenceOption(state, rejectedOptions);
+      return (
+        (yield* decodeAsOrOwnedBy(names, typeName, state)) ??
+        (yield* decodeSequenceOption(state, rejectedOptions))
+      );
     });
   const encodeOption = (option: CreateSequenceOption): Effect.Effect<string, EncodeError> =>
     Effect.gen(function* () {
@@ -171,7 +208,7 @@ export const createSequenceRule = ({
           if ((yield* take(state, words.create)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE SEQUENCE"));
           }
-          yield* rejectForms(state, rejectedPersistence);
+          const persistence = yield* decodePersistence(state);
           if ((yield* take(state, words.sequence)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE SEQUENCE"));
           }
@@ -200,6 +237,7 @@ export const createSequenceRule = ({
             ifNotExists,
             name,
             options,
+            ...(persistence === undefined ? {} : { persistence }),
             ...(schema === undefined ? {} : { schema }),
           });
         }),
@@ -214,8 +252,16 @@ export const createSequenceRule = ({
               ? { name: value.name }
               : { name: value.name, schema: value.schema },
           );
+          if (
+            value.persistence !== undefined &&
+            value.persistence !== "TEMPORARY" &&
+            value.persistence !== "UNLOGGED"
+          ) {
+            return yield* encodeError("CREATE SEQUENCE persistence is TEMPORARY or UNLOGGED");
+          }
+          const persistence = value.persistence === undefined ? "" : `${value.persistence} `;
           const parts = [
-            `CREATE SEQUENCE ${value.ifNotExists === true ? "IF NOT EXISTS " : ""}${target}`,
+            `CREATE ${persistence}SEQUENCE ${value.ifNotExists === true ? "IF NOT EXISTS " : ""}${target}`,
           ];
           for (const option of value.options) {
             parts.push(yield* encodeOption(option));

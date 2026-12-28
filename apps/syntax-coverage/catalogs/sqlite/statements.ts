@@ -82,6 +82,7 @@ export const insertStatements: Section = {
     },
     {
       form: "INSERT into schema.table",
+      oneDocument: true,
       probes: ["INSERT INTO main.t(a) VALUES (2);", "INSERT INTO aux.x VALUES (2);"],
       reference: insert,
       setup: attached,
@@ -261,6 +262,7 @@ export const updateDelete: Section = {
     },
     {
       form: "UPDATE schema.table",
+      oneDocument: true,
       probes: ["UPDATE main.t SET a = 2;", "UPDATE aux.x SET a = 2;"],
       reference: update,
       setup: attached,
@@ -315,6 +317,7 @@ export const updateDelete: Section = {
     },
     {
       form: "DELETE FROM schema.table",
+      oneDocument: true,
       probes: ["DELETE FROM main.t WHERE a = 2;", "DELETE FROM aux.x;"],
       reference: remove,
       setup: attached,
@@ -380,6 +383,7 @@ export const schemaStatements: Section = {
     },
     {
       form: "CREATE INDEX schema.index",
+      oneDocument: true,
       probes: ["CREATE INDEX main.t_c ON t(c);", "CREATE INDEX aux.x_a ON x(a);"],
       reference: doc("lang_createindex"),
       setup: attached,
@@ -429,6 +433,7 @@ export const schemaStatements: Section = {
     },
     {
       form: "CREATE VIEW schema.view",
+      oneDocument: true,
       probes: ["CREATE VIEW main.mv AS SELECT a FROM t;", "CREATE VIEW aux.av AS SELECT a FROM x;"],
       reference: doc("lang_createview"),
       setup: attached,
@@ -625,6 +630,7 @@ export const alterTable: Section = {
   items: [
     {
       form: "ALTER TABLE … RENAME TO",
+      oneDocument: true,
       probes: ["ALTER TABLE t RENAME TO t2;", "ALTER TABLE aux.x RENAME TO x2;"],
       reference: `${doc("lang_altertable")}#altertabrename`,
       setup: attached,
@@ -721,28 +727,28 @@ export const transactions: Section = {
     },
     {
       form: "COMMIT [TRANSACTION]",
-      openTransaction: true,
+      oneDocument: true,
       probes: ["COMMIT;", "COMMIT TRANSACTION;"],
       reference: doc("lang_transaction"),
       setup: "BEGIN;",
     },
     {
       form: "END [TRANSACTION]",
-      openTransaction: true,
+      oneDocument: true,
       probes: ["END;", "END TRANSACTION;"],
       reference: doc("lang_transaction"),
       setup: "BEGIN;",
     },
     {
       form: "ROLLBACK [TRANSACTION]",
-      openTransaction: true,
+      oneDocument: true,
       probes: ["ROLLBACK;", "ROLLBACK TRANSACTION;"],
       reference: doc("lang_transaction"),
       setup: "BEGIN;",
     },
     {
       form: "ROLLBACK [TRANSACTION] TO [SAVEPOINT]",
-      openTransaction: true,
+      oneDocument: true,
       probes: [
         "ROLLBACK TO sp;",
         "ROLLBACK TO SAVEPOINT sp;",
@@ -756,7 +762,7 @@ export const transactions: Section = {
     { form: "SAVEPOINT", probes: ["SAVEPOINT sp1;"], reference: doc("lang_savepoint") },
     {
       form: "RELEASE [SAVEPOINT]",
-      openTransaction: true,
+      oneDocument: true,
       probes: ["RELEASE sp;", "RELEASE SAVEPOINT sp;"],
       reference: doc("lang_savepoint"),
       setup: "SAVEPOINT sp;",
@@ -775,18 +781,34 @@ export const databaseStatements: Section = {
         "ATTACH ':mem' || 'ory:' AS a3;",
       ],
       reference: doc("lang_attach"),
-      rejects: ["ATTACH ':memory:';", "ATTACH ':memory:' AS CAST;", "ATTACH ':memory:' AS RAISE;"],
+      rejects: [
+        "ATTACH ':memory:';",
+        "ATTACH ':memory:' AS CAST;",
+        "ATTACH ':memory:' AS RAISE;",
+        "ATTACH ':memory:' a4;",
+        "ATTACH ':memory:' AS a4.b;",
+        "ATTACH ':memory:' AS a4 KEY;",
+      ],
     },
     {
       form: "DETACH [DATABASE]",
+      oneDocument: true,
       probes: ["DETACH aux;", "DETACH DATABASE aux;"],
       reference: doc("lang_detach"),
-      rejects: ["DETACH CAST;"],
+      rejects: [
+        "DETACH CAST;",
+        "DETACH;",
+        "DETACH aux.x;",
+        "DETACH aux KEY 'k';",
+        "DETACH count(*);",
+        "DETACH nofunction();",
+      ],
       setup: attached,
     },
     { form: "ANALYZE", probes: ["ANALYZE;"], reference: doc("lang_analyze"), setup: tables },
     {
       form: "ANALYZE schema",
+      oneDocument: true,
       probes: ["ANALYZE main;", "ANALYZE aux;"],
       reference: doc("lang_analyze"),
       setup: attached,
@@ -819,6 +841,7 @@ export const databaseStatements: Section = {
     { form: "VACUUM", probes: ["VACUUM;"], reference: doc("lang_vacuum"), setup: tables },
     {
       form: "VACUUM schema",
+      oneDocument: true,
       probes: ["VACUUM main;", "VACUUM aux;"],
       reference: doc("lang_vacuum"),
       setup: attached,

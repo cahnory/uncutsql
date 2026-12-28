@@ -239,10 +239,10 @@ test("sqlite_schema and pragma_foreign_key_check resolve", () => {
 
 test("a data statement after a failed declaration reports nothing more", () => {
   assert.deepEqual(
-    diagnosticsOf(`CREATE VIRTUAL TABLE t USING fts5(a); INSERT INTO t (a) SELECT a FROM t;`).map(
-      (item) => item.statement,
-    ),
-    [0],
+    diagnosticsOf(
+      `CREATE TABLE s (a); CREATE TABLE t AS SELECT rowid FROM s; INSERT INTO t (a) SELECT a FROM t;`,
+    ).map((item) => item.statement),
+    [1],
   );
   assert.deepEqual(
     diagnosticsOf("SELECT * FROM nope; UPDATE nope SET a = 1;").map((item) => item.statement),

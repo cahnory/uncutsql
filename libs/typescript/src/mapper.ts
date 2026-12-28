@@ -15,7 +15,7 @@ import type {
   TypeScriptValueType,
 } from "./schema.ts";
 import { domain, fact } from "./semantic-schemas.ts";
-import { mapTypeScriptValues } from "./value-mapping.ts";
+import { mapTypeScriptValues, relationNoun } from "./value-mapping.ts";
 import { renderValueTypes, union } from "./value-types.ts";
 import { foldNonFiniteBrands, mapChildValues } from "./value-walk.ts";
 
@@ -24,24 +24,27 @@ const writePolicy = {
   allowed: fact(Schema.Boolean),
   explicitNull: fact(Schema.Literals(["accepted", "generates-value", "rejected"])),
 };
-const column = Schema.Struct({
-  comment,
-  computed: fact(
-    Schema.NullOr(Schema.Struct({ storage: fact(Schema.Literals(["stored", "virtual"])) })),
-  ),
-  default: fact(Schema.Literals(["expression", "none", "null"])),
+const hiddenColumnFields = {
   identity: Schema.Struct({ key: Schema.String, table: relationIdentitySchema }),
-  identityGeneration: fact(Schema.Literals(["always", "by-default", "none"])),
-  insert: Schema.Struct({
-    ...writePolicy,
-    omission: fact(Schema.Literals(["allowed", "required"])),
-  }),
   name: Schema.String,
   readNullable: fact(Schema.Boolean),
   type: Schema.Struct({
     declared: fact(Schema.NullOr(domain)),
     enforcement: fact(Schema.Literals(["advisory", "enforced", "unconstrained"])),
     possibleValues: fact(Schema.Array(domain)),
+  }),
+};
+const column = Schema.Struct({
+  ...hiddenColumnFields,
+  comment,
+  computed: fact(
+    Schema.NullOr(Schema.Struct({ storage: fact(Schema.Literals(["stored", "virtual"])) })),
+  ),
+  default: fact(Schema.Literals(["expression", "none", "null"])),
+  identityGeneration: fact(Schema.Literals(["always", "by-default", "none"])),
+  insert: Schema.Struct({
+    ...writePolicy,
+    omission: fact(Schema.Literals(["allowed", "required"])),
   }),
   update: Schema.Struct(writePolicy),
 });
@@ -66,7 +69,7 @@ const foreignKey = Schema.Struct({
 const relation = {
   comment,
   identity: relationIdentitySchema,
-  kind: Schema.Literals(["table", "view"]),
+  kind: Schema.Literals(["table", "view", "virtualTable"]),
   name: Schema.String,
 };
 const semanticSchema = Schema.Struct({
@@ -77,6 +80,7 @@ const semanticSchema = Schema.Struct({
         ...relation,
         columns: Schema.Array(column),
         foreignKeys: Schema.Array(foreignKey),
+        hiddenColumns: Schema.optionalKey(Schema.Array(Schema.Struct(hiddenColumnFields))),
         keys: Schema.Array(
           Schema.Struct({ columns: columnKeys, kind: Schema.Literals(["primary", "unique"]) }),
         ),
@@ -263,7 +267,7 @@ export const mapper: MapperPlugin<
         .map(({ message }) => message);
       return Result.succeed({
         language: "typescript",
-        notes: messages.length > 0 ? messages : [`${relation.status} ${relation.kind}`],
+        notes: messages.length > 0 ? messages : [`${relation.status} ${relationNoun(relation)}`],
         types: [],
       });
     }

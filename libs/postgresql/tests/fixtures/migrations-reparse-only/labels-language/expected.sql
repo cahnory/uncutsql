@@ -1,0 +1,3 @@
+BEGIN;
+SECURITY LABEL FOR 'dummy' ON LANGUAGE plpgsql IS 'trusted';
+COMMIT;

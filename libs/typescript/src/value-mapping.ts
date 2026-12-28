@@ -7,6 +7,7 @@ import type {
   SemanticDatabaseSchema,
   SemanticElement,
   SemanticFact,
+  SemanticHiddenColumn,
   SemanticRelation,
   SemanticValueDomain,
   SemanticWritePolicy,
@@ -19,6 +20,7 @@ import { typeScriptApplicationContract } from "./schema.ts";
 import type {
   TypeScriptApplicationSchema,
   TypeScriptColumn,
+  TypeScriptHiddenColumn,
   TypeScriptLimits,
   TypeScriptNonNullValueType,
   TypeScriptRelation,
@@ -478,6 +480,49 @@ const mapColumn = (
   };
 };
 
+const unwritable: SemanticColumn["update"] = {
+  allowed: { status: "known", value: false },
+  explicitNull: { status: "known", value: "rejected" },
+};
+
+/**
+ * A hidden column is mapped as a column that is only read. An opaque one without a representation has
+ * no `select` value: no row holds it, so it must not fail the schema.
+ */
+const mapHiddenColumn = (
+  column: SemanticHiddenColumn,
+  tableName: string,
+  profile: ResolvedTypeScriptProfile,
+  diagnostics: CodegenDiagnostic[],
+): TypeScriptHiddenColumn | undefined => {
+  const { declared } = column.type;
+  if (
+    declared.status === "known" &&
+    declared.value?.kind === "opaque" &&
+    profile.resolveValueType(column.identity, "select", "opaque") === undefined
+  ) {
+    return { database: { declared }, identity: column.identity, propertyName: column.name };
+  }
+  const mapped = mapColumn(
+    {
+      ...column,
+      computed: { status: "known", value: null },
+      default: { status: "known", value: "none" },
+      identityGeneration: { status: "known", value: "none" },
+      insert: { ...unwritable, omission: { status: "known", value: "allowed" } },
+      update: unwritable,
+    },
+    tableName,
+    profile,
+    diagnostics,
+  );
+  if (mapped === undefined) {
+    return undefined;
+  }
+  const { insert: _insert, update: _update, ...read } = mapped;
+  return read;
+};
+
 /** The SQL name of each column of each resolved table, by its key: facts name columns by key. */
 type ColumnNames = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
@@ -488,12 +533,21 @@ const columnNamesOf = (schema: SemanticDatabaseSchema): ColumnNames =>
         ? [
             [
               tableKey(relation.identity),
-              new Map(relation.columns.map((column) => [column.identity.key, column.name])),
+              new Map(
+                [...relation.columns, ...(relation.hiddenColumns ?? [])].map((column) => [
+                  column.identity.key,
+                  column.name,
+                ]),
+              ),
             ] as const,
           ]
         : [],
     ),
   );
+
+/** The kind of a relation as a message names it. */
+export const relationNoun = ({ kind }: { readonly kind: SemanticRelation["kind"] }): string =>
+  kind === "virtualTable" ? "virtual table" : kind;
 
 const mapRelation = (
   relation: SemanticRelation,
@@ -502,9 +556,12 @@ const mapRelation = (
   names: ColumnNames,
 ): TypeScriptRelation => {
   const { identity, kind, name, status } = relation;
-  if (status === "resolved" && kind === "table") {
+  if (status === "resolved" && kind !== "view") {
     const columns = relation.columns.flatMap(
       (column) => mapColumn(column, name, profile, diagnostics) ?? [],
+    );
+    const hiddenColumns = (relation.hiddenColumns ?? []).flatMap(
+      (column) => mapHiddenColumn(column, name, profile, diagnostics) ?? [],
     );
     // Facts passed through as the semantic model gives them, columns named as properties.
     const own = names.get(tableKey(identity));
@@ -534,6 +591,7 @@ const mapRelation = (
       columns,
       ...documentation(relation.comment, profile),
       foreignKeys,
+      ...(hiddenColumns.length ? { hiddenColumns } : {}),
       identity,
       keys,
       kind,
@@ -545,7 +603,7 @@ const mapRelation = (
   const relationStatus = status === "resolved" ? "unsupported" : status;
   diagnostics.push({
     code: `typescript-${relationStatus}-relation`,
-    message: `The ${kind} ${qualifiedName(identity, name)} is ${relationStatus} and has no mapped TypeScript properties.`,
+    message: `The ${relationNoun(relation)} ${qualifiedName(identity, name)} is ${relationStatus} and has no mapped TypeScript properties.`,
     severity: "warning",
     subjects: [{ identity, kind: "relation" }],
   });

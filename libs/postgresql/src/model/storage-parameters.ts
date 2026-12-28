@@ -68,7 +68,7 @@ const lookup = (specs: Readonly<Record<string, Spec>>, name: string): Spec | und
 const space = "[ \\t\\n\\v\\f\\r]*";
 
 /** `parse_bool`: a unique prefix of true, false, yes, no, on or off, or 1 or 0. */
-const parseBool = (text: string): boolean | undefined => {
+export const parseBool = (text: string): boolean | undefined => {
   const lower = text.toLowerCase();
   const prefix = (word: string, least: number) => lower.length >= least && word.startsWith(lower);
   if (prefix("true", 1) || prefix("yes", 1) || lower === "on" || lower === "1") {
@@ -178,8 +178,9 @@ const valueRefusal = (name: string, kind: Kind, text: string): string | undefine
         : undefined;
     }
     case "real": {
+      // `parse_real` refuses NaN as it does text that is no number.
       const parsed = parseReal(text);
-      if (parsed === undefined) {
+      if (parsed === undefined || Number.isNaN(parsed)) {
         return `invalid value for floating point option "${name}": ${text}`;
       }
       return parsed < kind.min || parsed > kind.max
@@ -304,6 +305,58 @@ export const tableStorageParameters = (
   return { parameters: stored.toSorted(compareCodePoints) };
 };
 
+const viewSpecs: Readonly<Record<string, Spec>> = {
+  check_option: heapOnly({ type: "enum", values: ["local", "cascaded"] }),
+  security_barrier: heapOnly(bool),
+  security_invoker: heapOnly(bool),
+};
+
+/** The options of a view as the model keeps them; a default is absent. */
+export interface ViewParameters {
+  readonly checkOption?: "cascaded" | "local";
+  readonly securityBarrier?: true;
+  readonly securityInvoker?: true;
+}
+
+/**
+ * Checks the `WITH (…)` list of a view as `transformRelOptions` and `view_reloptions` do:
+ * a namespace other than `toast` is refused first; a `toast.` item has no table to reach and is
+ * dropped unchecked, as PostgreSQL 18.7 does; then each name, repeat and value in written order.
+ */
+export const viewParameters = (
+  parameters: readonly StorageParameter[],
+): ViewParameters | { readonly refusal: string } => {
+  for (const item of parameters) {
+    if (item.namespace !== undefined && item.namespace !== "toast") {
+      return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
+    }
+  }
+  const checked = checkedItems(
+    parameters.filter((item) => item.namespace === undefined),
+    viewSpecs,
+    "",
+  );
+  if ("refusal" in checked) {
+    return checked;
+  }
+  const found: { -readonly [Key in keyof ViewParameters]: ViewParameters[Key] } = {};
+  for (const text of checked.parameters) {
+    const at = text.indexOf("=");
+    const name = text.slice(0, at);
+    const value = text.slice(at + 1);
+    if (name === "check_option") {
+      found.checkOption = value.toLowerCase() === "local" ? "local" : "cascaded";
+    } else if (parseBool(value) === true) {
+      if (name === "security_barrier") {
+        found.securityBarrier = true;
+      } else {
+        found.securityInvoker = true;
+      }
+    }
+  }
+  return found;
+};
+
 /**
  * Checks the `WITH (…)` list of an index of access method `method`, as `transformRelOptions` and
  * the access method's `amoptions` do: a namespace is refused first, then each name, repeat and
@@ -313,20 +366,21 @@ export const tableStorageParameters = (
 export const indexStorageParameters = (
   method: string,
   parameters: readonly StorageParameter[],
+  like: string = method,
 ): TableParameters => {
   for (const item of parameters) {
     if (item.namespace !== undefined) {
       return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
     }
   }
-  if (!isIndexMethod(method)) {
+  if (!isIndexMethod(like)) {
     return {
       parameters: parameters
         .map((item) => `${item.name}=${valueText(item.value)}`)
         .toSorted(compareCodePoints),
     };
   }
-  const checked = checkedItems(parameters, indexSpecs[method], "");
+  const checked = checkedItems(parameters, indexSpecs[like], "");
   return "refusal" in checked
     ? checked
     : { parameters: checked.parameters.toSorted(compareCodePoints) };
@@ -353,16 +407,17 @@ const attribute: Readonly<Record<string, Spec>> = {
 };
 
 /**
- * The attribute options of a column after `SET (…)` or, with `reset`, `RESET (…)` over `current`
- * (`name=value` texts as `pg_attribute.attoptions` stores them), checked in the order of
- * `transformRelOptions` and `parseRelOptions`: a namespace first, then each name, repeat and value.
- * `SET` replaces by name; `RESET` takes no value, removes by name and checks no name. A namespaced
- * name is no attribute option, so `RESET` leaves it.
+ * The options of an object that has one namespace (`current`, `name=value` texts) after `SET (…)`
+ * or, with `reset`, `RESET (…)`, checked in the order of `transformRelOptions` and
+ * `parseRelOptions`: a namespace first, then each name, repeat and value. `SET` replaces by name,
+ * appending in written order; `RESET` takes no value, removes by name and checks no name. A
+ * namespaced name is none of the options, so `RESET` leaves it.
  */
-export const columnAttributeOptions = (
+const optionsAfter = (
   current: readonly string[],
   parameters: readonly StorageParameter[],
   reset: boolean,
+  specs: Readonly<Record<string, Spec>>,
 ): TableParameters => {
   const key = (text: string) => text.slice(0, text.indexOf("="));
   if (reset) {
@@ -379,18 +434,40 @@ export const columnAttributeOptions = (
       return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
     }
   }
-  const checked = checkedItems(parameters, attribute, "");
+  const checked = checkedItems(parameters, specs, "");
   if ("refusal" in checked) {
     return checked;
   }
   const replaced = new Set(parameters.map((item) => item.name));
   return {
-    parameters: [
-      ...current.filter((text) => !replaced.has(key(text))),
-      ...checked.parameters,
-    ].toSorted(compareCodePoints),
+    parameters: [...current.filter((text) => !replaced.has(key(text))), ...checked.parameters],
   };
 };
+
+/** The attribute options of a column, as `pg_attribute.attoptions` stores them, sorted. */
+export const columnAttributeOptions = (
+  current: readonly string[],
+  parameters: readonly StorageParameter[],
+  reset: boolean,
+): TableParameters => {
+  const next = optionsAfter(current, parameters, reset, attribute);
+  return "refusal" in next ? next : { parameters: next.parameters.toSorted(compareCodePoints) };
+};
+
+/** The options of a tablespace (`tablespace_reloptions`). */
+const tablespace: Readonly<Record<string, Spec>> = {
+  effective_io_concurrency: heapOnly(integer(0, 1000)),
+  maintenance_io_concurrency: heapOnly(integer(0, 1000)),
+  random_page_cost: heapOnly(real(0, Number.MAX_VALUE)),
+  seq_page_cost: heapOnly(real(0, Number.MAX_VALUE)),
+};
+
+/** The options of a tablespace after `SET` or `RESET`, in written order (`pg_tablespace.spcoptions`). */
+export const tablespaceAttributeOptions = (
+  current: readonly string[],
+  parameters: readonly StorageParameter[],
+  reset: boolean,
+): TableParameters => optionsAfter(current, parameters, reset, tablespace);
 
 /** A stored `name=value` text as a parameter written with a string value, or `undefined` when it is none. */
 const textParameter = (text: unknown): StorageParameter | undefined => {

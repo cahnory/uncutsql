@@ -8,7 +8,12 @@ import { Ajv } from "ajv";
 import { Effect, Exit } from "effect";
 
 import { prepareMigrationDecisions, resolveMigrationDecisions } from "@uncutsql/core";
-import type { DatabaseSchema } from "@uncutsql/core";
+import type {
+  DatabaseSchema,
+  DatabaseVirtualTable,
+  TypeChangeSupport,
+  VirtualTableAnswer,
+} from "@uncutsql/core";
 
 import { resolveStructuralConfig } from "../src/config.ts";
 import { decodeRebaseDecisions, keptResolution } from "../src/rebase-decisions.ts";
@@ -282,6 +287,161 @@ test("decisions schema enforces type-change kind and resolution pairs", () => {
   assert.equal(validate(document(loss, { action: "guard" }, { column: undefined })), false);
 });
 
+test("decisions schema validates virtual table questions", () => {
+  const validate = compile("decisions");
+  const all: VirtualTableAnswer[] = ["copy", "drop", "drop_if_empty", "migrate", "rebuild"];
+  // The fake hook of core's virtual table tests: the answers, and whether a rename is offered.
+  const hook = (answers: VirtualTableAnswer[], renames = false): TypeChangeSupport => ({
+    classify: () => undefined,
+    conversionKind: () => "explicit",
+    displayTypes: () => ({ source: "", target: "" }),
+    validateFallback: () => undefined,
+    virtualTables: { answers: () => answers, recreated: () => [], renames: () => renames },
+  });
+  const virtual = (name: string, argument: string): DatabaseVirtualTable => ({
+    columns: [
+      { key: "body", name: "body" },
+      { hidden: true, key: "rank", name: "rank" },
+    ],
+    definition: { arguments: [argument] },
+    identity: { name, schema: "main" },
+    module: "fts5",
+    name,
+  });
+  const model = (
+    virtualTables: DatabaseVirtualTable[],
+    tables: DatabaseSchema["tables"] = [],
+  ): DatabaseSchema => ({ tables, virtualTables });
+  const generate = (
+    before: DatabaseSchema,
+    after: DatabaseSchema,
+    support?: TypeChangeSupport,
+  ) => ({
+    kind: "generate",
+    ...Effect.runSync(prepareMigrationDecisions(before, after, support)),
+  });
+  const withResolution = (
+    resolution: object,
+    document: { readonly decisions: readonly object[] },
+  ) => ({
+    ...document,
+    decisions: document.decisions.map((item) => ({ ...item, resolution })),
+  });
+
+  // A changed virtual table: every answer the hook offers is valid and accepted by core.
+  const changedBefore = model([virtual("docs", "old")]);
+  const changedAfter = model([virtual("docs", "new")]);
+  const pending = generate(changedBefore, changedAfter, hook(all));
+  assert.equal(validate(pending), true, JSON.stringify(validate.errors));
+  for (const action of all) {
+    const answered = withResolution({ action }, pending);
+    assert.equal(validate(answered), true, JSON.stringify(validate.errors));
+    Effect.runSync(resolveMigrationDecisions(changedBefore, changedAfter, answered, hook(all)));
+  }
+  // A changed table has no rename candidate, and copy takes no target.
+  assert.equal(validate(withResolution({ action: "rename", target: "new" }, pending)), false);
+  assert.equal(validate(withResolution({ action: "copy", target: "new" }, pending)), false);
+  assert.equal(validate(withResolution({ action: "other" }, pending)), false);
+  assert.equal(
+    validate({
+      ...pending,
+      decisions: pending.decisions.map((item) => ({ ...item, answers: ["other"] })),
+    }),
+    false,
+  );
+
+  // A removed virtual table with a rename candidate: drop and rename take the target.
+  const removedBefore = model([virtual("docs", "old")]);
+  const removedAfter = model([virtual("new", "old")]);
+  const removed = generate(removedBefore, removedAfter, hook(all, true));
+  assert.equal(validate(removed), true, JSON.stringify(validate.errors));
+  for (const resolution of [{ action: "drop" }, { action: "rename", target: "new" }]) {
+    const answered = withResolution(resolution, removed);
+    assert.equal(validate(answered), true, JSON.stringify(validate.errors));
+    Effect.runSync(
+      resolveMigrationDecisions(removedBefore, removedAfter, answered, hook(all, true)),
+    );
+  }
+  assert.equal(validate(withResolution({ action: "rename" }, removed)), false);
+
+  // An ordinary removed table keeps its answers: copy and rebuild are refused.
+  const table = {
+    columns: [{ constraints: [], dataType: "int", key: "id", name: "id" }],
+    constraints: [],
+    identity: { name: "users", schema: "main" },
+    name: "users",
+    options: {},
+  };
+  const ordinary = generate(model([], [table]), model([]));
+  assert.equal(validate(withResolution({ action: "drop" }, ordinary)), true);
+  assert.equal(validate(withResolution({ action: "copy" }, ordinary)), false);
+  assert.equal(validate(withResolution({ action: "rebuild" }, ordinary)), false);
+
+  // answers belong to a virtual table question without a column, and to no enum or type question.
+  assert.equal(
+    validate({
+      ...pending,
+      decisions: pending.decisions.map((item) => ({ ...item, column: "id" })),
+    }),
+    false,
+  );
+  const enumQuestion = generate(
+    { enums: [{ identity: { name: "status" }, name: "status", values: ["a"] }], tables: [] },
+    { enums: [{ identity: { name: "state" }, name: "state", values: ["b"] }], tables: [] },
+  );
+  assert.equal(validate(enumQuestion), true, JSON.stringify(validate.errors));
+  assert.equal(
+    validate({
+      ...enumQuestion,
+      decisions: enumQuestion.decisions.map((item) => ({ ...item, answers: ["drop"] })),
+    }),
+    false,
+  );
+  const typeQuestion = {
+    after: { tables: [] },
+    before: { tables: [] },
+    decisions: [
+      {
+        candidates: ["vec"],
+        id: "id",
+        question: "Drop it, or rename it?",
+        resolution: { action: "pending" },
+        type: { name: "pt", schema: "public" },
+      },
+    ],
+    kind: "generate",
+    version: 1,
+  };
+  assert.equal(validate(typeQuestion), true, JSON.stringify(validate.errors));
+  assert.equal(
+    validate({ ...typeQuestion, decisions: [{ ...typeQuestion.decisions[0], answers: ["drop"] }] }),
+    false,
+  );
+
+  // A snapshot virtual table needs a module, takes no unknown property and marks hidden only as true.
+  const snapshot = {
+    columns: [{ hidden: true, key: "rank", name: "rank" }],
+    definition: { arguments: ["old"] },
+    identity: { name: "docs", schema: "main" },
+    module: "fts5",
+    name: "docs",
+  };
+  const { module: _module, ...noModule } = snapshot;
+  const withSnapshot = (item: object) => ({
+    ...pending,
+    before: { tables: [], virtualTables: [item] },
+  });
+  assert.equal(validate(withSnapshot(snapshot)), true, JSON.stringify(validate.errors));
+  assert.equal(validate(withSnapshot(noModule)), false);
+  assert.equal(validate(withSnapshot({ ...snapshot, extra: true })), false);
+  assert.equal(
+    validate(
+      withSnapshot({ ...snapshot, columns: [{ hidden: false, key: "rank", name: "rank" }] }),
+    ),
+    false,
+  );
+});
+
 test("action completion offers column choices before a target exists and offers table renames when targets exist", async () => {
   const { getLanguageService } = await import("vscode-json-languageservice");
   const { TextDocument } = await import("vscode-languageserver-textdocument");
@@ -338,6 +498,31 @@ test("action completion offers column choices before a target exists and offers 
         assert.ok(labels.includes(JSON.stringify(action)), JSON.stringify(labels));
       }
       assert.equal(labels.includes('"rename"'), candidates.length > 0, JSON.stringify(labels));
+      assert.equal(labels.includes('"copy"'), false, JSON.stringify(labels));
+      assert.equal(labels.includes('"rebuild"'), false, JSON.stringify(labels));
+    }
+  }
+  // An entry with answers and no column offers the answers that the schema allows.
+  for (const candidates of [[], ["new"]]) {
+    const source = JSON.stringify({
+      ...base,
+      decisions: base.decisions.map((item) => ({
+        ...item,
+        answers: ["copy", "drop", "rebuild"],
+        candidates,
+        column: undefined,
+      })),
+    }).replace('"pending"', '"|pending"');
+    const offset = source.indexOf("|");
+    const document = TextDocument.create("file:///review.json", "json", 1, source.replace("|", ""));
+    const completion = await service.doComplete(
+      document,
+      document.positionAt(offset),
+      service.parseJSONDocument(document),
+    );
+    const labels = completion!.items.map((item) => item.label);
+    for (const action of ["copy", "drop", "rebuild"]) {
+      assert.ok(labels.includes(JSON.stringify(action)), JSON.stringify(labels));
     }
   }
 });

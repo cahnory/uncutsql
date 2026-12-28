@@ -258,9 +258,12 @@ export const authoredPairStatements = (
     after,
     before,
     decisions,
+    downAnswers = [],
     typeChange,
   }: Omit<Parameters<typeof classifyFlows>[0], "decisions" | "flows"> & {
     readonly decisions: readonly MigrationDecision[];
+    /** The entries of down's own line. */
+    readonly downAnswers?: readonly { readonly resolution: { readonly action?: string } }[];
   },
 ) => {
   const authored = (input: Parameters<typeof classifyFlows>[0]) => [
@@ -272,7 +275,13 @@ export const authoredPairStatements = (
     down: authored({
       after: before,
       before: after,
-      decisions: invertRenameDecisions(decisions),
+      // Down may rebuild a virtual table that up did not: its own line says so (ADR 0077, SQV-07 F).
+      decisions: [
+        ...invertRenameDecisions(decisions),
+        ...(downAnswers.filter(
+          ({ resolution }) => resolution.action === "copy" || resolution.action === "rebuild",
+        ) as unknown as MigrationDecision[]),
+      ],
       flows: flows.down,
       typeChange,
     }),

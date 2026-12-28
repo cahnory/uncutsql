@@ -16,7 +16,7 @@ import { readData } from "../src/compact.ts";
 import { setUpTransaction } from "../src/connection.ts";
 import { inTransaction } from "../src/execution.ts";
 import { extract as extractOperation, inspectDatabase } from "../src/index.ts";
-import { listUserNamespaces } from "../src/inspect.ts";
+import { wholeObjects, wholeScope } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -74,7 +74,7 @@ for (const [name, sql] of cases) {
       await client.query(sql);
       await client.query("BEGIN");
       await Effect.runPromise(setUpTransaction(client));
-      const scope = await Effect.runPromise(listUserNamespaces(client));
+      const scope = await wholeScope(client);
       const read = await Effect.runPromise(
         Effect.flatMap(inspectDatabase(client, scope), canonicalDatabaseSchema),
       );
@@ -127,7 +127,9 @@ const family = `CREATE TABLE zp (a integer NOT NULL, b text);
   INSERT INTO vm VALUES (5, 6, 'multiple', 9)`;
 
 const inspected = (client: pg.Client) =>
-  inTransaction(client, () => inspectDatabase(client, ["public"])).pipe(Effect.runPromise);
+  inTransaction(client, () => inspectDatabase(client, wholeObjects(["public"]))).pipe(
+    Effect.runPromise,
+  );
 
 // The baseline of a database with inheritance waits for `generate` (PGT-07-7); `extract` does not.
 native("extract writes each child in its own part, and it replays", () =>

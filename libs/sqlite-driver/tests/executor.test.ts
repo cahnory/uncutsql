@@ -13,10 +13,21 @@ import { Effect, Result } from "effect";
 import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
-import { encodeMigration, lowerMigration, schema, toDatabaseSchema } from "@uncutsql/sqlite";
+import {
+  dialect,
+  encodeMigration,
+  lowerMigration,
+  schema,
+  toDatabaseSchema,
+} from "@uncutsql/sqlite";
 
 import { compactSqlite } from "../src/compact.ts";
-import { applyMigrations, rollbackMigration, SqliteExecutionError } from "../src/index.ts";
+import {
+  applyMigrations,
+  executor,
+  rollbackMigration,
+  SqliteExecutionError,
+} from "../src/index.ts";
 
 const hash = (sql: string) => createHash("sha256").update(sql).digest("hex");
 const source = (id: number, sql: string): MigrationSource =>
@@ -383,7 +394,10 @@ test("ATTACH in a migration body is refused by name", async () => {
       ),
     );
     assert.ok(Result.isFailure(result));
-    assert.match(result.failure.message, /Attached databases are not supported by this executor$/);
+    assert.match(
+      result.failure.message,
+      /statement 2: UncutSQL checks the migration but does not run attached databases: ATTACH ':memory:' AS aux$/,
+    );
   } finally {
     target.close();
   }
@@ -713,6 +727,176 @@ test("the authorizer lets the authored DML forms through the script path", async
       { a: "cc", b: "z", id: 3 },
     ]);
     assert.equal(read(target.path, "SELECT count(*) AS n FROM u")[0]!.n, 3);
+  } finally {
+    target.close();
+  }
+});
+
+/** The model of a whole script, virtual tables included, which `schema` does not read. */
+const replayed = (sql: string) =>
+  Effect.runSync(Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema));
+
+const applyScripts = (path: string, scripts: readonly string[]) =>
+  applyMigrations(
+    path,
+    scripts.map((sql, index) => source(index + 1, `BEGIN;\n${sql}\nCOMMIT;`)),
+    replayed(scripts.map((sql) => `BEGIN;\n${sql}\nCOMMIT;`).join("\n")),
+    verify,
+  );
+
+/** One table of each known module; `v5` and `v4` read `src5` and `src4`. */
+const modules = {
+  dbstat: "dbstat",
+  fts3: "fts3(a)",
+  fts3tokenize: "fts3tokenize(porter)",
+  fts4: "fts4(a, b)",
+  fts4aux: "fts4aux(src4)",
+  fts5: "fts5(a, b)",
+  fts5vocab: "fts5vocab(src5, row)",
+  geopoly: "geopoly(label)",
+  rtree: "rtree(id, x0, x1)",
+  rtree_i32: "rtree_i32(id, x0, x1)",
+};
+
+const fills = `
+  INSERT INTO m_fts3 (a) VALUES ('one two');
+  INSERT INTO m_fts3 (m_fts3) VALUES ('optimize');
+  INSERT INTO m_fts4 (a, b) VALUES ('one two', 'three');
+  INSERT INTO m_fts4 (m_fts4) VALUES ('rebuild');
+  INSERT INTO m_fts5 (a, b) VALUES ('one two', 'three');
+  INSERT INTO m_fts5 (m_fts5) VALUES ('optimize');
+  UPDATE m_fts5 SET b = 'four';
+  INSERT INTO m_geopoly (_shape, label) VALUES ('[[0,0],[1,0],[1,1],[0,0]]', 'x');
+  INSERT INTO m_rtree VALUES (1, 0, 1);
+  INSERT INTO m_rtree_i32 VALUES (1, 0, 1);
+  CREATE TABLE copy AS SELECT * FROM m_fts5vocab;
+  INSERT INTO copy SELECT * FROM m_fts5vocab;`;
+
+test("each known module is created, filled, renamed and dropped in the migration transaction", async () => {
+  const target = fixture();
+  const create = [
+    "CREATE VIRTUAL TABLE src4 USING fts4(a); CREATE VIRTUAL TABLE src5 USING fts5(a);",
+    ...Object.entries(modules).map(
+      ([name, definition]) => `CREATE VIRTUAL TABLE m_${name} USING ${definition};`,
+    ),
+  ].join("\n");
+  const names = Object.keys(modules);
+  const rename = names.map((name) => `ALTER TABLE m_${name} RENAME TO r_${name};`).join("\n");
+  const drop = names.map((name) => `DROP TABLE r_${name};`).join("\n");
+  const script = `${create}\n${fills}\n${rename}\n${drop}`;
+  try {
+    // The failing statement comes last, so every statement before it has run.
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        applyMigrations(
+          target.path,
+          [source(1, `BEGIN;\n${script}\nINSERT INTO gone VALUES (1);\nCOMMIT;`)],
+          replayed(create),
+          verify,
+        ),
+      ),
+    );
+    assert.match(failure.message, /no such table: gone/);
+    assert.deepEqual(
+      read(target.path, "SELECT name FROM sqlite_schema WHERE name <> '__uncutsql_migrations'"),
+      [],
+    );
+    await Effect.runPromise(applyScripts(target.path, [`${create}\n${fills}`, rename, drop]));
+    assert.deepEqual(
+      read(target.path, "SELECT name FROM sqlite_schema WHERE name LIKE 'r@_%' ESCAPE '@'"),
+      [],
+    );
+  } finally {
+    target.close();
+  }
+});
+
+test("a migration cannot set a pragma that a virtual table module reads", async () => {
+  const target = fixture();
+  try {
+    for (const pragma of ["page_size = 1024", "data_version = 1"]) {
+      const failure = await Effect.runPromise(
+        Effect.flip(applyScripts(target.path, [`PRAGMA ${pragma};`])),
+      );
+      assert.match(failure.message, /Unsupported PRAGMA/);
+    }
+  } finally {
+    target.close();
+  }
+});
+
+test("a database with virtual tables is adopted, extracted and applied without shadow tables", async () => {
+  const target = fixture();
+  const ddl = `CREATE TABLE docs (id INTEGER PRIMARY KEY, text TEXT);
+    CREATE VIRTUAL TABLE search USING fts5(text, content='docs', content_rowid='id');
+    CREATE VIRTUAL TABLE words USING fts4(a);
+    CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1);
+    CREATE VIRTUAL TABLE shapes USING geopoly(label);
+    CREATE VIRTUAL TABLE pages USING dbstat;
+    CREATE TABLE bare_content (a);
+    CREATE VIRTUAL TABLE bare USING fts5(a, content='');
+    CREATE VIEW v AS SELECT text FROM search;`;
+  const migration = source(1, `BEGIN;\n${ddl}\nCOMMIT;`);
+  const desired = replayed(migration.sql);
+  try {
+    // SQLite takes the reserved name after the virtual table too; inspection reads the table first.
+    exec(target.path, ddl.replace("CREATE TABLE bare_content (a);", ""));
+    exec(target.path, "CREATE TABLE bare_content (a)");
+    await Effect.runPromise(
+      executor.adopt!(
+        target.path,
+        [migration],
+        (actual, expected) => verify(actual, expected, "applied"),
+        desired,
+      ),
+    );
+    const result = await Effect.runPromise(
+      applyMigrations(target.path, [migration], desired, verify),
+    );
+    assert.deepEqual(result.appliedIds, []);
+    const { parts } = await Effect.runPromise(executor.extract!(target.path));
+    assert.deepEqual(parts.map((part) => part.name).toSorted(), [
+      "bare",
+      "bare_content",
+      "boxes",
+      "docs",
+      "pages",
+      "search",
+      "shapes",
+      "v",
+      "words",
+    ]);
+    assert.equal(
+      parts.find((part) => part.name === "words")!.sql,
+      "CREATE VIRTUAL TABLE words USING fts4(a);\n",
+    );
+  } finally {
+    target.close();
+  }
+});
+
+test("a database that holds only a virtual table is not adopted without history", async () => {
+  const target = fixture();
+  try {
+    exec(target.path, "CREATE VIRTUAL TABLE owned USING fts5(a)");
+    const failure = await Effect.runPromise(
+      Effect.flip(applyScripts(target.path, ["CREATE TABLE t (id);"])),
+    );
+    assert.match(failure.message, /nonempty database/);
+  } finally {
+    target.close();
+  }
+});
+
+test("an index on a shadow table is reported by inspection", async () => {
+  const target = fixture();
+  try {
+    exec(
+      target.path,
+      "CREATE VIRTUAL TABLE docs USING fts5(a); CREATE INDEX i ON docs_content (c0)",
+    );
+    const failure = await Effect.runPromise(Effect.flip(executor.extract!(target.path)));
+    assert.match(failure.message, /an index on a shadow table is not supported yet/);
   } finally {
     target.close();
   }

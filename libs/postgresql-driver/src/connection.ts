@@ -77,6 +77,50 @@ export const parseTarget = (
     });
   });
 
+/** A setting of the driver's sessions. `quoted`: SQL writes the value as a string literal. */
+interface Setting {
+  readonly name: string;
+  readonly quoted?: boolean;
+  readonly value: string;
+}
+
+/** The settings under which every statement of a script is read. */
+const scriptSettings: readonly Setting[] = [
+  { name: "search_path", value: "public" },
+  { name: "standard_conforming_strings", value: "on" },
+  { name: "client_encoding", quoted: true, value: "UTF8" },
+];
+
+/**
+ * The settings every connection sends as startup options, so that `RESET` and `DEFAULT` give them
+ * whatever the role and database defaults are (ADR 0075 Decision 13.3). No value holds a space,
+ * and the string is split on spaces without quoting: an empty value is written as nothing.
+ */
+const startupSettings: readonly Setting[] = [
+  ...scriptSettings,
+  { name: "row_security", value: "on" },
+  { name: "default_tablespace", value: "" },
+  { name: "default_table_access_method", value: "heap" },
+];
+
+/**
+ * An unconnected client of `connectionString` whose startup options are the user's (the URL's
+ * `options`, else `PGOPTIONS`) followed by the driver's, which therefore win.
+ */
+export const createClient = (connectionString: string | undefined): pg.Client => {
+  const client = new pg.Client({ connectionString });
+  // `pg` lets the connection string win over explicit configuration, so the options are merged
+  // after it has read both.
+  const { connectionParameters } = client as unknown as {
+    readonly connectionParameters: { options?: string };
+  };
+  connectionParameters.options = [
+    ...(connectionParameters.options ? [connectionParameters.options] : []),
+    ...startupSettings.map(({ name, value }) => `-c ${name}=${value}`),
+  ].join(" ");
+  return client;
+};
+
 /** Opens one `pg.Client` on the target. Internal: the public API exposes no `pg` type. */
 export const openClient = (
   target: PostgresTarget,
@@ -89,7 +133,7 @@ export const openClient = (
       );
     const client = yield* Effect.try({
       catch: notConnected,
-      try: () => new pg.Client({ connectionString: connectionStrings.get(target) }),
+      try: () => createClient(connectionStrings.get(target)),
     });
     yield* Effect.tryPromise({ catch: notConnected, try: () => client.connect() }).pipe(
       Effect.tapError(() => Effect.promise(() => client.end().catch(() => undefined))),
@@ -118,12 +162,10 @@ const queryValue = (
     try: async () => String((await session.query(sql)).rows[0]?.[column] ?? ""),
   });
 
-/** The settings under which every statement of a script is read. */
-const scriptSettings = [
-  "search_path = public",
-  "standard_conforming_strings = on",
-  "client_encoding = 'UTF8'",
-];
+/** The `name = value` of each script setting, as `SET` takes it. */
+const scriptAssignments = scriptSettings.map(
+  ({ name, quoted, value }) => `${name} = ${quoted ? `'${value}'` : value}`,
+);
 
 const setUp = (
   session: PostgresSession,
@@ -151,7 +193,7 @@ const setUp = (
  * pg_dump, because an `sql` body may read a table a later statement creates (ADR 0023 Decision 6).
  */
 export const transactionSettings = (lockTimeout: string): readonly string[] => [
-  ...scriptSettings.map((setting) => `SET LOCAL ${setting}`),
+  ...scriptAssignments.map((assignment) => `SET LOCAL ${assignment}`),
   "SET LOCAL check_function_bodies = off",
   ...(lockTimeout.trim() === "0" ? ["SET LOCAL lock_timeout = '5s'"] : []),
 ];
@@ -182,7 +224,7 @@ export const setUpSteps = (
 ): Effect.Effect<void, PostgresExecutionError> =>
   setUp(
     session,
-    scriptSettings.map((setting) => `SET ${setting}`),
+    scriptAssignments.map((assignment) => `SET ${assignment}`),
     target,
   );
 
@@ -303,3 +345,30 @@ export const verifyServerVersion = (
     "Read server_version_num",
     target,
   ).pipe(Effect.flatMap(checkServerVersion));
+
+/**
+ * Refuses a session whose `session_replication_role` is not `origin`: triggers and foreign keys
+ * would not fire. It is read rather than sent as a startup option, which needs a privilege
+ * (ADR 0075 Decision 13.3).
+ */
+export const verifyReplicationRole = (
+  session: PostgresSession,
+  target?: PostgresTarget,
+): Effect.Effect<void, PostgresExecutionError> =>
+  queryValue(
+    session,
+    "SHOW session_replication_role",
+    "session_replication_role",
+    "Read session_replication_role",
+    target,
+  ).pipe(
+    Effect.flatMap((value) =>
+      value === "origin"
+        ? Effect.void
+        : Effect.fail(
+            failure(
+              `session_replication_role is ${JSON.stringify(value)}, not "origin": remove the default with ALTER ROLE … RESET session_replication_role or ALTER DATABASE … RESET session_replication_role, or from the server configuration or the target's options`,
+            ),
+          ),
+    ),
+  );

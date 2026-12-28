@@ -43,8 +43,8 @@ const fixtures: Record<Catalog["dialect"], readonly Fixture[]> = {
     {
       code: "NotModelledYet",
       outcome: "not modelled yet",
-      probe: "DELETE FROM t WHERE CURRENT OF c;",
-      setup: "CREATE TABLE t (a integer);",
+      probe: "DELETE FROM v;",
+      setup: "CREATE TEMPORARY VIEW v AS SELECT 1 AS a;",
     },
     { outcome: "not parsed", probe: "THIS IS NOT SQL;" },
     {
@@ -61,7 +61,11 @@ const fixtures: Record<Catalog["dialect"], readonly Fixture[]> = {
       probe: "INSERT INTO t VALUES (1);",
       setup: "CREATE TABLE t (a INTEGER);",
     },
-    { code: "NotModelledYet", outcome: "not modelled yet", probe: "ATTACH ':memory:' AS a;" },
+    {
+      code: "NotModelledYet",
+      outcome: "not modelled yet",
+      probe: "PRAGMA legacy_alter_table = ON;",
+    },
     { outcome: "not parsed", probe: "THIS IS NOT SQL;" },
     {
       code: "OpaqueStatement",
@@ -128,10 +132,41 @@ for (const dialect of Object.keys(fixtures) as Catalog["dialect"][]) {
   });
 }
 
+// ADR 0077 Decision 5.1: a `temp` view or trigger that still reads an attached schema at the end of
+// its document is refused by design (Decisions 5.3, ADR 0055 Decision 1.2).
+const attachedSetup = "ATTACH ':memory:' AS aux; CREATE TABLE aux.x(a);";
+
+test("sqlite: a temp view that reads an attached schema is refused by design at the end of its document", () => {
+  const model = modelsOf("sqlite", {
+    oneDocument: true,
+    probes: ["CREATE VIEW temp.v AS SELECT a FROM aux.x;"],
+    setup: attachedSetup,
+  })[0]!;
+  assert.equal(model.outcome, "refused by design");
+  assert.equal(model.code, "DependentObject");
+});
+
+test("sqlite: a temp trigger that reads an attached schema is refused by design at the end of its document", () => {
+  const model = modelsOf("sqlite", {
+    oneDocument: true,
+    probes: ["CREATE TEMP TRIGGER tg AFTER INSERT ON t BEGIN SELECT a FROM aux.x; END;"],
+    setup: `${attachedSetup} CREATE TABLE t(a);`,
+  })[0]!;
+  assert.equal(model.outcome, "refused by design");
+  assert.equal(model.code, "DependentObject");
+});
+
+test("sqlite: another DependentObject, from a dropped column that a view still reads, stays a defect", () => {
+  const model = modelsOf("sqlite", {
+    probes: ["ALTER TABLE t DROP COLUMN a;"],
+    setup: "CREATE TABLE t(a INTEGER, b INTEGER); CREATE VIEW v AS SELECT a FROM t;",
+  })[0]!;
+  assert.equal(model.outcome, "defect");
+  assert.equal(model.code, "DependentObject");
+});
+
 test("a form whose setup leaves a transaction open replays setup and probe as one document", () => {
   const open = { probes: ["COMMIT;"], setup: "BEGIN;" };
-  assert.deepEqual(modelsOf("sqlite", { ...open, openTransaction: true }), [
-    { outcome: "modelled" },
-  ]);
+  assert.deepEqual(modelsOf("sqlite", { ...open, oneDocument: true }), [{ outcome: "modelled" }]);
   assert.equal(modelsOf("sqlite", open)[0]!.code, "UnmatchedTransaction");
 });

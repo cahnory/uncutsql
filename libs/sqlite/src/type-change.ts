@@ -17,6 +17,7 @@ import {
 } from "./semantic-column-type.ts";
 import { resolveTableColumns } from "./semantic-columns.ts";
 import { resolveTableKeys } from "./semantic-keys.ts";
+import { virtualTableSupport } from "./virtual-changes.ts";
 
 type Side = TypeChange["before"];
 /** What of a column and its table decides what the column stores. */
@@ -668,4 +669,5 @@ export const typeChange: TypeChangeSupport = {
   conversionKind: () => "explicit",
   displayTypes,
   validateFallback,
+  virtualTables: virtualTableSupport,
 };

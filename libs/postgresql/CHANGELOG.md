@@ -1,5 +1,100 @@
 # @uncutsql/postgresql
 
+## 0.17.0
+
+### Minor Changes
+
+- 70e063e: **Breaking:** Every PostgreSQL 18 statement now parses. Transactions and savepoints, settings (`SET`, `RESET`, `SHOW`, `set_config`, `search_path`), prepared statements, cursors, `COPY`, `VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX`, `CHECKPOINT`, `DISCARD`, `LOAD`, notifications, `EXPLAIN` and `LOCK` are replayed with PostgreSQL's refusals, and what they change is applied to the schema and the data flows. `EXPLAIN ANALYZE` has the effect of its statement. `DO` and `CALL` are checked and then refused. Generated migrations of schemas that use none of these forms are unchanged.
+
+  Breaking: the AST has new statements: `Rollback`, `Savepoint`, `Release`, `SetTransaction`, `SetSessionCharacteristics`, `SetConstraints`, `PrepareTransaction`, `CommitPrepared`, `RollbackPrepared`, `SetSetting`, `ResetSetting`, `ResetAllSettings`, `ShowSetting`, `ShowAllSettings`, `Execute`, `Deallocate`, `DeallocateAll`, `DeclareCursor`, `Fetch`, `CloseCursor`, `CloseAllCursors`, `CopyFrom`, `CopyTo`, `Vacuum`, `Analyze`, `Cluster`, `Reindex`, `Checkpoint`, `Discard`, `Load`, `Listen`, `Unlisten`, `Notify`, `Explain`, `Do` and `Call`. `Begin` can hold `modes` and `Commit` can hold `chain`. `LockTable` is now `{ tables, mode, nowait? }`. Handle them where you match on statement tags.
+
+  Breaking: `InTransactionBlock` replaces `ConcurrentlyInTransaction`, and `StatementAfterCommit` replaces `DataStatementAfterCommit`, now for structural statements too. New codes: `ReadOnlyTransaction`, `UndeclaredCursor`, `DuplicateCursor`, `UndeclaredPreparedStatement` and `DuplicatePreparedStatement`.
+
+  Breaking: transaction rules are checked in every file. A `BEGIN` inside a transaction, and a `COMMIT`, `ROLLBACK`, savepoint statement or `AND CHAIN` that matches none, are `UnmatchedTransaction`. `LOCK` outside a transaction is refused. So is what PostgreSQL does not run in a transaction block inside one, and, after a file's `COMMIT`, any statement that is not one of those the driver runs there. Write structural and data statements between `BEGIN` and `COMMIT`.
+
+  Breaking: `EXECUTE` and `COPY` are data statements: they are checked and have data flows like the statements they stand for, and follow the same placement rules. An `EXECUTE` or `DEALLOCATE` of a name the file did not prepare, and a second `PREPARE` of a name, are refused.
+
+  Breaking: settings change replay. `search_path` changes how unqualified names resolve and where objects are created; `session_replication_role` changes which triggers, rules and foreign keys fire; `row_security` is followed; `default_tablespace` and `default_table_access_method` apply to later objects that write no clause. After a change of `DateStyle`, `IntervalStyle`, `TimeZone`, `extra_float_digits`, `bytea_output`, `xmloption`, `lc_monetary` or `array_nulls`, a value that depends on it is not exact, so a data check can ask more or refuse. Refused: an unknown setting, an invalid value, a missing tablespace, access method or text search configuration, a setting that a session cannot change, `standard_conforming_strings = off`, `transform_null_equals = on`, and `set_config` whose setting or value replay cannot know.
+
+  Breaking: refusals and messages change. The parse errors "… is not supported yet" for these statements are gone. `DO` no longer fails to parse: replay refuses `DO` and `CALL` with `OpaqueStatement`; write the statements directly. A relation that cannot be locked is refused with `cannot lock relation "…"`, and transaction refusals use PostgreSQL's messages.
+
+## 0.16.0
+
+### Minor Changes
+
+- 2dc007d: **Breaking:** PostgreSQL roles, owners and privileges parse and are modelled: `GRANT` and `REVOKE` on every target and of role membership, `ALTER DEFAULT PRIVILEGES`, roles, databases, tablespaces, `ALTER SYSTEM`, `REASSIGN OWNED`, `DROP OWNED` and role switches (`SET ROLE`, `SET SESSION AUTHORIZATION`). `DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE` declares what each environment provides. Each statement has its class and its effect in replay, and `DROP OWNED` in the data-flow model; large object statements are refused with `OpaqueStatement`. Forms PostgreSQL refuses are refused with its message. `diff` and `generate` write owners, `GRANT`, `REVOKE` and `ALTER DEFAULT PRIVILEGES`; they never create, alter or drop a role, a database or a tablespace. Generated migrations of schemas that use none of the new forms are unchanged.
+
+  Breaking: the AST gains `GrantRole`, `RevokeRole`, `GrantPrivileges`, `RevokePrivileges`, `AlterDefaultPrivileges`, `CreateRole`, `AlterRole`, `AlterRoleRename`, `AlterRoleSetting`, `AlterGroupMembers`, `DropRole`, `CreateDatabase`, `AlterDatabase`, `AlterDatabaseRename`, `AlterDatabaseOwner`, `AlterDatabaseTablespace`, `AlterDatabaseRefreshCollationVersion`, `AlterDatabaseSetting`, `DropDatabase`, `CreateTablespace`, `AlterTablespaceRename`, `AlterTablespaceOwner`, `AlterTablespaceOptions`, `DropTablespace`, `AlterSystem`, `ReassignOwned`, `DropOwned`, `SetRole`, `SetSessionAuthorization`, `ResetRole`, `ResetSessionAuthorization`, `AlterLargeObject`, `DeclareExternalRole`, `DeclareExternalDatabase` and `DeclareExternalTablespace`. The `Grant` element of `CREATE SCHEMA` is replaced by `GrantPrivileges`, and `privileges` and the privilege target have new shapes. `MigrationOperation` gains `GrantPrivileges`, `RevokePrivileges` and `AlterDefaultPrivileges`.
+
+  Breaking: `toDatabaseSchema` and `fromDatabaseSchema` use the core lists `privileges` and `defaultPrivileges`, the cluster state `environment` and the externals `roles`, `databases` and `tablespaces`, written `DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE` (see `@uncutsql/core`).
+
+  Breaking: role and tablespace names are checked. A role that is not predefined or declared external is `UndeclaredRole`, and a tablespace other than `pg_default` that is not declared external is `UndeclaredTablespace`, instead of being recorded as written: add `DECLARE EXTERNAL ROLE name` or `DECLARE EXTERNAL TABLESPACE name`. In schema files, a role or tablespace must be predefined or declared external; in migrations, it can also be created by an earlier statement of the migrations. `pg_global` is refused for a relation.
+
+  Breaking: owners and privileges are part of `diff`, `generate` and the canonical model, and so of drift. `DROP ROLE` is refused while objects, privileges, default privileges, policies or user mappings depend on the role. The elements of `CREATE SCHEMA … AUTHORIZATION r` record `r` as their owner. A partition that writes no `TABLESPACE` takes its parent's.
+
+  Breaking: statements about roles, databases, tablespaces and server settings are modelled in replay, and a schema file that holds one is refused with `UnmanagedClusterObject`: write it in a migration. Statements on large objects, and `CREATE SCHEMA AUTHORIZATION CURRENT_USER` (or `CURRENT_ROLE`, `SESSION_USER`) without a name outside a role switch, are `OpaqueStatement`.
+
+  Breaking: the other new diagnostic codes are `DuplicateRole`, `UndeclaredDatabase`, `DuplicateDatabase`, `DuplicateTablespace`, `UndeclaredParameter` and `ExternalObjectPrivilege`.
+
+  Breaking: messages change. `FunctionRecreated` ends "its owner and privileges are written again as the schema files declare them", the `Expected …` lists name the new statements, the command tag of an object privilege statement is `GRANT` or `REVOKE` (was `GRANT PRIVILEGES`), and a real storage parameter of `nan` is refused.
+
+### Patch Changes
+
+- Updated dependencies [2dc007d]
+  - @uncutsql/core@0.21.0
+
+## 0.15.0
+
+### Minor Changes
+
+- cee34b4: **Breaking:** PostgreSQL catalog objects parse and are modelled: operators, operator families and classes, casts, conversions, languages, transforms, access methods, text search objects, foreign data wrappers, servers, user mappings, foreign tables (with `IMPORT FOREIGN SCHEMA`), publications, subscriptions and `SECURITY LABEL`, with `COMMENT ON` for each. `DECLARE EXTERNAL PUBLICATION | FOREIGN DATA WRAPPER | SERVER` declares those objects when another tool owns them, and `ALTER PUBLICATION … ADD | DROP | SET TABLE` of an external publication manages the members that are managed tables. Each statement has its class and its effect in replay; `diff` and `generate` write the structural ones, and the data-flow model covers their effect on data statements (a read of a foreign table is opaque). Forms PostgreSQL refuses are refused with its message. Generated migrations of schemas that use none of the new forms are unchanged.
+
+  Breaking: the AST gains the statement nodes of these objects (`CreateOperator`, `CreateOperatorFamily`, `CreateOperatorClass`, `CreateCast`, `CreateConversion`, `CreateLanguage`, `CreateTransform`, `CreateAccessMethod`, `CreateTextSearchConfiguration`, `CreateTextSearchDictionary`, `CreateTextSearchParser`, `CreateTextSearchTemplate`, `CreateForeignDataWrapper`, `CreateServer`, `CreateUserMapping`, `CreateForeignTable`, `ImportForeignSchema`, `CreatePublication`, `CreateSubscription`, `SecurityLabel`, their `Alter…` and `Drop…` nodes, and `DropTextSearch`). `USING` of an index or exclusion constraint takes any identifier, and the `Expected …` list of unsupported statements changes.
+
+  Breaking: `toDatabaseSchema` and `fromDatabaseSchema` use the core lists `operators`, `operatorFamilies`, `casts`, `conversions`, `languages`, `transforms`, `accessMethods`, `textSearch`, `foreignData`, `publications`, `subscriptions` and `securityLabels`, and comments on these objects are the matching `CommentTarget` kinds (see `@uncutsql/core`).
+
+  Breaking: a routine in a language that is not declared is `UndeclaredLanguage`, and a table or materialized view with a table access method that is not `heap` or declared is `UndeclaredAccessMethod`, instead of being recorded as written. A name an extension outside the catalog may provide is still accepted.
+
+  Breaking: declared operators and casts join the typing of every query, default, `CHECK`, view and index expression. A call is typed by the operator's function, a shell operator is `UndeclaredOperator`, and a name that a declared operator makes ambiguous gives opaque values and fit questions instead of a proof. `ALTER COLUMN … TYPE` without `USING` is accepted through a declared assignment cast, and its values are opaque, so the fit check asks. A volatile declared operator or cast called in a data statement gives `sideWrites` "every table".
+
+  Breaking: `CREATE`, `ALTER` and `DROP SUBSCRIPTION` and `SECURITY LABEL` on database objects move from the environment class to the structural class.
+
+  Breaking: `UPDATE`, `DELETE`, `MERGE` with an `UPDATE` or `DELETE` action, and `INSERT … ON CONFLICT DO UPDATE` on a table that a publication publishes updates or deletes for, without a usable replica identity, are refused with PostgreSQL's message (55000), at the statement or the call that runs them.
+
+  Breaking: other messages and diagnostics change. An unknown or index table access method is refused instead of recorded, `USING rtree` replays as `gist`, and a table that becomes a foreign table is a removed table for `diff` (and one that stops being foreign, an added one).
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+  - @uncutsql/core@0.20.0
+
+## 0.14.0
+
+### Minor Changes
+
+- 5311ad9: **Breaking:** PostgreSQL schema objects parse and are modelled: views and materialized views (with `REFRESH MATERIALIZED VIEW`), schemas and sequences, functions, procedures, routines, aggregates, triggers, event triggers, rules, policies and row security, extensions, comments on every kind of object, and extended statistics. Each statement has its class and its effect in replay; `diff` and `generate` write the structural ones, and the data-flow model covers their effect on data statements. Forms PostgreSQL refuses are refused with its message. Generated migrations of schemas that use none of the new forms are unchanged, except that `generate` now changes a view in place (`CREATE OR REPLACE VIEW`, `ALTER VIEW`) instead of dropping and recreating it with its dependents, and changes a function's attributes with `ALTER FUNCTION` instead of `CREATE OR REPLACE FUNCTION`.
+
+  Breaking: the AST gains the statement nodes of these objects and of `REFRESH MATERIALIZED VIEW` (`RefreshMaterializedView`); `AlterTable.action` is `actions`, `DropIndex.name` and `schema` are `indexes`, `DropFunction` takes `RoutineReference` items, `CreateTemporaryTable.onCommitDrop` is `onCommit`, and `RenamedIdentitySequence` and `takeRenamedSequences` are removed; `CommentArgument` is removed and `FunctionSearchPathValue` is `FunctionSettingValue`.
+
+  Breaking: `toDatabaseSchema` and `fromDatabaseSchema` use the core lists `eventTriggers`, `rules`, `policies` and `statistics`, and comments on them are the `CommentTarget` kinds `eventTrigger`, `rule`, `policy` and `statistics` (see `@uncutsql/core`).
+
+  Breaking: `REFRESH MATERIALIZED VIEW` is a data statement, no longer an operational one. A read of a materialized view that replay knows is unpopulated, and `CREATE TABLE … AS` or `CREATE MATERIALIZED VIEW` over one, is refused.
+
+  Breaking: `OR REPLACE` replaces in every document. A second `CREATE OR REPLACE FUNCTION` of a signature replaces the first, so the schema-file `DuplicateFunction` rule for it is gone; so is the schema-file `DuplicateTrigger` rule for `OR REPLACE` (the message of a plain duplicate is PostgreSQL's).
+
+  Breaking: `UnknownExtension` and `BuiltinExtension` are removed. An extension outside the catalog is accepted and recorded, and provides nothing the dialect knows; `plpgsql` is a default extension that can be dropped.
+
+  Breaking: every PostgreSQL model now lists `plpgsql` in `extensions` (`emptyDatabaseSchema` and every replayed model), so chain-header digests change. Migration directories and `uncutsql.lock.json` files written by earlier versions no longer verify: `apply` and `verify` report that the replayed migrations differ from the lock's schema, and `finalize` reports that the header schema is not reached. `generate` against such a lock writes `CREATE EXTENSION plpgsql`, which PostgreSQL refuses. No upgrade path is provided: regenerate the migrations, as was done for `apps/demo/examples/postgresql-adoption`.
+
+  Breaking: the refusal of an index on a materialized view (`UnsupportedMaterializedViewIndex`) is removed.
+
+  Breaking: data flows change. A read of a table with row security is filtered by its applicable policies, as an `OpaqueCondition`. A volatile call anywhere a statement runs (views, defaults, checks, domain checks, policies, aggregate support functions and the calls the statement makes) gives `sideWrites` "every table"; a declared aggregate counts as volatile only through its support functions.
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+  - @uncutsql/core@0.19.0
+
 ## 0.13.0
 
 ### Minor Changes

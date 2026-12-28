@@ -2,6 +2,7 @@
 // shape, the executor end to end, error mapping with remedies, and the token kept out of messages.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { Effect } from "effect";
@@ -259,6 +260,96 @@ test("the executor applies, checkpoints and extracts a d1:// target through the 
   );
   assert.equal(exit._tag, "Failure");
   assert.match(String(exit.cause), new RegExp(missingToken));
+});
+
+const virtual = `CREATE TABLE t (id INTEGER PRIMARY KEY);
+CREATE VIRTUAL TABLE docs USING fts5(a);
+CREATE TABLE docs_notes (note TEXT);`;
+const virtualDown = "DROP TABLE docs; DROP TABLE docs_notes; DROP TABLE t;";
+
+/** A target whose database already holds `sql`. */
+const created = (sql: string) => {
+  const id = randomUUID();
+  const database = new DatabaseSync(":memory:");
+  database.exec(sql);
+  fake.databases.set(id, database);
+  return `d1://account/${id}`;
+};
+
+const tables = (where: string) =>
+  fake.databases
+    .get(where.slice("d1://account/".length))!
+    .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((row) => row.name);
+
+const partNames = async (where: string) =>
+  (await run(remote.extract!(where))).parts.map((part) => part.name).sort();
+
+test("a database with an FTS5 table applies, extracts, rolls back and drops it", async () => {
+  const first = await source(1, "", virtual, virtualDown);
+  const desired = await run(model(virtual));
+  const where = `d1://account/${randomUUID()}`;
+  assert.deepEqual(await run(remote.apply(where, [first], desired, verify)), {
+    appliedIds: [1],
+    lastAppliedId: 1,
+  });
+  assert.ok(tables(where).includes("docs_data"));
+  assert.deepEqual(await run(remote.apply(where, [first], desired, verify)), {
+    appliedIds: [],
+    lastAppliedId: 1,
+  });
+  const tip = await run(remote.checkpoint(where));
+  assert.deepEqual(tip, { id: 1, sha256: first.sha256 });
+  assert.deepEqual(await partNames(where), ["docs", "docs_notes", "t"]);
+  await run(remote.rollback!(where, [first], await run(model("")), verify, tip));
+  assert.deepEqual(tables(where), ["__uncutsql_migrations"]);
+});
+
+test("an adopted database with an FTS5 table takes the migration that drops it", async () => {
+  const first = await source(1, "", virtual, virtualDown);
+  const kept = "CREATE TABLE t (id INTEGER PRIMARY KEY); CREATE TABLE docs_notes (note TEXT);";
+  const second = await source(2, virtual, kept, "CREATE VIRTUAL TABLE docs USING fts5(a);");
+  const where = created(virtual);
+  await run(remote.adopt!(where, [first], verify, await run(model(virtual))));
+  assert.deepEqual(await run(remote.checkpoint(where)), { id: 1, sha256: first.sha256 });
+  assert.deepEqual(
+    await run(remote.apply(where, [first, second], await run(model(kept)), verify)),
+    {
+      appliedIds: [2],
+      lastAppliedId: 2,
+    },
+  );
+  assert.deepEqual(tables(where), ["__uncutsql_migrations", "docs_notes", "t"]);
+});
+
+test("a user table with a name FTS5 reserves but did not create is kept", async () => {
+  // The user's table comes first: after the virtual table, the name is reserved.
+  const schema = `CREATE TABLE docs_docsize (x);
+CREATE VIRTUAL TABLE docs USING fts5(a, columnsize=0);`;
+  const where = `d1://account/${randomUUID()}`;
+  const first = await source(1, "", schema, "DROP TABLE docs; DROP TABLE docs_docsize;");
+  await run(remote.apply(where, [first], await run(model(schema)), verify));
+  assert.deepEqual(await partNames(where), ["docs", "docs_docsize"]);
+});
+
+test("apply refuses a virtual table without history, and a desired one it cannot hold", async () => {
+  const schema = "CREATE VIRTUAL TABLE docs USING fts5(a);";
+  const first = await source(1, "", schema, "DROP TABLE docs;");
+  const desired = await run(model(schema));
+  const where = created(schema);
+  const refused = await Effect.runPromiseExit(remote.apply(where, [first], desired, verify));
+  assert.equal(refused._tag, "Failure");
+  assert.match(String(refused.cause), /Refusing to adopt a nonempty database/);
+  for (const identity of [
+    { catalog: "temp", name: "docs" },
+    { catalog: "main", name: "__uncutsql_apply_guard" },
+  ]) {
+    const held = { ...desired, virtualTables: [{ ...desired.virtualTables![0]!, identity }] };
+    const exit = await Effect.runPromiseExit(remote.apply(where, [first], held, verify));
+    assert.equal(exit._tag, "Failure");
+    assert.match(String(exit.cause), /D1 migrations use the main database only/);
+  }
 });
 
 test("a migration refused by D1 over REST names the migration, D1's message and a remedy", async () => {

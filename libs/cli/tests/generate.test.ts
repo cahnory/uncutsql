@@ -191,6 +191,29 @@ test("the interactive prompt offers drop_if_empty first only when the dialect se
   assert.match(unsupported.transcript(), /1\) .*Drop and discard/);
 });
 
+test("the interactive prompt offers exactly the listed answers of a virtual table", async () => {
+  const item: MigrationDecision = {
+    answers: ["copy", "drop", "drop_if_empty", "rebuild"],
+    candidates: ["bar"],
+    id: "virtual",
+    question: "Recreate virtual table app.foo?",
+    resolution: { action: "pending" },
+    table: { name: "foo", schema: "app" },
+  };
+  const guarded = scriptedConversation(["3"]);
+  assert.deepEqual(await answerRemoval(item, true, guarded.ui), { action: "copy" });
+  assert.match(guarded.transcript(), /Choose 1-5 /);
+  assert.match(guarded.transcript(), /1\) Drop only if the table is empty/);
+  assert.match(guarded.transcript(), /3\) Copy the rows/);
+  assert.match(guarded.transcript(), /4\) Rebuild the index/);
+  assert.match(guarded.transcript(), /5\) Rename to "bar"/);
+  assert.doesNotMatch(guarded.transcript(), /Migrate/);
+
+  const unsupported = scriptedConversation(["1"]);
+  assert.deepEqual(await answerRemoval(item, false, unsupported.ui), { action: "drop" });
+  assert.doesNotMatch(unsupported.transcript(), /Drop only if/);
+});
+
 test("the interactive prompt offers drop and rename for an enum, and migrate for a value", async () => {
   const type = {
     candidates: ["state"],

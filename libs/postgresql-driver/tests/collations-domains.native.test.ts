@@ -1,7 +1,7 @@
 // Collations and domains in the driver (ADR 0057 Decision 5.10, PGE-11-2-b): `inspectDatabase` reads
 // them into the model the replay of the same SQL builds, in the canonical form; the fingerprint
 // reads the texts and properties the canonical form drops; `extract` writes and replays them;
-// `apply` still refuses `PREPARE` (ADR 0046 Decision 2.1). The environment variables of
+// `apply` refuses `LISTEN` (ADR 0075 Decision 13.2). The environment variables of
 // `native.test.ts` apply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -19,7 +19,7 @@ import { catalogFingerprint } from "../src/catalog.ts";
 import { setUpTransaction } from "../src/connection.ts";
 import { describeDifferences } from "../src/differences.ts";
 import { applyMigrations, extract as extractOperation, inspectDatabase } from "../src/index.ts";
-import { listUserNamespaces } from "../src/inspect.ts";
+import { wholeScope } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -84,7 +84,7 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
 const inspectedModel = async (client: pg.Client) => {
   await client.query("BEGIN");
   await Effect.runPromise(setUpTransaction(client));
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const read = await Effect.runPromise(inspectDatabase(client, scope));
   await client.query("COMMIT");
   return read;
@@ -109,13 +109,13 @@ for (const [name, sql] of cases) {
   );
 }
 
-/** The canonical replay of `sql`, whose comments are dropped as the script check refuses them. */
+/** The canonical replay of `sql`, the model `inspectedModel` is compared with. */
 const canonicalReplayed = async (sql: string): Promise<DatabaseSchema> =>
   Effect.runPromise(canonicalDatabaseSchema(await replayedModel(sql)));
 
 const fingerprintOf = async (client: pg.Client) => {
   await client.query("BEGIN; SET LOCAL search_path = public");
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
   await client.query("COMMIT");
   return fingerprint;
@@ -181,17 +181,35 @@ native("a database without domains and collations has no row for them in its fin
       ["c"],
     );
     assert.deepEqual(Object.keys(fingerprint).toSorted(), [
+      "accessMethods",
+      "casts",
       "columns",
       "comments",
       "constraints",
+      "conversions",
+      "defaultPrivileges",
       "enums",
       "extensions",
+      "foreignData",
+      "foreignTables",
       "functions",
       "identitySequences",
       "indexes",
+      "languages",
+      "operatorFamilies",
+      "operators",
+      "owners",
+      "privileges",
+      "publicationMembers",
+      "publications",
       "relations",
       "schemas",
+      "securityLabels",
       "sequences",
+      "statistics",
+      "subscriptions",
+      "textSearch",
+      "transforms",
       "triggers",
       "views",
     ]);
@@ -248,7 +266,7 @@ const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string)
       : Effect.void,
   );
 
-native("apply runs domains and collations, and refuses PREPARE before anything runs", async () => {
+native("apply runs domains and collations, and refuses LISTEN before anything runs", async () => {
   await server.withDatabase(async (client) => {
     const url = (await server.cluster()).url(client.database!);
     const model = await replayedModel(`CREATE SCHEMA app;
@@ -274,12 +292,12 @@ native("apply runs domains and collations, and refuses PREPARE before anything r
   });
   await server.withDatabase(async (client) => {
     const url = (await server.cluster()).url(client.database!);
-    const migrations = [source(1, "CREATE SCHEMA app", "PREPARE p AS SELECT 1")];
+    const migrations = [source(1, "CREATE SCHEMA app", "LISTEN c")];
     await assert.rejects(
       Effect.runPromise(
         applyMigrations(url, migrations, await replayedModel("CREATE SCHEMA app;"), verify),
       ),
-      /statement 3 is not allowed in a migration: PREPARE p AS SELECT 1/,
+      /statement 3 is not allowed in a migration: .*: LISTEN c$/m,
     );
     const { rows } = await client.query("SELECT 1 FROM pg_namespace WHERE nspname = 'app'");
     assert.equal(rows.length, 0);

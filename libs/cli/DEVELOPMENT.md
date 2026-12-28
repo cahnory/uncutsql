@@ -828,9 +828,11 @@ written. A file without comments is written exactly as before. `modify` is not u
 files: removing an array element with it also removes the comments above the next one, and
 inserting one reformats its neighbour.
 
-The decisions schema covers snapshots and the resolutions for removal, rename and type-change
-questions. The CLI also checks snapshot freshness, decision identities, rename candidates, duplicate
-targets and whether fallback literals fit.
+The decisions schema covers snapshots (including virtual tables) and the resolutions for removal,
+rename, virtual table and type-change questions. `copy` and `rebuild` are valid only in an entry
+with `answers`, the virtual table actions that question offers; the CLI checks that the chosen
+action is listed there. The CLI also checks snapshot freshness, decision identities, rename
+candidates, duplicate targets and whether fallback literals fit.
 The generated `uncutsql.lock.json` is managed by the CLI and has no editor schema.
 
 ## Migration file headers

@@ -272,7 +272,7 @@ A root node whose `from` is a source (ADR 0063) takes `onMissing` like one that 
 ## Profiles
 
 The package receives its schema and never derives it: `@uncutsql/generator-query` does, from the
-TypeScript application contract (version 4,
+TypeScript application contract (version 5,
 [ADR 0059](../../docs/adr/0059-database-facts-in-the-application-contract.md)), so the package
 depends neither on the generator nor on the mapper (`scripts/check-codegen-boundaries.ts` holds it
 to no project dependency; the dialects and the generator are edges of its tests alone). The

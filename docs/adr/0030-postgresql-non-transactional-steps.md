@@ -103,7 +103,7 @@ The second comment line is fixed, and appears only when steps follow `COMMIT`. A
    - `DROP INDEX CONCURRENTLY schema.name`, one name, without `IF EXISTS` or `CASCADE`;
    - `COMMENT ON INDEX`.
 
-   Anything else after `COMMIT` is refused: "statement 7 is not allowed after COMMIT: …". Transactional statements are refused there too, because each step commits on its own.
+   Anything else after `COMMIT` is refused: "statement 7 is not allowed after COMMIT: …". Transactional statements are refused there too, because each step commits on its own. Amended by [ADR 0075](0075-postgresql-operational-statements.md) Decision 14: maintenance statements and `DETACH PARTITION … CONCURRENTLY` are steps too.
 
 5. **Reserved names.** `__uncutsql_progress` is refused like `__uncutsql_migrations`. The `__uncutsql_` prefix rule already covers it.
 6. **Execution.** Each step runs as a single simple query, outside any transaction (P1). A multi-statement query would be a transaction block.

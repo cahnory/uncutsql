@@ -1,0 +1,12 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "operatorFamilies": [
+      {
+        "definition": {},
+        "identity": { "name": "ops", "schema": "public" },
+        "method": "btree"
+      }
+    ]
+  }
+}

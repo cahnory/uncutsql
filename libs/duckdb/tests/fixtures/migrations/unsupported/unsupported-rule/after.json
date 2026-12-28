@@ -1,0 +1,13 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER)",
+  "merge": {
+    "rules": [
+      {
+        "definition": { "event": "insert" },
+        "identity": { "name": "audit" },
+        "name": "audit",
+        "target": { "name": "t" }
+      }
+    ]
+  }
+}

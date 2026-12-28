@@ -131,7 +131,7 @@ test("a query has no structural effect, in a schema or a migration", () => {
   const queries = "SELECT * FROM t; VALUES (1); TABLE u; (SELECT 1);";
   assert.deepEqual(model(queries), model(""));
   assert.deepEqual(model(`BEGIN; ${queries} COMMIT;`), model(""));
-  assert.deepEqual(failures("BEGIN; COMMIT; TABLE t;")[0]?.[0], "DataStatementAfterCommit");
+  assert.deepEqual(failures("BEGIN; COMMIT; TABLE t;")[0]?.[0], "StatementAfterCommit");
   assert.match(failures("BEGIN; COMMIT; TABLE t;")[0]![1]!, /^TABLE comes after COMMIT:/);
 });
 
@@ -261,21 +261,24 @@ test("the language service completes table names in a query", () => {
   }
 });
 
-test("set_config on search_path, or on an unknown setting name, is NotModelledYet", () => {
-  for (const sql of [
-    "SELECT pg_catalog.set_config('search_path', '', false);",
-    "SELECT set_config('SEARCH_PATH', 'x', true);",
-    "SELECT set_config(current_setting('a'), 'x', true);",
-    "INSERT INTO u SELECT set_config('search_path', 'x', false), 'y';",
-    "WITH s AS (SELECT set_config('search_path', 'x', false)) SELECT * FROM s;",
-  ]) {
+test("a set_config of search_path that may not run, or with a computed name, is refused", () => {
+  for (const [sql, code] of [
+    ["SELECT set_config(current_setting('a'), 'x', true);", "OpaqueStatement"],
+    ["INSERT INTO u SELECT set_config('search_path', 'x', false), 'y';", "OpaqueStatement"],
+    [
+      "WITH s AS (SELECT set_config('search_path', 'x', false)) SELECT * FROM s;",
+      "OpaqueStatement",
+    ],
+  ] as const) {
     const found = failures(sql);
     assert.equal(found.length, 1, sql);
-    assert.equal(found[0]![0], "NotModelledYet", sql);
-    assert.match(String(found[0]![1]), /search_path/, sql);
+    assert.equal(found[0]![0], code, sql);
+    assert.match(String(found[0]![1]), /search_path|setting name/, sql);
   }
   for (const sql of [
     "SELECT set_config('application_name', 'x', false);",
+    "SELECT pg_catalog.set_config('search_path', '', false);",
+    "SELECT set_config('SEARCH_PATH', 'x', true);",
     "SELECT other.set_config('search_path', 'x', false);",
   ]) {
     assert.deepEqual(failures(sql), [], sql);

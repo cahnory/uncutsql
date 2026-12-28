@@ -40,12 +40,6 @@ const failure = (source: string): string => {
   return String(result.failure);
 };
 
-/** `source` is rejected with a committed error naming `what` as not supported. */
-const unsupported = (source: string, what: string) => {
-  const message = failure(source);
-  assert.ok(message.includes(`(${what} is not supported)`), `${source}: ${message}`);
-};
-
 const column = (name: string) => ({ _tag: "ColumnReference", column: name }) as const;
 
 test("CREATE INDEX parses its forms and formats them canonically", () => {
@@ -220,22 +214,21 @@ test("ON ONLY is kept exactly when written", () => {
   );
 });
 
-test("REINDEX and materialized view indexes stay rejected by name", () => {
+test("an index on a materialized view is modelled", () => {
   const statements = document(schema, trivia);
-  for (const [source, name] of [["REINDEX INDEX CONCURRENTLY i", "REINDEX"]] as const) {
-    const result = run(Effect.result(statements.decode(source)));
-    assert.ok(Result.isFailure(result), source);
-    assert.match(String(result.failure), new RegExp(name), source);
-  }
   for (const concurrently of ["", "CONCURRENTLY "]) {
     const items = run(
       statements.decode(
         `CREATE MATERIALIZED VIEW v AS SELECT 1 AS a; CREATE INDEX ${concurrently}i ON v (a)`,
       ),
     );
-    const result = run(Effect.result(toDatabaseSchema(items)));
-    assert.ok(Result.isFailure(result));
-    assert.match(String(result.failure.message), /indexes on materialized views/);
+    const model = run(toDatabaseSchema(items));
+    assert.deepEqual(
+      (
+        (model.views![0]!.options?.["postgresql:indexes"] ?? []) as unknown as { name: string }[]
+      ).map((item) => item.name),
+      ["i"],
+    );
   }
 });
 
@@ -283,16 +276,15 @@ test("the model holds the CONCURRENTLY opt-in, which canonical models leave out"
   }
 });
 
-test("out-of-scope forms are committed errors naming the form", () => {
-  unsupported("CREATE INDEX i ON t USING rum (a)", "index access method rum");
-  unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
-  unsupported("CREATE INDEX i ON t USING heap (a)", "index access method heap");
-  unsupported("CREATE INDEX i ON t USING gin (a my_ops)", "operator class my_ops");
-  unsupported(`CREATE INDEX i ON t (a "TEXT_OPS")`, "operator class TEXT_OPS");
-  unsupported(
+test("an operator class name is kept as written: replay says whether it exists", () => {
+  for (const written of [
+    "CREATE INDEX i ON t USING gin (a my_ops)",
+    `CREATE INDEX i ON t (a "TEXT_OPS")`,
     "CREATE INDEX i ON t (a public.text_pattern_ops)",
-    "operator class public.text_pattern_ops",
-  );
+    "CREATE INDEX i ON t (a s.my_ops)",
+  ]) {
+    roundTrip(written, written);
+  }
 });
 
 test("WITH, TABLESPACE and operator class parameters round-trip in PostgreSQL's order", () => {
@@ -318,8 +310,9 @@ test("WITH, TABLESPACE and operator class parameters round-trip in PostgreSQL's 
 
 test("index storage parameters and tablespace are the postgresql:parameters and postgresql:tablespace options", () => {
   const options = (clause: string) =>
-    modelOfDocument(`CREATE TABLE t (a integer, b text); CREATE INDEX i ON t (a) ${clause};`)
-      .tables[0]!.indexes![0]!.options;
+    modelOfDocument(
+      `DECLARE EXTERNAL TABLESPACE fast; CREATE TABLE t (a integer, b text); CREATE INDEX i ON t (a) ${clause};`,
+    ).tables[0]!.indexes![0]!.options;
   assert.deepEqual(options("WITH (fillfactor = '70', deduplicate_items)"), {
     "postgresql:parameters": ["deduplicate_items=true", "fillfactor=70"],
   });
@@ -327,7 +320,7 @@ test("index storage parameters and tablespace are the postgresql:parameters and 
   // `pg_default` is the default and is absent.
   assert.equal(options("TABLESPACE pg_default"), undefined);
   const model = modelOfDocument(
-    "CREATE TABLE t (a integer); CREATE INDEX i ON t USING brin (a int4_minmax_multi_ops(values_per_range = 0100)) WITH (pages_per_range = 8) TABLESPACE fast;",
+    "DECLARE EXTERNAL TABLESPACE fast; CREATE TABLE t (a integer); CREATE INDEX i ON t USING brin (a int4_minmax_multi_ops(values_per_range = 0100)) WITH (pages_per_range = 8) TABLESPACE fast;",
   );
   assert.deepEqual(model.tables[0]!.indexes![0]!.terms, [
     {
@@ -518,7 +511,6 @@ test("invalid indexes are rejected", () => {
     "CREATE INDEX i ON t (a) WHERE",
     "CREATE INDEX i ON a.b.c (a)",
     "CREATE INDEX i ON t (a ASC DESC)",
-    "CREATE INDEX i ON t (a NULLS)",
     "CREATE INDEX i ON t ((SELECT 1))",
     // INCLUDE takes plain columns only, as in PostgreSQL.
     "CREATE INDEX i ON t (a) INCLUDE ()",

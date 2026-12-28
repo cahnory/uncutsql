@@ -147,3 +147,36 @@ test("a rollback report names the down script", async () => {
     ].join("\n"),
   );
 });
+
+test("missing roles, databases and tablespaces are reported by name, with the migrations relying on each", async () => {
+  const cluster = {
+    databases: [{ name: "analytics" }],
+    roles: [{ name: "app_owner" }, { name: "reader" }],
+    tablespaces: [{ name: "fast" }],
+  };
+  const catalogs: string[] = [];
+  const empty = { query: async (sql: string) => (catalogs.push(sql), { rows: [] }) };
+  const found = await Effect.runPromise(
+    externalMismatches(empty as unknown as PostgresSession, cluster),
+  );
+  assert.ok(catalogs.some((sql) => sql.includes("FROM pg_roles WHERE rolname = E'reader'")));
+  assert.ok(catalogs.some((sql) => sql.includes("FROM pg_database WHERE datname = E'analytics'")));
+  assert.ok(catalogs.some((sql) => sql.includes("FROM pg_tablespace WHERE spcname = E'fast'")));
+  assert.equal(
+    formatExternalsReport("up", cluster, found, [
+      { externals: { roles: [{ name: "app_owner" }] }, id: 1 },
+      { externals: { tablespaces: [{ name: "fast" }] }, id: 2 },
+      { externals: { roles: [{ name: "app_owner" }] }, id: 3 },
+    ]),
+    [
+      header,
+      "  role app_owner is missing: needed by migrations 1, 3",
+      `  role reader is missing: ${unrelied}`,
+      `  database analytics is missing: ${unrelied}`,
+      "  tablespace fast is missing: needed by migration 2",
+      windows,
+      "  role app_owner: 1–3",
+      "  tablespace fast: 2",
+    ].join("\n"),
+  );
+});

@@ -1,0 +1,3 @@
+BEGIN;
+ALTER SCHEMA app OWNER TO pg_monitor;
+COMMIT;

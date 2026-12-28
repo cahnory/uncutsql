@@ -9,6 +9,7 @@ import {
   flowHasNonInputRead,
   generatedColumns,
   normalizedShape,
+  relations,
   sameTable,
   statementGroups,
   versionClass,
@@ -818,7 +819,7 @@ export const foldFlows = (
   visit?: (group: readonly StatementFlow[], tables: FoldState) => void,
 ): NetFlow => {
   const tables: Tables = new Map(
-    schema.tables.map(({ columns, identity }) => [
+    relations(schema).map(({ columns, identity }) => [
       tableKey(identity),
       {
         added: [],

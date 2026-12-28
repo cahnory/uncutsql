@@ -6,6 +6,23 @@ import type { Catalog, Item } from "./catalog.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/**
+ * What the setup left open on the engine: a transaction, or a database attached beyond `main` and
+ * `temp`; undefined when neither.
+ */
+const stateLeft = (database: DatabaseSync): string | undefined => {
+  if (database.isTransaction) {
+    return "a transaction open";
+  }
+  const names = database
+    .prepare("SELECT name FROM pragma_database_list")
+    .all()
+    .map((row) => row.name);
+  return names.some((name) => name !== "main" && name !== "temp")
+    ? "a database attached"
+    : undefined;
+};
+
 /** `check` on a fresh database after the item's setup: its failure, or the one it throws. */
 const onDatabase = (
   item: Item,
@@ -16,11 +33,13 @@ const onDatabase = (
     if (item.setup !== undefined) {
       database.exec(item.setup);
     }
-    const open = database.isTransaction;
-    if (open !== (item.openTransaction === true)) {
-      return open
-        ? "the setup leaves a transaction open but openTransaction is not set"
-        : "openTransaction is set but the setup leaves no transaction open";
+    const left = stateLeft(database);
+    if (left === undefined) {
+      if (item.oneDocument === true) {
+        return "oneDocument is set but the setup leaves no transaction open and no database attached";
+      }
+    } else if (item.oneDocument !== true) {
+      return `the setup leaves ${left} but oneDocument is not set`;
     }
     return check(database);
   } catch (error) {

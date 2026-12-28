@@ -1,0 +1,10 @@
+DECLARE EXTERNAL ROLE uncutsql_def_r;
+DECLARE EXTERNAL ROLE uncutsql_def_o;
+ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES FOR ROLE uncutsql_def_o GRANT SELECT ON SEQUENCES TO uncutsql_def_r;
+CREATE TABLE added (a integer);
+ALTER TABLE added OWNER TO uncutsql_def_o;
+CREATE TABLE existing (a integer NOT NULL);
+ALTER TABLE existing OWNER TO uncutsql_def_o;
+CREATE TABLE moved (a integer);
+ALTER TABLE moved OWNER TO uncutsql_def_o;

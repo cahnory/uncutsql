@@ -1,7 +1,7 @@
 import { Data, Effect } from "effect";
 
 import type { HarmlessWrites } from "./data-checks.ts";
-import { findTable, sameTable } from "./data-flow.ts";
+import { sameTable } from "./data-flow.ts";
 import type { DataStatementUse, TypeChange } from "./dialect.ts";
 import { sha256Hex } from "./migration-checksum.ts";
 import { schemaValueEqual } from "./model.ts";
@@ -36,7 +36,9 @@ const touches = (
  */
 export const retypedColumns = (original: StatementAt, current: StatementAt): TypeChange[] =>
   current.schema.tables.flatMap((table) => {
-    const previous = findTable(original.schema, table.identity);
+    const previous = original.schema.tables.find((item) =>
+      sameTable(item.identity, table.identity),
+    );
     return table.columns.flatMap((column) => {
       const old = previous?.columns.find((item) => item.key === column.key);
       return old &&

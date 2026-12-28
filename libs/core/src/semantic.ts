@@ -165,15 +165,23 @@ interface SemanticRelationIdentity {
   /** The relation's comment: non-empty, as the database stores it. */
   readonly comment?: string;
   readonly identity: TableIdentity;
-  readonly kind: "table" | "view";
+  readonly kind: "table" | "view" | "virtualTable";
   /** Original SQL relation name. */
   readonly name: string;
 }
+
+/** A column that `SELECT *` does not return, readable when named. It has no write facts. */
+export type SemanticHiddenColumn = Pick<
+  SemanticColumn,
+  "identity" | "name" | "readNullable" | "type"
+>;
 
 export type SemanticRelation =
   | (SemanticRelationIdentity & {
       readonly columns: readonly SemanticColumn[];
       readonly foreignKeys: readonly SemanticForeignKey[];
+      /** Absent when empty. A key may name one of them. */
+      readonly hiddenColumns?: readonly SemanticHiddenColumn[];
       readonly keys: readonly SemanticKey[];
       readonly status: "resolved";
     })

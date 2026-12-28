@@ -1,8 +1,16 @@
-import type { Constraint, DatabaseColumn, DatabaseIndex, DatabaseTable } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseColumn,
+  DatabaseIndex,
+  DatabaseStatistics,
+  DatabaseTable,
+  TableIdentity,
+} from "@uncutsql/core";
 import { stringList } from "@uncutsql/core/utils";
 
 import type { LikeOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { StatisticsTerm } from "../codecs/statistics.ts";
 import {
   checkName,
   columnsAddition,
@@ -17,6 +25,7 @@ import {
 } from "../migration/names.ts";
 import { collateKind, compressionKind, createdValid, storageKind } from "./constraints.ts";
 import { concurrentlyOption, includeOption, withoutAlterOptions } from "./indexes.ts";
+import { derivedStatisticsName, statisticsDefinition, statisticsParts } from "./statistics.ts";
 import { internalStateKeys } from "./trigger-states.ts";
 
 /*
@@ -35,6 +44,7 @@ export interface LikeFlags {
   readonly generated: boolean;
   readonly identity: boolean;
   readonly indexes: boolean;
+  readonly statistics: boolean;
   readonly storage: boolean;
 }
 
@@ -48,6 +58,7 @@ export const likeFlags = (options: readonly LikeOption[]): LikeFlags => {
     generated: false,
     identity: false,
     indexes: false,
+    statistics: false,
     storage: false,
   };
   for (const { include, kind } of options) {
@@ -55,12 +66,48 @@ export const likeFlags = (options: readonly LikeOption[]): LikeFlags => {
       for (const key of Object.keys(flags) as (keyof LikeFlags)[]) {
         flags[key] = include;
       }
-    } else if (kind !== "STATISTICS") {
-      // `STATISTICS` copies extended statistics, which the model does not hold.
+    } else {
       flags[kind.toLowerCase() as keyof LikeFlags] = include;
     }
   }
   return flags;
+};
+
+/**
+ * The extended statistics `INCLUDING STATISTICS` copies (ADR 0061 Decision 14.3), as PostgreSQL's
+ * `generateClonedExtStatsStmt` makes them: each object of `source`, in the order the model holds
+ * them, on `table` with its columns, expressions and kinds. The statistics target and the owner are
+ * not copied (checked natively). Each copy is named as `CREATE STATISTICS` names it for `table`,
+ * numbered while `taken` says the name is used or an earlier copy took it.
+ */
+export const likeStatistics = (
+  source: readonly DatabaseStatistics[],
+  table: TableIdentity,
+  taken: (name: string) => boolean,
+): readonly DatabaseStatistics[] => {
+  const used = new Set<string>();
+  return source.map((item) => {
+    const { columns, expressions, kinds } = statisticsParts(item);
+    const terms: StatisticsTerm[] = [
+      ...columns.map((column): StatisticsTerm => ({ _tag: "StatisticsColumn", column })),
+      ...expressions.map((expression): StatisticsTerm => ({
+        _tag: "StatisticsExpression",
+        expression: expression as Expression,
+      })),
+    ];
+    const name = derivedStatisticsName(
+      table.name,
+      terms,
+      (candidate) => used.has(candidate) || taken(candidate),
+    );
+    used.add(name);
+    return {
+      definition: statisticsDefinition({ columns, expressions, kinds }),
+      identity: { name, schema: table.schema! },
+      name,
+      target: { name: table.name, schema: table.schema! },
+    };
+  });
 };
 
 /** The constraint without the marks of its inheritance in the source and its own comment. */

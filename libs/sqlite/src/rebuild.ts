@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import type { TypeChangeLiteral } from "@uncutsql/core";
+import type { DatabaseVirtualTable, TypeChangeLiteral } from "@uncutsql/core";
 
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
 import type { CreateTable } from "./codecs/create-table-statement/create-table-statement-rule.ts";
@@ -221,6 +221,50 @@ const fallbackSql = (literal: TypeChangeLiteral): Effect.Effect<string, EncodeEr
 
 export const dropGuardSelect = (table: string, column?: string) =>
   `SELECT 1 FROM ${table}${column === undefined ? "" : ` WHERE ${column} IS NOT NULL`} LIMIT 1`;
+
+/**
+ * The shadow record that counts the rows of a contentless table that SQLite cannot scan (ADR 0077,
+ * SQV-07 E): `<table>_<suffix>` holds it, and its first byte is the number of rows.
+ */
+export const rowCountRecords = {
+  fts4: { column: "value", id: 0, suffix: "stat" },
+  fts5: { column: "block", id: 1, suffix: "data" },
+} as const;
+
+/** The count record a `drop_if_empty` guard reads; `undefined` when SQLite can scan the table. */
+export const rowCountRecord = ({ definition, module }: DatabaseVirtualTable) => {
+  const { columnsize, content } = definition as { columnsize?: unknown; content?: unknown };
+  if (content !== "") {
+    return undefined;
+  }
+  if (module === "fts4") {
+    return rowCountRecords.fts4;
+  }
+  return module === "fts5" && columnsize === false ? rowCountRecords.fts5 : undefined;
+};
+
+/** Gives a row when the count record of the shadow table `shadow` says that rows exist. */
+export const countRecordSelect = (shadow: string, column: string, id: number) =>
+  `SELECT 1 FROM ${shadow} WHERE id = ${id} AND hex(substr(${column}, 1, 1)) NOT IN ('', '00') LIMIT 1`;
+
+interface CopiedColumn {
+  readonly source: string;
+  readonly target: string;
+}
+
+/**
+ * Counts the rows of `from` that `to` does not hold as they were: the guard of a copy into an R*Tree,
+ * which converts what it cannot hold. `+` keeps an affinity from converting the other side too.
+ */
+export const copyGuardSelect = (
+  from: string,
+  to: string,
+  id: CopiedColumn,
+  columns: readonly CopiedColumn[],
+) =>
+  `SELECT count(*) FROM ${from} AS o LEFT JOIN ${to} AS n ON n.${id.target} = o.${id.source} WHERE ${columns
+    .map(({ source, target }) => `+o.${source} IS NOT +n.${target}`)
+    .join(" OR ")}`;
 
 export const typeChangeSelect = (table: string, predicate: string) =>
   `SELECT count(*) FROM ${table} WHERE ${predicate}`;

@@ -10,11 +10,14 @@ import type {
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
+  DatabaseIndex,
+  DatabaseSchema,
   DatabaseTable,
   ExtractOmission,
   SchemaValue,
 } from "@uncutsql/core";
-import { extensionByName } from "@uncutsql/postgresql";
+import { compareCodePoints } from "@uncutsql/core/utils";
+import { builtinRoles, extensionByName, fixedExtensionSchema } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import type { PostgresExecutionError } from "./error.ts";
@@ -71,14 +74,14 @@ const unitsQuery = (scope: readonly string[]): string => {
   const qualified = (name: string) => `n.nspname || '.' || ${name}`;
   return `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
-      CASE WHEN c.relkind IN ('r', 'p') THEN 'table' WHEN c.relkind = 'v' THEN 'view'
+      CASE WHEN c.relkind IN ('r', 'p', 'f') THEN 'table' WHEN c.relkind = 'v' THEN 'view'
         WHEN c.relkind = 'm' THEN 'materialized view' WHEN c.relkind = 'S' THEN 'sequence'
         ELSE 'index' END AS kind,
       ${qualified("c.relname")} AS name
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_index x ON x.indexrelid = c.oid
     LEFT JOIN pg_class t ON t.oid = x.indrelid
-    WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S', 'i', 'I') AND ${managed} AND ${notExtensionRelation("c")}
+    WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S', 'i', 'I') AND ${managed} AND ${notExtensionRelation("c")}
       AND ${notHistory("n", "c")} AND (t.oid IS NULL OR ${notHistory("n", "t")})
       AND ${constraintIndexTable("c")} IS NULL AND NOT (c.relkind = 'S' AND ${identityOwned("c")})
     UNION ALL
@@ -366,10 +369,10 @@ const resolve = (catalog: Catalog, scope: readonly string[]) => {
   const refuse = (id: string, kind: string, name: string, suffix?: string) =>
     add(id, () => refused(id, kind, name, suffix));
 
-  /** An extension installed outside the scope; `plpgsql` is always there. */
+  /** An extension installed outside the scope; one in its fixed schema is managed (ADR 0073 15.3). */
   const extension = (name: string): readonly string[] => {
     const schema = catalog.extensions.get(name)!;
-    if (name === "plpgsql" || scope.includes(schema)) {
+    if (fixedExtensionSchema(name) === schema || scope.includes(schema)) {
       return [];
     }
     const id = `extension:${name}`;
@@ -554,6 +557,82 @@ const resolve = (catalog: Catalog, scope: readonly string[]) => {
     return found;
   };
   return { closure, externals, requirements };
+};
+
+/**
+ * The roles that the owners, access lists, default privileges and user mappings of `model` name,
+ * predefined ones apart, by name (ADR 0074 planner decision J8). The model never names the
+ * connected role.
+ */
+export const externalRoles = (model: DatabaseSchema): readonly { readonly name: string }[] => {
+  const names = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (typeof value !== "object" || value === null) {
+      return;
+    }
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "postgresql:owner" && typeof item === "string") {
+        names.add(item);
+      } else {
+        visit(item);
+      }
+    }
+  };
+  visit(model);
+  for (const { definition } of model.collations ?? []) {
+    if (typeof definition["owner"] === "string") {
+      names.add(definition["owner"]);
+    }
+  }
+  for (const item of model.foreignData ?? []) {
+    if (item.kind === "userMapping" && item.role !== "CURRENT_USER" && item.role !== "PUBLIC") {
+      names.add(item.role);
+    }
+  }
+  const defaults = model.defaultPrivileges ?? [];
+  const items = [...(model.privileges ?? []), ...defaults].flatMap((list) => list.items);
+  for (const role of [
+    ...defaults.map((entry) => entry.role),
+    ...items.flatMap(({ grantee, grantor }) => [grantee, grantor]),
+  ]) {
+    if (role !== "CURRENT_USER" && role !== "public") {
+      names.add(role);
+    }
+  }
+  const predefined = new Set(builtinRoles());
+  return [...names]
+    .filter((name) => !predefined.has(name))
+    .toSorted(compareCodePoints)
+    .map((name) => ({ name }));
+};
+
+/**
+ * The tablespaces that the tables, materialized views and indexes of `model` name, by name
+ * (ADR 0074 planner decision J8). The model never names `pg_default`.
+ */
+export const externalTablespaces = (
+  model: DatabaseSchema,
+): readonly { readonly name: string }[] => {
+  const options = [...model.tables, ...(model.views ?? [])].flatMap((relation) => [
+    relation.options,
+    ...((relation.options?.["postgresql:indexes"] ?? []) as unknown as DatabaseIndex[]).map(
+      (index) => index.options,
+    ),
+  ]);
+  const found = [
+    ...options.map((item) => item?.["postgresql:tablespace"]),
+    ...model.tables.flatMap((table) => [
+      ...(table.indexes ?? []).map((index) => index.options?.["postgresql:tablespace"]),
+      // The index of a key.
+      ...table.constraints.map((item) => item.properties["tablespace"]),
+      ...table.columns.flatMap((column) =>
+        column.constraints.map((item) => item.properties["tablespace"]),
+      ),
+    ]),
+  ];
+  return [...new Set(found.filter((name) => typeof name === "string"))]
+    .toSorted(compareCodePoints)
+    .map((name) => ({ name }));
 };
 
 /** The declarations of the externals that the units of `units` need. */

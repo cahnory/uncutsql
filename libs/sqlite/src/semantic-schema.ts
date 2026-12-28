@@ -9,6 +9,7 @@ import type {
 
 import { resolveTableColumns } from "./semantic-columns.ts";
 import { resolveTableKeys } from "./semantic-keys.ts";
+import { resolveVirtualTable } from "./semantic-virtual-tables.ts";
 
 const qualifiedName = (identity: TableIdentity, name: string) =>
   `${JSON.stringify(identity.catalog ?? "main")}.${JSON.stringify(name)}`;
@@ -46,6 +47,34 @@ export const resolveSemanticSchema = (
         status: "resolved",
       };
     });
+
+    for (const table of schema.virtualTables ?? []) {
+      const facts = resolveVirtualTable(table);
+      const relation = {
+        identity: table.identity,
+        kind: "virtualTable",
+        name: table.name,
+      } as const;
+      if (facts === undefined) {
+        diagnostics.push({
+          code: "sqlite.virtual-table.unsupported",
+          message: `Virtual table ${qualifiedName(table.identity, table.name)} will be omitted by consumers that require resolved relations: the columns of module ${JSON.stringify(table.module)} are not known.`,
+          severity: "warning",
+          subjects: [{ identity: table.identity, kind: "relation" }],
+        });
+        relations.push({ ...relation, status: "unsupported" });
+        continue;
+      }
+      const { columns, hiddenColumns, keys } = facts;
+      relations.push({
+        ...relation,
+        columns,
+        foreignKeys: [],
+        ...(hiddenColumns.length ? { hiddenColumns } : {}),
+        keys,
+        status: "resolved",
+      });
+    }
 
     for (const view of schema.views ?? []) {
       diagnostics.push({

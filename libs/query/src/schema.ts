@@ -30,6 +30,11 @@ export interface GraphRead {
 }
 
 export interface GraphColumn {
+  /**
+   * A column that `SELECT *` does not return (the `rowid` or `rank` of a virtual table): a query
+   * reads it by name, and `RowOfTable` leaves it out.
+   */
+  readonly hidden?: true;
   /** Whether an insert must, may or cannot write the column (NOT NULL without default, default, generated). */
   readonly insert: "forbidden" | "optional" | "required";
   readonly nullable: boolean;

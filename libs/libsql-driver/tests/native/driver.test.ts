@@ -173,6 +173,7 @@ native("the script runner refuses envelopes, pragmas and statements as script.ts
       ["EXPLAIN BEGIN;\nCOMMIT;", /EXPLAIN transaction statements are not supported/],
       [envelope("SAVEPOINT s;"), /Attached databases and savepoints/],
       [envelope("ATTACH ':memory:' AS x;"), /Attached databases and savepoints/],
+      [envelope("DETACH x;"), /Attached databases and savepoints/],
       [envelope('DROP TABLE "__UNCUTSQL_MIGRATIONS";'), /cannot access the applied-history table/],
       [envelope("CREATE TABLE a (x INTEGER NOT NUL);"), /syntax error/],
     ];
@@ -315,6 +316,33 @@ CREATE INDEX vi ON v (libsql_vector_idx(e, 'metric=cosine'));`;
       appliedIds: [],
       lastAppliedId: 1,
     });
+  }),
+);
+
+native("an FTS5 and an R*Tree table are created, inspected without drift and dropped", () =>
+  withTarget(async (path) => {
+    const virtual = `CREATE TABLE keep (x);
+CREATE VIRTUAL TABLE docs USING fts5(title, body);
+CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1);`;
+    const { migrations } = generate([virtual, "CREATE TABLE keep (x);"]);
+    const [create, drop] = migrations as [MigrationSource, MigrationSource];
+    const names = () =>
+      query(path, "SELECT name FROM pragma_table_list WHERE type IN ('virtual', 'shadow')").map(
+        (row) => String(row.name),
+      );
+
+    await run(executor.apply(path, [create], model(virtual), verify));
+    assert.ok(["docs", "docs_data", "boxes", "boxes_node"].every((name) => names().includes(name)));
+    const { omitted, parts } = await run(executor.extract!(path));
+    assert.deepEqual(omitted, []);
+    assert.deepEqual(parts.map((part) => part.name).sort(), ["boxes", "docs", "keep"]);
+    assert.deepEqual(await run(executor.apply(path, [create], model(virtual), verify)), {
+      appliedIds: [],
+      lastAppliedId: 1,
+    });
+
+    await run(executor.apply(path, [create, drop], model("CREATE TABLE keep (x);"), verify));
+    assert.deepEqual(names(), []);
   }),
 );
 

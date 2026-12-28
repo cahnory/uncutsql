@@ -31,9 +31,16 @@ export const internalStateKeys: readonly string[] = [
 export const isTriggerState = (value: unknown): value is TriggerState =>
   value === "always" || value === "disabled" || value === "replica";
 
-/** Whether a trigger in this state does not fire in the `origin` replication role. */
-export const firesOnlyOutsideOrigin = (state: unknown): boolean =>
-  state === "disabled" || state === "replica";
+/** The values of `session_replication_role`. */
+export type ReplicationRole = "local" | "origin" | "replica";
+
+/**
+ * Whether a trigger, rule or internal foreign-key trigger in this state fires in the replication
+ * role, `origin` when absent (ADR 0075 Decision 5.4): `origin` and `local` fire the enabled and
+ * `always` ones, `replica` the `replica` and `always` ones.
+ */
+export const firesIn = (state: unknown, role: ReplicationRole | undefined): boolean =>
+  state !== "disabled" && (state === "always" || (state === "replica") === (role === "replica"));
 
 /** The state a mode gives, absent for the default `ORIGIN`. */
 export const stateOfMode = (mode: TriggerMode): TriggerState | undefined =>
@@ -88,17 +95,19 @@ export const withConstraintState = (
   return { ...item, properties: state === undefined ? rest : { ...rest, [key]: state } };
 };
 
-/** The trigger with its `enabled` key set to `state`, or without it. */
-export const withTriggerState = (
-  trigger: DatabaseTrigger,
+/** The trigger (or rule) with its `enabled` key set to `state`, or without it. */
+export const withTriggerState = <T extends Pick<DatabaseTrigger, "definition">>(
+  trigger: T,
   state: TriggerState | undefined,
-): DatabaseTrigger => {
+): T => {
   const { [enabledKey]: _removed, ...rest } = trigger.definition as Readonly<Record<string, never>>;
   return { ...trigger, definition: state === undefined ? rest : { ...rest, [enabledKey]: state } };
 };
 
 /** The state of a user trigger. */
-export const triggerStateOf = (trigger: DatabaseTrigger): TriggerState | undefined => {
+export const triggerStateOf = (
+  trigger: Pick<DatabaseTrigger, "definition">,
+): TriggerState | undefined => {
   const state = (trigger.definition as { readonly enabled?: unknown })[enabledKey];
   return isTriggerState(state) ? state : undefined;
 };

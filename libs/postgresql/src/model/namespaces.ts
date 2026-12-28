@@ -5,7 +5,7 @@ import type { DatabaseNamespace } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateSchema } from "../codecs/create-schema.ts";
-import { predefinedNamespaces, predefinedOption } from "./identity.ts";
+import { memberOfKey, ownerOption, predefinedNamespaces, predefinedOption } from "./identity.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
@@ -23,13 +23,19 @@ export const namespaceStatement = (
     namespace.identity.name !== namespace.name ||
     typeof namespace.name !== "string" ||
     options === undefined ||
-    options.some(([key, value]) => key !== predefinedOption || value !== true)
+    options.some(
+      ([key, value]) =>
+        !(key === predefinedOption && value === true) &&
+        !(key === ownerOption && typeof value === "string") &&
+        !(key === memberOfKey && typeof value === "string"),
+    )
   ) {
     return refuse(
       "Database model contains a namespace with a catalog, option or identity unsupported by PostgreSQL",
     );
   }
-  const predefined = options.length > 0;
+  const predefined = options.some(([key]) => key === predefinedOption);
+  const owner = options.find(([key]) => key === ownerOption)?.[1] as string | undefined;
   if (predefined !== predefinedNamespaces.includes(namespace.name)) {
     return refuse(
       predefined
@@ -38,6 +44,15 @@ export const namespaceStatement = (
     );
   }
   return Effect.succeed(
-    predefined ? [] : [{ _tag: "CreateSchema", ifNotExists: false, name: namespace.name }],
+    predefined
+      ? []
+      : [
+          {
+            _tag: "CreateSchema",
+            ...(owner === undefined ? {} : { authorization: owner }),
+            ifNotExists: false,
+            name: namespace.name,
+          },
+        ],
   );
 };

@@ -1,32 +1,27 @@
-// The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Views,
-// triggers, schemas and extensions are dropped one at a time, without a drop behavior; sequences and
-// functions in lists that end with `RESTRICT`; indexes and types in lists, with `IF EXISTS` and an
-// optional `CASCADE` or `RESTRICT` (ADR 0056 Decision 9, ADR 0057 Decision 5.9). Elsewhere
-// `CASCADE` is a committed error.
+// The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Triggers
+// are dropped one at a time; views, functions, procedures, routines, indexes, sequences, schemas,
+// extensions and types in lists, with `IF EXISTS` and an
+// optional `CASCADE` or `RESTRICT` (ADR 0056 Decision 9, ADR 0057 Decision 5.9, ADR 0061 Decision
+// 3.5). Elsewhere `CASCADE` is a committed error.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
-import type { Codec, ParseError } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
+import { routineReferenceCodec, routineWords } from "./alter-function.ts";
+import type { RoutineReference, RoutineWord } from "./alter-function.ts";
 import { encodeExtensionName, readExtensionName } from "./create-extension.ts";
-import { functionType } from "./create-function.ts";
-import type { FunctionType } from "./create-function.ts";
 import {
-  closeParen,
   comma,
   decodeQualifiedName,
   encodeQualifiedName,
   finish,
   need,
-  openParen,
-  peek,
   phrase,
   reader,
   take,
   takeDropBehavior,
 } from "./create-table/clauses.ts";
-import type { Reader } from "./create-table/clauses.ts";
-import { rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";
@@ -50,18 +45,34 @@ export interface DropIndex {
   readonly indexes: readonly DroppedIndex[];
 }
 
-/** `DROP [MATERIALIZED] VIEW [schema.]name`. */
-export interface DropView {
-  readonly _tag: "DropView";
-  /** `MATERIALIZED`, written. */
-  readonly materialized?: true;
+/** `[schema.]name` of a dropped view. */
+export interface DroppedView {
   readonly name: string;
   readonly schema?: string;
 }
 
-/** `DROP TRIGGER name ON [schema.]relation`. `schema` and `table` name the relation. */
+/** `DROP [MATERIALIZED] VIEW [IF EXISTS] [schema.]name [, …] [CASCADE | RESTRICT]`. */
+export interface DropView {
+  readonly _tag: "DropView";
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing view is skipped. */
+  readonly ifExists?: true;
+  /** `MATERIALIZED`, written. */
+  readonly materialized?: true;
+  /** At least one view, in written order. */
+  readonly views: readonly DroppedView[];
+}
+
+/**
+ * `DROP TRIGGER [IF EXISTS] name ON [schema.]relation [CASCADE | RESTRICT]`: one trigger.
+ * `schema` and `table` name the relation; `RESTRICT`, the default, is read and not kept.
+ */
 export interface DropTrigger {
   readonly _tag: "DropTrigger";
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing trigger, or a missing relation, is skipped. */
+  readonly ifExists?: true;
   readonly name: string;
   readonly schema?: string;
   readonly table: string;
@@ -84,39 +95,60 @@ export interface DropType {
   readonly types: readonly DroppedType[];
 }
 
-/** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
+/** `DROP SEQUENCE [IF EXISTS] [schema.]name [, …] [CASCADE | RESTRICT]`. */
 export interface DropSequence {
   readonly _tag: "DropSequence";
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing sequence is skipped. */
+  readonly ifExists?: true;
   /** At least one sequence, in written order. */
   readonly sequences: readonly { readonly name: string; readonly schema?: string }[];
 }
 
-/** `[schema.]name(type, …)` of a dropped function: its input argument types. */
-export interface DroppedFunction {
-  readonly arguments: readonly { readonly type: FunctionType }[];
-  readonly name: string;
-  readonly schema?: string;
-}
+/** `[schema.]name [(args)]` of a dropped routine: no list is allowed when the name is unique. */
+export type DroppedFunction = RoutineReference;
 
-/** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
+/** `DROP {FUNCTION | PROCEDURE | ROUTINE} [IF EXISTS] name [(args)] [, …] [CASCADE | RESTRICT]`. */
 export interface DropFunction {
   readonly _tag: "DropFunction";
-  /** At least one function, in written order. */
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** At least one routine, in written order. */
   readonly functions: readonly DroppedFunction[];
+  /** `IF EXISTS`, written: a missing routine is skipped. */
+  readonly ifExists?: true;
+  /** The keyword after `DROP`. */
+  readonly kind: RoutineWord;
 }
 
-/** `DROP SCHEMA name`. */
+/** `DROP SCHEMA [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
 export interface DropSchema {
   readonly _tag: "DropSchema";
-  readonly name: string;
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing schema is skipped. */
+  readonly ifExists?: true;
+  /** At least one schema, in written order. */
+  readonly schemas: readonly string[];
 }
 
-/** `DROP EXTENSION name`. */
-export interface DropExtension {
-  readonly _tag: "DropExtension";
+/** One extension of a `DROP EXTENSION`. */
+export interface DroppedExtension {
   readonly name: string;
   /** The name was written in quotes that it does not need. */
   readonly quoted?: true;
+}
+
+/** `DROP EXTENSION [IF EXISTS] name [, …] [CASCADE | RESTRICT]` (ADR 0061 Decision 13.6). */
+export interface DropExtension {
+  readonly _tag: "DropExtension";
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** At least one extension, in written order. */
+  readonly extensions: readonly DroppedExtension[];
+  /** `IF EXISTS`, written: a missing extension is skipped. */
+  readonly ifExists?: true;
 }
 
 const words = {
@@ -126,18 +158,16 @@ const words = {
   extension: keyword("EXTENSION"),
   function: keyword("FUNCTION"),
   ifExists: phrase("IF EXISTS"),
-  in: keyword("IN"),
   index: keyword("INDEX"),
-  inout: keyword("INOUT"),
   materialized: keyword("MATERIALIZED"),
   on: keyword("ON"),
-  out: keyword("OUT"),
+  procedure: keyword("PROCEDURE"),
   restrict: keyword("RESTRICT"),
+  routine: keyword("ROUTINE"),
   schema: keyword("SCHEMA"),
   sequence: keyword("SEQUENCE"),
   trigger: keyword("TRIGGER"),
   type: keyword("TYPE"),
-  variadic: keyword("VARIADIC"),
   view: keyword("VIEW"),
 };
 
@@ -187,29 +217,6 @@ export const dropTypeRule = (names: PostgresNames): Codec<DropType> =>
         }),
     }),
   );
-
-const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
-
-const rejectIfExists = (state: Reader, statement: string): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    if (yield* peek(state, words.ifExists)) {
-      return yield* rejectAt(state.cursor, notYet(`${statement} IF EXISTS`));
-    }
-  });
-
-/** Rejects a list of objects and a drop behavior after the dropped one. */
-const rejectTail = (state: Reader, statement: string): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    for (const [word, what] of [
-      [comma, `${statement} of several objects`],
-      [words.cascade, `${statement} … CASCADE`],
-      [words.restrict, `${statement} … RESTRICT`],
-    ] as const) {
-      if (yield* peek(state, word)) {
-        return yield* rejectAt(state.cursor, notYet(what));
-      }
-    }
-  });
 
 const target = (name: string, schema: string | undefined) =>
   schema === undefined ? { name } : { name, schema };
@@ -281,14 +288,19 @@ export const dropViewRule = (names: PostgresNames): Codec<DropView> =>
           if ((yield* take(state, words.view)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "DROP VIEW"));
           }
-          const statement = materialized ? "DROP MATERIALIZED VIEW" : "DROP VIEW";
-          yield* rejectIfExists(state, statement);
-          const view = yield* decodeQualifiedName(names, state);
-          yield* rejectTail(state, statement);
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const views: DroppedView[] = [yield* decodeQualifiedName(names, state)];
+          while ((yield* take(state, comma)) !== undefined) {
+            views.push(yield* decodeQualifiedName(names, state));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
           return finish(state, {
             _tag: "DropView" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
             ...(materialized ? { materialized: true as const } : {}),
-            ...view,
+            views,
           });
         }),
       encode: (value) =>
@@ -296,8 +308,19 @@ export const dropViewRule = (names: PostgresNames): Codec<DropView> =>
           if (value.materialized !== undefined && value.materialized !== true) {
             return yield* encodeError("A view drop's materialized flag is true when present");
           }
-          const view = yield* encodeQualifiedName(names, target(value.name, value.schema));
-          return `DROP ${value.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${view}`;
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A view drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A view drop's cascade flag is true when present");
+          }
+          if (!Array.isArray(value.views) || value.views.length === 0) {
+            return yield* encodeError("A DROP VIEW names at least one view");
+          }
+          const written = yield* Effect.forEach(value.views as readonly DroppedView[], (item) =>
+            encodeQualifiedName(names, target(item.name, item.schema)),
+          );
+          return `DROP ${value.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );
@@ -316,13 +339,15 @@ export const dropTriggerRule = (names: PostgresNames): Codec<DropTrigger> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "DROP TRIGGER"));
           }
-          yield* rejectIfExists(state, "DROP TRIGGER");
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
           const name = yield* need(state, names.columnId);
           yield* need(state, words.on);
           const relation = yield* decodeQualifiedName(names, state);
-          yield* rejectTail(state, "DROP TRIGGER");
+          const behavior = yield* takeDropBehavior(state);
           return finish(state, {
             _tag: "DropTrigger" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
             name,
             ...(relation.schema === undefined ? {} : { schema: relation.schema }),
             table: relation.name,
@@ -332,21 +357,16 @@ export const dropTriggerRule = (names: PostgresNames): Codec<DropTrigger> =>
         Effect.gen(function* () {
           const name = yield* names.columnId.encode(value.name);
           const relation = yield* encodeQualifiedName(names, target(value.table, value.schema));
-          return `DROP TRIGGER ${name} ON ${relation}`;
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A trigger drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A trigger drop's cascade flag is true when present");
+          }
+          return `DROP TRIGGER ${value.ifExists === true ? "IF EXISTS " : ""}${name} ON ${relation}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );
-
-/** Reads the `RESTRICT` that ends a drop of a list. */
-const readRestrict = (state: Reader, statement: string): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    if (yield* peek(state, words.cascade)) {
-      return yield* rejectAt(state.cursor, notYet(`${statement} … CASCADE`));
-    }
-    if ((yield* take(state, words.restrict)) === undefined) {
-      return yield* rejectAt(state.cursor, notYet(`${statement} without RESTRICT`));
-    }
-  });
 
 /** Builds `DROP SEQUENCE`. */
 export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
@@ -362,16 +382,28 @@ export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "DROP SEQUENCE"));
           }
-          yield* rejectIfExists(state, "DROP SEQUENCE");
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
           const sequences = [yield* decodeQualifiedName(names, state)];
           while ((yield* take(state, comma)) !== undefined) {
             sequences.push(yield* decodeQualifiedName(names, state));
           }
-          yield* readRestrict(state, "DROP SEQUENCE");
-          return finish(state, { _tag: "DropSequence" as const, sequences });
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "DropSequence" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            sequences,
+          });
         }),
       encode: (value) =>
         Effect.gen(function* () {
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A sequence drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A sequence drop's cascade flag is true when present");
+          }
           if (!Array.isArray(value.sequences) || value.sequences.length === 0) {
             return yield* encodeError("A DROP SEQUENCE names at least one sequence");
           }
@@ -379,85 +411,72 @@ export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
             value.sequences as DropSequence["sequences"],
             (item) => encodeQualifiedName(names, item),
           );
-          return `DROP SEQUENCE ${written.join(", ")} RESTRICT`;
+          return `DROP SEQUENCE ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );
 
-/** Builds `DROP FUNCTION`. Argument names and modes are committed errors. */
+/** Builds `DROP FUNCTION`, `DROP PROCEDURE` and `DROP ROUTINE`. */
 export const dropFunctionRule = (
   names: PostgresNames,
   typeName: Codec<TypeName>,
 ): Codec<DropFunction> => {
-  const argumentType = functionType(typeName, "argument");
-  const unnamed = notYet("an argument name or mode in DROP FUNCTION");
-  const decodeArgument = (state: Reader) =>
-    Effect.gen(function* () {
-      for (const mode of [words.in, words.inout, words.out, words.variadic]) {
-        if (yield* peek(state, mode)) {
-          return yield* rejectAt(state.cursor, unnamed);
-        }
-      }
-      return { type: yield* need(state, argumentType) };
-    });
-  const decodeFunction = (state: Reader): Effect.Effect<DroppedFunction, ParseError> =>
-    Effect.gen(function* () {
-      const target = yield* decodeQualifiedName(names, state);
-      if ((yield* take(state, openParen)) === undefined) {
-        return yield* rejectAt(state.cursor, notYet("DROP FUNCTION without argument types"));
-      }
-      const types: { readonly type: FunctionType }[] = [];
-      if ((yield* take(state, closeParen)) === undefined) {
-        do {
-          types.push(yield* decodeArgument(state));
-        } while ((yield* take(state, comma)) !== undefined);
-        if ((yield* take(state, closeParen)) === undefined) {
-          return yield* rejectAt(state.cursor, unnamed);
-        }
-      }
-      return { arguments: types, ...target };
-    });
-  const encodeFunction = (value: DroppedFunction) =>
-    Effect.gen(function* () {
-      if (!Array.isArray(value.arguments)) {
-        return yield* encodeError("A dropped function needs an argument list");
-      }
-      const target_ = yield* encodeQualifiedName(names, target(value.name, value.schema));
-      const types = yield* Effect.forEach(value.arguments as DroppedFunction["arguments"], (item) =>
-        argumentType.encode(item.type),
-      );
-      return `${target_}(${types.join(", ")})`;
-    });
+  const reference = routineReferenceCodec(names, typeName);
   return located(
     "DropFunction",
     make<DropFunction>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
-          if (
-            (yield* take(state, words.drop)) === undefined ||
-            (yield* take(state, words.function)) === undefined
-          ) {
+          if ((yield* take(state, words.drop)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "DROP FUNCTION"));
           }
-          yield* rejectIfExists(state, "DROP FUNCTION");
-          const functions = [yield* decodeFunction(state)];
-          while ((yield* take(state, comma)) !== undefined) {
-            functions.push(yield* decodeFunction(state));
+          let kind: RoutineWord | undefined;
+          for (const [word, codec] of routineWords) {
+            if (kind === undefined && (yield* take(state, codec)) !== undefined) {
+              kind = word;
+            }
           }
-          yield* readRestrict(state, "DROP FUNCTION");
-          return finish(state, { _tag: "DropFunction" as const, functions });
+          if (kind === undefined) {
+            return yield* Effect.fail(parseError(cursor, "DROP FUNCTION"));
+          }
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const functions = [yield* reference.decode(state, kind === "AGGREGATE")];
+          while ((yield* take(state, comma)) !== undefined) {
+            functions.push(yield* reference.decode(state, kind === "AGGREGATE"));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "DropFunction" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            functions,
+            kind,
+          });
         }),
       encode: (value) =>
         Effect.gen(function* () {
+          if (!routineWords.some(([word]) => word === value.kind)) {
+            return yield* encodeError("Unknown routine word");
+          }
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A routine drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A routine drop's cascade flag is true when present");
+          }
           if (!Array.isArray(value.functions) || value.functions.length === 0) {
-            return yield* encodeError("A DROP FUNCTION names at least one function");
+            return yield* encodeError("A DROP FUNCTION names at least one routine");
           }
           const written = yield* Effect.forEach(
             value.functions as readonly DroppedFunction[],
-            encodeFunction,
+            reference.encode,
           );
-          return `DROP FUNCTION ${written.join(", ")} RESTRICT`;
+          if (value.kind === "AGGREGATE" && value.functions.some((item) => !item.signature)) {
+            return yield* encodeError("An aggregate is dropped by its signature");
+          }
+          return `DROP ${value.kind} ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );
@@ -477,13 +496,36 @@ export const dropSchemaRule = (names: PostgresNames): Codec<DropSchema> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "DROP SCHEMA"));
           }
-          yield* rejectIfExists(state, "DROP SCHEMA");
-          const name = yield* need(state, names.columnId);
-          yield* rejectTail(state, "DROP SCHEMA");
-          return finish(state, { _tag: "DropSchema" as const, name });
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const schemas: string[] = [yield* need(state, names.columnId)];
+          while ((yield* take(state, comma)) !== undefined) {
+            schemas.push(yield* need(state, names.columnId));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "DropSchema" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            schemas,
+          });
         }),
       encode: (value) =>
-        Effect.map(names.columnId.encode(value.name), (name) => `DROP SCHEMA ${name}`),
+        Effect.gen(function* () {
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A schema drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A schema drop's cascade flag is true when present");
+          }
+          if (!Array.isArray(value.schemas) || value.schemas.length === 0) {
+            return yield* encodeError("A DROP SCHEMA names at least one schema");
+          }
+          const written = yield* Effect.forEach(value.schemas as readonly string[], (item) =>
+            names.columnId.encode(item),
+          );
+          return `DROP SCHEMA ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
+        }),
     }),
   );
 
@@ -501,12 +543,36 @@ export const dropExtensionRule = (names: PostgresNames): Codec<DropExtension> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "DROP EXTENSION"));
           }
-          yield* rejectIfExists(state, "DROP EXTENSION");
-          const name = yield* readExtensionName(names, state);
-          yield* rejectTail(state, "DROP EXTENSION");
-          return finish(state, { _tag: "DropExtension" as const, ...name });
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const extensions: DroppedExtension[] = [yield* readExtensionName(names, state)];
+          while ((yield* take(state, comma)) !== undefined) {
+            extensions.push(yield* readExtensionName(names, state));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "DropExtension" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            extensions,
+          });
         }),
       encode: (value) =>
-        Effect.map(encodeExtensionName(names, value), (name) => `DROP EXTENSION ${name}`),
+        Effect.gen(function* () {
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("An extension drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("An extension drop's cascade flag is true when present");
+          }
+          if (!Array.isArray(value.extensions) || value.extensions.length === 0) {
+            return yield* encodeError("A DROP EXTENSION names at least one extension");
+          }
+          const written = yield* Effect.forEach(
+            value.extensions as readonly DroppedExtension[],
+            (item) => encodeExtensionName(names, item),
+          );
+          return `DROP EXTENSION ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
+        }),
     }),
   );

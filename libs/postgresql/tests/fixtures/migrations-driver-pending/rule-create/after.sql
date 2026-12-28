@@ -1,0 +1,7 @@
+CREATE TABLE t (id integer, a integer);
+CREATE TABLE log (id integer, a integer);
+CREATE VIEW v AS SELECT id, a FROM t;
+CREATE RULE t_log AS ON INSERT TO t DO ALSO INSERT INTO log (id, a) VALUES (NEW.id, NEW.a);
+CREATE RULE t_skip AS ON DELETE TO t WHERE OLD.a < 0 DO INSTEAD NOTHING;
+CREATE RULE t_two AS ON UPDATE TO t DO ALSO (INSERT INTO log (id, a) VALUES (OLD.id, OLD.a); NOTIFY t_changed);
+CREATE RULE v_insert AS ON INSERT TO v DO INSTEAD INSERT INTO t (id, a) VALUES (NEW.id, NEW.a);

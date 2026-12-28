@@ -16,22 +16,25 @@ import type {
   TableIdentity,
   ValueExpression,
 } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import { binaryPrecedence } from "../codecs/expression/precedence.ts";
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { FromItem } from "../codecs/query/types.ts";
-import { assignable, lossless, silentlyAlters } from "../migration/casts.ts";
+import { assignable, declaredAssignment, lossless, silentlyAlters } from "../migration/casts.ts";
 import { comparesAsKeyType, exceedsLength, statesValue } from "../migration/type-change.ts";
 import { resolveColumnType } from "../semantic/column-type.ts";
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel, toDataType } from "./data-type.ts";
 import type { DataType, DataTypeName } from "./data-type.ts";
 import { baseOf, domainChecks, notNullOf, throughDomains } from "./domains.ts";
+import { visibleOperators } from "./operators.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { emptyScope, fromLevel, lookupColumn, originsOf } from "./scopes.ts";
 import type { Entry, Scope } from "./scopes.ts";
+import { dependsOnSettings } from "./value-settings.ts";
+import type { ValueSettings } from "./value-settings.ts";
 
 export const dataTypeOf = (type: unknown): DataType | undefined =>
   Result.getOrUndefined(toDataType(type as Parameters<typeof toDataType>[0]));
@@ -278,6 +281,18 @@ const comparisons: Readonly<Record<string, Comparison>> = {
   ">=": ">=",
 };
 
+/** Whether a declared operator of the written name and `arity` is visible: the call may be its. */
+const declaresOperator = (
+  schema: DatabaseSchema,
+  written: { readonly operator: string; readonly schema?: string },
+  arity: 1 | 2,
+): boolean =>
+  visibleOperators(
+    schema.operators,
+    { name: written.operator, ...(written.schema === undefined ? {} : { schema: written.schema }) },
+    arity,
+  ).length > 0;
+
 /** The operands of nested `operator` expressions. */
 const operands = (value: Expression, operator: "AND" | "OR"): readonly Expression[] =>
   value._tag === "LogicalExpression" && value.operator === operator
@@ -310,8 +325,12 @@ export const loweredCondition = (
       };
     }
     case "BinaryExpression": {
-      // `OPERATOR(schema.op)` may name another schema's operator: it is not the comparison.
-      const op = value.explicit === undefined ? comparisons[value.operator] : undefined;
+      // `OPERATOR(schema.op)` may name another schema's operator: it is not the comparison. Nor is
+      // an operator a declared one may be (ADR 0073 Decision 3.4).
+      const op =
+        value.explicit === undefined && !declaresOperator(scoped.schema, value, 2)
+          ? comparisons[value.operator]
+          : undefined;
       const columns = [bind(value.left, scope), bind(value.right, scope)] as const;
       const target = columns[0] ?? columns[1];
       // Collations are not modeled: a nondeterministic one equates different values.
@@ -338,6 +357,8 @@ export interface ValueContext {
   readonly schema: DatabaseSchema;
   /** The table whose row the expression reads. */
   readonly scoped?: ScopedTable | undefined;
+  /** The settings that differ from their start value; absent when none does. */
+  readonly settings?: ValueSettings | undefined;
 }
 
 interface Typed {
@@ -559,7 +580,7 @@ const functionValue = (
   // What PostgreSQL's signatures add to core's function table (ADR 0048 Decision 7): neither
   // conversion can fail.
   const signature = (value: ValueExpression, from: DataType, to: DataType) =>
-    converted(value, from, to, "implicit", context.schema, false);
+    converted(value, from, to, "implicit", context.schema, false, context.settings);
   // `upper` and `lower` can lengthen a value, so their argument keeps no length bound.
   const lengthens = found.core === "lower" || found.core === "upper";
   const result = call(
@@ -596,7 +617,18 @@ const castValue = (
       ? { type: textType, value: stated(inner, textType, context.schema) }
       : lowered(inner, context);
   if (found?.value) {
-    return { type, value: converted(found.value, found.type, type, "explicit", context.schema) };
+    return {
+      type,
+      value: converted(
+        found.value,
+        found.type,
+        type,
+        "explicit",
+        context.schema,
+        undefined,
+        context.settings,
+      ),
+    };
   }
   // An operand that is not modeled has no known type: the cast may raise or alter any value.
   const domain = typeDomain(type, context.schema);
@@ -641,12 +673,31 @@ const typedLiteralValue = (
   return (
     found && {
       type,
-      value: converted(found, textType, type, "explicit", context.schema),
+      value: converted(
+        found,
+        textType,
+        type,
+        "explicit",
+        context.schema,
+        undefined,
+        context.settings,
+      ),
     }
   );
 };
 
-/** A `Convert` with PostgreSQL's failure behavior and the target's domain. */
+/** The columns a value reads. */
+export const valueReads = (value: ValueExpression): readonly ColumnRef[] => [
+  ...taggedNodes(value, "Column").map(
+    (node) => ({ column: node["column"], table: node["table"] }) as ColumnRef,
+  ),
+  ...taggedNodes(value, "Opaque").flatMap((node) => node["reads"] as readonly ColumnRef[]),
+];
+
+/**
+ * A `Convert` with PostgreSQL's failure behavior and the target's domain. One whose value follows
+ * a setting that differs from its start value has no domain and may fail or alter any value.
+ */
 export const converted = (
   value: ValueExpression,
   from: DataType,
@@ -654,15 +705,32 @@ export const converted = (
   kind: "explicit" | "implicit",
   schema: DatabaseSchema,
   mayError = !lossless(from, to),
+  settings?: ValueSettings,
 ): ValueExpression => {
-  const domain = typeDomain(to, schema);
+  // A declared cast runs its own function, or its own conversion: opaque over its input, from which
+  // no fit is proven (ADR 0073 Decision 5.3).
+  if (declaredAssignment(from, to, schema.casts, kind === "explicit")) {
+    return {
+      _tag: "Opaque",
+      reads: valueReads(value),
+    };
+  }
+  const varies =
+    settings !== undefined &&
+    dependsOnSettings(
+      throughDomains(from, schema.domains),
+      throughDomains(to, schema.domains),
+      value._tag === "Literal" && typeof value.value === "string" ? value.value : undefined,
+      settings,
+    );
+  const domain = varies ? undefined : typeDomain(to, schema);
   return {
     _tag: "Convert",
     ...(domain ? { domain } : {}),
-    failure: silentlyAlters(from, to, kind) ? "garbage" : "error",
+    failure: varies || silentlyAlters(from, to, kind) ? "garbage" : "error",
     from: dataTypeLabel(from),
     kind,
-    mayError,
+    mayError: varies || mayError,
     to: dataTypeLabel(to),
     value,
   };
@@ -819,7 +887,9 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
       return jsonLiteralValue(value);
     }
     case "BinaryExpression": {
-      return value.operator === "||" && value.explicit === undefined
+      return value.operator === "||" &&
+        value.explicit === undefined &&
+        !declaresOperator(context.schema, value, 2)
         ? call(
             "concat",
             [value.left, value.right].map((item) => textArgument(item, context)?.value),
@@ -865,8 +935,16 @@ export const assignedValue = (
   if (dataTypeLabel(found.type) === dataTypeLabel(target)) {
     return found.value;
   }
-  return assignable(found.type, target)
-    ? converted(found.value, found.type, target, "implicit", context.schema)
+  return assignable(found.type, target, context.schema.casts)
+    ? converted(
+        found.value,
+        found.type,
+        target,
+        "implicit",
+        context.schema,
+        undefined,
+        context.settings,
+      )
     : undefined;
 };
 
@@ -931,6 +1009,7 @@ const comparesAsKey = (
       return (
         node.explicit === undefined &&
         Object.hasOwn(binaryPrecedence, node.operator) &&
+        !scope.some((item) => declaresOperator(item.schema, node, 2)) &&
         (node.operator !== "^" || typed({ name: "double precision" })) &&
         within(converted)
       );

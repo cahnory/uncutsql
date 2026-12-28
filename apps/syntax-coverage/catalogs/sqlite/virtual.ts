@@ -16,12 +16,20 @@ export const virtualTables: Section = {
         "CREATE TEMP VIRTUAL TABLE q USING fts5(body);",
         "CREATE VIRTUAL TABLE q USING main.fts5(body);",
         "CREATE VIRTUAL TABLE q USING fts5(body) STRICT;",
+        "CREATE VIRTUAL TABLE q USING fts5(body) WITHOUT ROWID;",
+        "CREATE VIRTUAL TABLE q USING fts5(body), CHECK (1);",
+        "CREATE VIRTUAL TABLE q USING fts5(body));",
+        "CREATE VIRTUAL TABLE q USING fts5(a, (b);",
+        "CREATE VIRTUAL TABLE q USING fts5 body;",
+        "CREATE VIRTUAL TABLE q(a) USING fts5(body);",
+        "CREATE OR REPLACE VIRTUAL TABLE q USING fts5(body);",
       ],
     },
     {
       form: "CREATE VIRTUAL TABLE … USING module without arguments",
       probes: ["CREATE VIRTUAL TABLE stat USING dbstat;"],
       reference: vtab,
+      rejects: ["CREATE VIRTUAL TABLE q USING;", "CREATE VIRTUAL TABLE q;"],
     },
     {
       form: "CREATE VIRTUAL TABLE IF NOT EXISTS",
@@ -30,6 +38,7 @@ export const virtualTables: Section = {
     },
     {
       form: "CREATE VIRTUAL TABLE schema.table",
+      oneDocument: true,
       probes: [
         "CREATE VIRTUAL TABLE main.docs3 USING fts5(body);",
         "CREATE VIRTUAL TABLE aux.docs4 USING fts5(body);",

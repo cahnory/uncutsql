@@ -1,0 +1,6 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER);",
+  "merge": {
+    "transforms": [{ "definition": {}, "language": "plpgsql", "type": { "name": "int" } }]
+  }
+}

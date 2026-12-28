@@ -1,6 +1,6 @@
 import { Effect, Result } from "effect";
 
-import { NotModelledYet, OpaqueStatement, replayProbe } from "@uncutsql/core";
+import { NotModelledYet, OpaqueStatement, replayProbesAfter } from "@uncutsql/core";
 import type { Dialect, ProbeReplay } from "@uncutsql/core";
 import { dialect as mysql } from "@uncutsql/mysql";
 import { dialect as postgresql } from "@uncutsql/postgresql";
@@ -76,16 +76,18 @@ const parsers = {
   sqlite: memoParse((sql: string) => sqlite.parse(sql)),
 };
 
-/** The effect of replaying `probe` after `setup`, by the entry point of the dialect. */
-type Replay = (
+/** Replays the probes after one setup: `replayer(setup, options)(probe)` is `replayProbe`'s result for both. */
+type Replayer = (
   setup: string,
-  probe: string,
   options?: { readonly oneDocument?: boolean },
-) => Effect.Effect<ProbeReplay, Error>;
+) => (probe: string) => Effect.Effect<ProbeReplay, Error>;
+
+type ProbeReplayer = ReturnType<Replayer>;
 
 /**
- * `dialect` with its setup work memoised for the probes of one form: `replayProbe` parses the
- * setup, combines it alone and replays that for every probe. Results are the same, computed once.
+ * `dialect` with its setup work memoised for the probes that go through `replayProbe` (SQLite, and
+ * the one-document path): `replayProbe` parses the setup, combines it alone and replays that for
+ * every probe. Results are the same, computed once.
  */
 const withSetupCache = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -135,21 +137,24 @@ const withSetupCache = <Ast, Plan, E extends Error, R>(
   };
 };
 
-/** A replay for the probes of one form: its setup work is done once. */
+/**
+ * A replayer for the forms of one dialect. PostgreSQL replays each setup once through `replayAfter`;
+ * SQLite and MySQL have none and replay each probe with `replayProbe`.
+ */
 const replayers = {
   mysql: () => {
     const cached = withSetupCache(mysql, parsers.mysql);
-    return (setup, probe, options) => replayProbe(cached, setup, probe, options);
+    return (setup, options) => replayProbesAfter(cached, setup, options);
   },
   postgresql: () => {
     const cached = withSetupCache(postgresql, parsers.postgresql);
-    return (setup, probe, options) => replayProbe(cached, setup, probe, options);
+    return (setup, options) => replayProbesAfter(cached, setup, options);
   },
   sqlite: () => {
     const cached = withSetupCache(sqlite, parsers.sqlite);
-    return (setup, probe, options) => replayProbe(cached, setup, probe, options);
+    return (setup, options) => replayProbesAfter(cached, setup, options);
   },
-} satisfies Record<Catalog["dialect"], () => Replay>;
+} satisfies Record<Catalog["dialect"], () => Replayer>;
 
 const failureOf = (error: unknown): ProbeModel => {
   const tag = (error as { _tag?: unknown } | null)?._tag;
@@ -162,6 +167,20 @@ const failureOf = (error: unknown): ProbeModel => {
 
 /** ADR 0036: `IF NOT EXISTS` over a different object is refused, so the engine's skip is not silent. */
 const ignoredIfNotExists = "IgnoredIfNotExists";
+
+/**
+ * ADR 0055 Decision 1.2 and ADR 0077 Decisions 5.1 and 5.3: a `temp` view or trigger that still reads
+ * an attached schema when its document ends is refused by design. The code alone does not identify
+ * it: replay also uses `DependentObject` for renames and dropped columns, which stay defects.
+ */
+const endOfDocumentRefusal =
+  /^CREATE (?:VIEW|TRIGGER) .+?: it reads database .+?, which is detached at the end of the document; drop it before$/;
+
+/** Whether a diagnostic is a refusal the ADR keeps by design, not a defect. */
+const isRefusedByDesign = (code: string, message: string): boolean =>
+  code === OpaqueStatement ||
+  code === ignoredIfNotExists ||
+  (code === "DependentObject" && endOfDocumentRefusal.test(message));
 
 /** The outcome of a replay that parsed both documents, from its first diagnostic. */
 const classify = (replay: ProbeReplay): ProbeModel => {
@@ -184,12 +203,11 @@ const classify = (replay: ProbeReplay): ProbeModel => {
       if (!first) {
         return { outcome: "modelled" };
       }
-      const outcome: ModelOutcome =
-        first.code === OpaqueStatement || first.code === ignoredIfNotExists
-          ? "refused by design"
-          : first.code === NotModelledYet
-            ? "not modelled yet"
-            : "defect";
+      const outcome: ModelOutcome = isRefusedByDesign(first.code, first.message)
+        ? "refused by design"
+        : first.code === NotModelledYet
+          ? "not modelled yet"
+          : "defect";
       return { code: first.code, message: first.message, outcome };
     }
   }
@@ -206,41 +224,36 @@ const renderSecondConnectionId = (sql: string): string =>
 /** SQLite and PostgreSQL keep their SQL byte-identical: the token is a MySQL harness concept. */
 const identitySql = (sql: string): string => sql;
 
+type Render = (sql: string) => string;
+
 /** Replays one probe; a failure or a defect is its outcome, so one probe never stops a run. */
-const replayOutcome = (
-  replay: Replay,
-  item: Item,
-  probe: string,
-  render: (sql: string) => string,
-): ProbeModel => {
+const replayOutcome = (replay: ProbeReplayer, probe: string, render: Render): ProbeModel => {
   try {
-    const result = Effect.runSync(
-      Effect.result(
-        replay(
-          render(item.setup ?? ""),
-          render(probe),
-          item.openTransaction ? { oneDocument: true } : undefined,
-        ),
-      ),
-    );
+    const result = Effect.runSync(Effect.result(replay(render(probe))));
     return Result.isSuccess(result) ? classify(result.success) : failureOf(result.failure);
   } catch (error) {
     return failureOf(error);
   }
 };
 
-/** Replays by setup text, so forms that share a setup (the expression setup) do its work once. */
-const replaysBySetup = new WeakMap<() => Replay, Map<string, Replay>>();
+/**
+ * Replayers by setup text and one-document flag, so forms that share a setup (the expression setup)
+ * replay it once; the flag is the first line of the key.
+ */
+const replaysBySetup = new WeakMap<() => Replayer, Map<string, ProbeReplayer>>();
 
-const replayFor = (setup: string, newReplay: () => Replay): Replay => {
-  const bySetup = replaysBySetup.get(newReplay) ?? new Map<string, Replay>();
+const replayFor = (item: Item, newReplay: () => Replayer, render: Render): ProbeReplayer => {
+  const setup = render(item.setup ?? "");
+  const oneDocument = item.oneDocument === true;
+  const bySetup = replaysBySetup.get(newReplay) ?? new Map<string, ProbeReplayer>();
   replaysBySetup.set(newReplay, bySetup);
-  const hit = bySetup.get(setup);
+  const key = `${oneDocument}\n${setup}`;
+  const hit = bySetup.get(key);
   if (hit) {
     return hit;
   }
-  const created = newReplay();
-  bySetup.set(setup, created);
+  const created = newReplay()(setup, oneDocument ? { oneDocument: true } : undefined);
+  bySetup.set(key, created);
   return created;
 };
 
@@ -248,10 +261,10 @@ const replayFor = (setup: string, newReplay: () => Replay): Replay => {
 const modelOf = (
   item: Item,
   parsed: readonly boolean[],
-  newReplay: () => Replay,
-  render: (sql: string) => string,
+  newReplay: () => Replayer,
+  render: Render,
 ): readonly ProbeModel[] => {
-  const replay = replayFor(render(item.setup ?? ""), newReplay);
+  const replay = replayFor(item, newReplay, render);
   let blocked: ProbeModel | undefined;
   return item.probes.map((probe, index) => {
     if (!parsed[index]) {
@@ -260,7 +273,7 @@ const modelOf = (
     if (blocked) {
       return blocked;
     }
-    const model = replayOutcome(replay, item, probe, render);
+    const model = replayOutcome(replay, probe, render);
     if (model.outcome === "blocked by setup") {
       blocked = model;
     }

@@ -154,6 +154,21 @@ native("adopting at the last migration verifies the desired model", async () => 
   });
 });
 
+native("adopting at the last migration accepts a declared CLUSTER ON", async () => {
+  const clustered = `${withEmail}
+  ALTER TABLE public.accounts CLUSTER ON accounts_email_idx;`;
+  const { migrations, models } = generate(accounts, withEmail, clustered);
+  const plainClustered = `${plainSecond}
+  ALTER TABLE accounts CLUSTER ON accounts_email_idx;`;
+  await withPlainDatabase(plainClustered, async (client, url) => {
+    await Effect.runPromise(adopt(url, migrations, models[2]!));
+    assert.deepEqual(
+      (await historyRows(client)).map((row) => row["id"]),
+      [1, 2, 3],
+    );
+  });
+});
+
 native("a root baseline is adopted from its own ID", async () => {
   const { migrations } = generate(withEmail);
   const baseline: MigrationSource = {
@@ -254,9 +269,8 @@ const plainCatalogued = (version: string) => `CREATE EXTENSION citext${version};
   CREATE VIEW names AS SELECT id, name FROM accounts;
   COMMENT ON TABLE accounts IS 'Accounts';`;
 
-/** Physical attributes, grants and an unmanaged schema, none of which adopt compares. */
+/** Physical attributes and an unmanaged schema, none of which adopt compares. */
 const ignored = `ALTER TABLE accounts SET (fillfactor = 70);
-  GRANT SELECT ON accounts TO PUBLIC;
   CREATE SCHEMA other;
   CREATE TABLE other.things (id integer)`;
 
@@ -270,6 +284,7 @@ native("each differing object has its line, and ignored attributes have none", a
     ALTER TABLE accounts ALTER COLUMN state SET DEFAULT 'new';
     CREATE OR REPLACE VIEW names AS SELECT id, name FROM accounts WHERE id > 0;
     DROP TABLE notes;
+    GRANT SELECT ON accounts TO PUBLIC;
     COMMENT ON TABLE accounts IS 'Users'`,
     async (client, url) => {
       const { rows } = await client.query(
@@ -285,6 +300,7 @@ native("each differing object has its line, and ignored attributes have none", a
           "  unexpected column public.accounts.extra",
           "  changed column public.accounts.state: default 'new'::text instead of 'open'::text",
           "  changed view public.names: definition",
+          "  changed privileges on table public.accounts: privileges",
           "  changed comment on table public.accounts: text Users instead of Accounts",
         ].join("\n"),
       );

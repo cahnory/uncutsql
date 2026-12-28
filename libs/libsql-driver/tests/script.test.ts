@@ -70,6 +70,7 @@ test("statements are classified by their keywords", () => {
   assert.deepEqual(kind("ROLLBACK TO s"), { kind: "attach" });
   assert.deepEqual(kind("SAVEPOINT s"), { kind: "attach" });
   assert.deepEqual(kind("ATTACH 'x.db' AS x"), { kind: "attach" });
+  assert.deepEqual(kind("DETACH x"), { kind: "attach" });
   assert.deepEqual(kind("PRAGMA Foreign_Keys = off"), {
     kind: "pragma",
     name: "foreign_keys",

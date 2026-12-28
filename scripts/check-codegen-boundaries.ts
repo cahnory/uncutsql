@@ -108,6 +108,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         "fitsDecimalCall",
         "fitsDecimalDeclaration",
         "foldNonFiniteBrands",
+        "isReadOnlyRelation",
         "literalExpression",
         "makeTypeScriptFileGenerator",
         "namedImport",

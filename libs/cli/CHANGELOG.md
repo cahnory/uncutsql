@@ -1,5 +1,28 @@
 # @uncutsql/cli
 
+## 0.14.3
+
+### Patch Changes
+
+- 2dc007d: Schema files that change a role, a database, a tablespace or a server setting are refused with `UnmanagedClusterObject`, also without `managedSchemas`. External roles, databases and tablespaces are passed to `apply`, and the `generate` confirmation names them, for example `new role app_owner`.
+- Updated dependencies [2dc007d]
+  - @uncutsql/core@0.21.0
+
+## 0.14.2
+
+### Patch Changes
+
+- 007b80f: `generate` confirmation names the external kinds `publication`, `foreign data wrapper` and `server`, for example `new publication supabase_realtime`.
+- Updated dependencies [cee34b4]
+  - @uncutsql/core@0.20.0
+
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+  - @uncutsql/core@0.19.0
+
 ## 0.14.0
 
 ### Minor Changes

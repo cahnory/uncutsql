@@ -1,0 +1,14 @@
+BEGIN;
+CREATE FUNCTION public.am_handler2(INTERNAL) RETURNS TABLE_AM_HANDLER LANGUAGE internal AS $$heap_tableam_handler$$;
+ALTER TABLE public.leaves SET ACCESS METHOD DEFAULT;
+ALTER TABLE public.kept SET ACCESS METHOD heap;
+ALTER MATERIALIZED VIEW public.kept_view SET ACCESS METHOD heap;
+DROP ACCESS METHOD my_table;
+CREATE ACCESS METHOD my_table TYPE TABLE HANDLER public.am_handler2;
+ALTER TABLE public.joins SET ACCESS METHOD my_table;
+ALTER TABLE public.kept SET ACCESS METHOD my_table;
+ALTER MATERIALIZED VIEW public.kept_view SET ACCESS METHOD my_table;
+CREATE TABLE public.added (
+  id INTEGER
+) USING my_table;
+COMMIT;

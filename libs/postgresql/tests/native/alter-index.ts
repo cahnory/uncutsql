@@ -169,10 +169,10 @@ const refusals: readonly (readonly [sql: string, state: string, code: string])[]
 ];
 
 /** The message of a refusal: the diagnostic's text after the statement it names. */
-const messageOf = (error: SchemaDiffError): readonly string[] =>
+export const messageOf = (error: SchemaDiffError): readonly string[] =>
   error.diagnostics.map((item) => item.message.slice(item.message.indexOf(": ") + 2));
 
-const rejected = async (client: { query: (sql: string) => Promise<unknown> }, sql: string) =>
+export const rejected = async (client: { query: (sql: string) => Promise<unknown> }, sql: string) =>
   (await client.query(sql).then(
     () => assert.fail(`${sql} was accepted`),
     (error: unknown) => error,

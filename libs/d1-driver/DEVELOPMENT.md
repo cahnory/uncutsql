@@ -125,7 +125,12 @@ The history is `main."__uncutsql_migrations"`, with the SQLite driver's columns 
 **Per migration** ([ADR 0016 Decision 5](../../docs/adr/0016-cloudflare-d1-target.md#decision-5--history-verification-and-resumption-without-spanning-transactions)):
 
 1. **Read.** `sqlite_schema` (`main`, without `sqlite_…`, `_cf_…` in any case, and the history),
-   ordered tables, views, indexes, triggers, then by name. A batch cannot read a missing table, so
+   ordered ordinary tables, virtual tables (`rootpage = 0`, in creation order), views, indexes,
+   triggers, the others by name. The shadow tables of virtual tables are then left out
+   (`withoutShadows`): the reserved names of each module tell which tables to read the virtual
+   tables without, and a table is dropped only if `createdShadowTables` names it. No
+   `pragma_table_list`, so the same code reads D1's rows and the replay's, with no extra request.
+   A batch cannot read a missing table, so
    a first batch reads `sqlite_schema` alone; when the history exists, a second batch reads
    `sqlite_schema`, `pragma_table_xinfo` of the history and its last one (two for rollback) rows.
    Then `continuesRun`, the refusal of a nonempty database without history, the live model
@@ -173,7 +178,8 @@ so the snapshot JSON does not count toward the statement limit.
    migration's snapshot; the tip's is verified against `desired` when the CLI passes it.
 2. **Read.** One `sqlite_schema` read. A history or guard name in any case fails with "Database
    already contains migration history or a reserved object"; the live model is verified against
-   the tip's snapshot.
+   the tip's snapshot. The model leaves out shadow tables; the name check and the guard's
+   fingerprint cover the unfiltered rows.
 3. **Write batch:** `CREATE TABLE` history (without `IF NOT EXISTS`, so a concurrent creation
    fails the batch); the guard table, whose `schema … CONSTRAINT uncutsql_schema_changed CHECK
    (schema = 0)` column receives 0 only when the `main` objects (as read in step 2, without the
@@ -232,6 +238,10 @@ and `tests/remote/*.test.ts` (skipped without its variables). No check needs the
   unreachable API, malformed answers, the token absent from every message (the fake echoes it);
   `migrationConformance("D1 over the REST transport", …)` and apply, checkpoint, extract and a
   refused migration through `targetOpener`; the remote suite's skip rule.
+- Virtual tables: `tests/remote.test.ts` (no Miniflare) applies, re-applies, extracts, adopts,
+  rolls back and drops an FTS5 table, keeps user tables that resemble its shadows, and refuses a
+  virtual table without history or outside what `desired` may hold; `tests/native/executor.test.ts`
+  runs apply, re-apply, extract, adopt, roll back and drop for one FTS5 table on local D1.
 
 ### Remote suite
 

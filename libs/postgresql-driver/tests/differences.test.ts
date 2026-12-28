@@ -11,6 +11,7 @@ type Entry = keyof CatalogFingerprint;
 
 const state = (entries: Partial<Record<Entry, readonly Row[]>>): CatalogFingerprint => ({
   ...emptyFingerprint,
+  extensions: [],
   schemas: [],
   ...entries,
 });
@@ -97,6 +98,107 @@ const trigger: Row = {
   schema: "s",
   table: "t",
 };
+const language: Row = {
+  handler: "public.h",
+  inline: null,
+  name: "pl",
+  role: null,
+  trusted: false,
+  validator: null,
+};
+const accessMethod: Row = { handler: "pg_catalog.bthandler", kind: "i", name: "am" };
+const conversion: Row = {
+  default: false,
+  destination: "UTF8",
+  function: "app.f",
+  name: "cv",
+  role: null,
+  schema: "s",
+  source: "LATIN1",
+};
+const operator: Row = {
+  commutator: null,
+  function: "app.f",
+  hashes: false,
+  join: null,
+  left: "integer",
+  merges: false,
+  name: "+++",
+  negator: null,
+  restrict: null,
+  right: "integer",
+  role: null,
+  schema: "s",
+};
+const operatorClass = {
+  detail: "for integer",
+  kind: "class",
+  member: "s.f",
+  method: "btree",
+  name: "c",
+  role: null,
+  schema: "s",
+};
+const foreignData: Row = {
+  detail: "wrapper=w options=a=1",
+  kind: "server",
+  name: "s",
+  role: null,
+};
+const publication: Row = {
+  detail: "publish=insert tables=s.t",
+  name: "p",
+  role: null,
+};
+const publicationMember: Row = {
+  columns: "id",
+  hasWhere: false,
+  publication: "supabase_realtime",
+  schema: "public",
+  table: "messages",
+};
+const subscription: Row = {
+  detail: "enabled=false slot=s publications=p",
+  name: "s",
+  role: null,
+};
+const foreignTable: Row = {
+  detail: "server=s options=table_name=t",
+  kind: "table",
+  name: "ft",
+  schema: "app",
+  sub: "",
+};
+const textSearch: Row = {
+  detail: "pg_catalog.dsimple_init pg_catalog.dsimple_lexize",
+  kind: "template",
+  name: "tp",
+  role: null,
+  schema: "s",
+};
+const cast: Row = {
+  context: "e",
+  function: "app.f",
+  method: "f",
+  source: "integer",
+  target: "bigint",
+};
+const transform: Row = {
+  fromSql: "app.f",
+  language: "plpgsql",
+  toSql: null,
+  type: "integer",
+};
+const statistics: Row = {
+  kinds: "dfm",
+  name: "st",
+  role: null,
+  schema: "s",
+  table: "t",
+  tableSchema: "s",
+  target: null,
+  terms: "a, b",
+};
 const view: Row = { definition: " SELECT 1;", name: "v", schema: "s" };
 const comment = (kind: string, name: string, sub: string | null = null): Row => ({
   comment: "old",
@@ -113,6 +215,20 @@ interface Case {
   readonly object: string;
   readonly row: Row;
 }
+
+const securityLabel = {
+  argTypes: null,
+  column: null,
+  extension: null,
+  kind: "table",
+  label: "old",
+  name: "t",
+  provider: "dummy",
+  schema: "s",
+};
+
+const owner = { kind: "table", name: "t", role: "a", schema: "s" };
+const list = { arguments: null, column: null, items: "a", name: "t", object: "table", schema: "s" };
 
 const cases: readonly Case[] = [
   { entry: "schemas", object: "schema s", row: { name: "s" } },
@@ -205,6 +321,132 @@ const cases: readonly Case[] = [
     row: fn,
   },
   {
+    changed: {
+      line: "handler public.h2 instead of public.h; inline public.i instead of none; trusted true instead of false; role owner instead of none",
+      row: { ...language, handler: "public.h2", inline: "public.i", role: "owner", trusted: true },
+    },
+    entry: "languages",
+    object: "language pl",
+    row: language,
+  },
+  {
+    changed: {
+      line: "kind t instead of i; handler pg_catalog.heap_tableam_handler instead of pg_catalog.bthandler",
+      row: { ...accessMethod, handler: "pg_catalog.heap_tableam_handler", kind: "t" },
+    },
+    entry: "accessMethods",
+    object: "access method am",
+    row: accessMethod,
+  },
+  {
+    changed: {
+      line: "for LATIN2 instead of LATIN1; default true instead of false; function app.g instead of app.f; role owner instead of none",
+      row: { ...conversion, default: true, function: "app.g", role: "owner", source: "LATIN2" },
+    },
+    entry: "conversions",
+    object: "conversion s.cv",
+    row: conversion,
+  },
+  {
+    changed: {
+      line: "function app.g instead of app.f; hashes true instead of false",
+      row: { ...operator, function: "app.g", hashes: true },
+    },
+    entry: "operators",
+    object: "operator s.+++(integer, integer)",
+    row: operator,
+  },
+  {
+    changed: {
+      line: "detail for integer default instead of for integer; role owner instead of none",
+      row: { ...operatorClass, detail: "for integer default", role: "owner" },
+    },
+    entry: "operatorFamilies",
+    object: "operator class s.c USING btree s.f",
+    row: operatorClass,
+  },
+  {
+    changed: {
+      line: "function none instead of app.f; method i instead of f; context a instead of e",
+      row: { ...cast, context: "a", function: null, method: "i" },
+    },
+    entry: "casts",
+    object: "cast from integer to bigint",
+    row: cast,
+  },
+  {
+    changed: {
+      line: "FROM SQL app.g instead of app.f; TO SQL app.t instead of none",
+      row: { ...transform, fromSql: "app.g", toSql: "app.t" },
+    },
+    entry: "transforms",
+    object: "transform for integer language plpgsql",
+    row: transform,
+  },
+  {
+    changed: {
+      line: "kinds d instead of dfm; target 100 instead of none; role owner instead of none",
+      row: { ...statistics, kinds: "d", role: "owner", target: 100 },
+    },
+    entry: "statistics",
+    object: "statistics s.st",
+    row: statistics,
+  },
+  {
+    changed: {
+      line: "detail wrapper=w options=a=2 instead of wrapper=w options=a=1",
+      row: { ...foreignData, detail: "wrapper=w options=a=2" },
+    },
+    entry: "foreignData",
+    object: "foreign data server s",
+    row: foreignData,
+  },
+  {
+    changed: {
+      line: "detail publish=insert tables=s.u instead of publish=insert tables=s.t",
+      row: { ...publication, detail: "publish=insert tables=s.u" },
+    },
+    entry: "publications",
+    object: "publication p",
+    row: publication,
+  },
+  {
+    changed: {
+      line: "columns id,body instead of id; row filter true instead of false",
+      row: { ...publicationMember, columns: "id,body", hasWhere: true },
+    },
+    entry: "publicationMembers",
+    object: "member public.messages of publication supabase_realtime",
+    row: publicationMember,
+  },
+  {
+    changed: {
+      line: "detail enabled=true slot=s publications=p instead of enabled=false slot=s publications=p",
+      row: { ...subscription, detail: "enabled=true slot=s publications=p" },
+    },
+    entry: "subscriptions",
+    object: "subscription s",
+    row: subscription,
+  },
+  {
+    changed: {
+      line: "detail server=s2 options=table_name=t instead of server=s options=table_name=t",
+      row: { ...foreignTable, detail: "server=s2 options=table_name=t" },
+    },
+    entry: "foreignTables",
+    object: "foreign table app.ft",
+    row: foreignTable,
+  },
+  {
+    changed: {
+      line: "detail pg_catalog.dsimple_lexize instead of pg_catalog.dsimple_init pg_catalog.dsimple_lexize",
+      row: { ...textSearch, detail: "pg_catalog.dsimple_lexize" },
+    },
+    entry: "textSearch",
+    object: "text search template s.tp",
+    row: textSearch,
+  },
+  {
     changed: { line: "enabled D instead of O", row: { ...trigger, enabled: "D" } },
     entry: "triggers",
     object: "trigger s.t.g",
@@ -223,6 +465,36 @@ const cases: readonly Case[] = [
     object: "comment on table s.t",
     row: comment("table", "t"),
   },
+  {
+    changed: { line: "label new instead of old", row: { ...securityLabel, label: "new" } },
+    entry: "securityLabels",
+    object: "security label on table s.t",
+    row: securityLabel,
+  },
+  {
+    changed: { line: "role b instead of a", row: { ...owner, role: "b" } },
+    entry: "owners",
+    object: "table s.t",
+    row: owner,
+  },
+  {
+    changed: {
+      line: "privileges no privilege instead of a",
+      row: { ...list, items: "no privilege" },
+    },
+    entry: "privileges",
+    object: "privileges on table s.t",
+    row: list,
+  },
+  {
+    changed: {
+      line: "privileges no privilege instead of a",
+      row: { items: "no privilege", objects: "tables", role: "r", schema: "s" },
+    },
+    entry: "defaultPrivileges",
+    object: "default privileges for role r in schema s on tables",
+    row: { items: "a", objects: "tables", role: "r", schema: "s" },
+  },
 ];
 
 test("every fingerprint entry has a case", () => {
@@ -238,7 +510,23 @@ for (const { changed, context, entry, object, row } of cases) {
     const withRow = state({ ...context, [entry]: [row] });
     assert.deepEqual(describeDifferences(withRow, withRow), []);
     // A view row alone has no line: its relation row stands for it.
-    if (entry !== "views") {
+    if (entry === "owners") {
+      // An object without a row belongs to the migration role: a change, not a missing object.
+      assert.deepEqual(describeDifferences(withRow, without), [
+        `changed ${object}: role none instead of a`,
+      ]);
+      assert.deepEqual(describeDifferences(without, withRow), [
+        `changed ${object}: role a instead of none`,
+      ]);
+    } else if (entry === "privileges" || entry === "defaultPrivileges") {
+      // Without a row, a list is the default: a change too.
+      assert.deepEqual(describeDifferences(withRow, without), [
+        `changed ${object}: privileges none instead of a`,
+      ]);
+      assert.deepEqual(describeDifferences(without, withRow), [
+        `changed ${object}: privileges a instead of none`,
+      ]);
+    } else if (entry !== "views") {
       assert.deepEqual(describeDifferences(withRow, without), [`missing ${object}`]);
       assert.deepEqual(describeDifferences(without, withRow), [`unexpected ${object}`]);
     }
@@ -363,9 +651,27 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "identity sequence of column s.t.c",
       "sequence s.q",
       "function s.f(x integer)",
+      "language pl",
+      "access method am",
+      "conversion s.cv",
+      "operator s.+++(integer, integer)",
+      "foreign data server s",
+      "foreign table app.ft",
+      "publication p",
+      "member public.messages of publication supabase_realtime",
+      "subscription s",
+      "text search template s.tp",
+      "operator class s.c USING btree s.f",
+      "cast from integer to bigint",
+      "transform for integer language plpgsql",
+      "statistics s.st",
       "trigger s.t.g",
       "view s.v",
+      "changed table s.t: role a instead of none",
+      "changed privileges on table s.t: privileges a instead of none",
+      "changed default privileges for role r in schema s on tables: privileges a instead of none",
       "comment on table s.t",
+      "security label on table s.t",
     ],
   );
 });

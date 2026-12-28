@@ -1,17 +1,21 @@
 // The closed extension catalog of ADR 0026 Decision 3, as dialect data, with its lookups. A lookup
 // searches the whole catalog: the caller checks that the owning extension is declared.
+import type { AccessItem, AccessKind } from "../access-lists.ts";
 import { contribExtensions } from "./contrib.ts";
 import type {
   ExtensionEntry,
   ExtensionFunction,
   ExtensionOperatorClass,
+  ExtensionRelation,
   ExtensionType,
 } from "./entry.ts";
+import { languageExtensions } from "./languages.ts";
 import { vectorExtension } from "./vector.ts";
 
 /** The supported extensions, in name order. */
 export const extensionCatalog: readonly ExtensionEntry[] = [
   ...contribExtensions,
+  ...languageExtensions,
   vectorExtension,
 ].toSorted((left, right) => (left.name < right.name ? -1 : 1));
 
@@ -31,6 +35,9 @@ const provided = <A>(
 const extensions = new Map(extensionCatalog.map((extension) => [extension.name, extension]));
 const types = new Map(
   provided((extension) => extension.types).map((found) => [found.value.name, found]),
+);
+const relations = new Map(
+  provided((extension) => extension.relations).map((found) => [found.value.name, found]),
 );
 const functions = new Map<string, Provided<ExtensionFunction>[]>();
 for (const found of provided((extension) => extension.functions)) {
@@ -55,11 +62,6 @@ const defaultClasses = new Map(
     .map((found) => [classKey(found.value.method, found.value.input), found]),
 );
 
-/** The names of every extension operator class, whatever its method. */
-export const extensionOperatorClassNames: ReadonlySet<string> = new Set(
-  operatorClasses.map(({ value }) => value.name),
-);
-
 /** Every extension operator class named `name`, one per method that has it. */
 export const extensionOperatorClassesNamed = (
   name: string,
@@ -69,6 +71,26 @@ export const extensionOperatorClassesNamed = (
 export const extensionByName = (name: string): ExtensionEntry | undefined => extensions.get(name);
 
 export const extensionType = (name: string): Provided<ExtensionType> | undefined => types.get(name);
+
+export const extensionRelation = (name: string): Provided<ExtensionRelation> | undefined =>
+  relations.get(name);
+
+/**
+ * The initial list of a member of `extension`; `undefined` when it has the default of its kind.
+ * `args` are a routine's input argument types.
+ */
+export const extensionInitialAccess = (
+  extension: ExtensionEntry,
+  kind: AccessKind,
+  name: string,
+  args?: readonly string[],
+): readonly AccessItem[] | undefined =>
+  extension.initialAccess.find(
+    (found) =>
+      found.kind === kind &&
+      found.name === name &&
+      JSON.stringify(found.arguments) === JSON.stringify(args),
+  )?.items;
 
 /** Every overload of `name`, whatever the extension. */
 export const extensionFunctions = (name: string): readonly Provided<ExtensionFunction>[] =>

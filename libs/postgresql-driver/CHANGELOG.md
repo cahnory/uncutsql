@@ -1,5 +1,87 @@
 # @uncutsql/postgresql-driver
 
+## 0.14.0
+
+### Minor Changes
+
+- 70e063e: **Breaking:** A migration may run savepoints, `SET CONSTRAINTS`, `SET LOCAL`, `SHOW`, prepared statements, cursors, `LOCK`, `NOTIFY`, `EXPLAIN`, `ANALYZE`, `CLUSTER` and `REINDEX` of a table or an index, and, after `COMMIT`, `VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX` and `DETACH PARTITION … CONCURRENTLY`. `DROP SUBSCRIPTION` of a subscription without a slot now runs: `ALTER SUBSCRIPTION s DISABLE`, `ALTER SUBSCRIPTION s SET (slot_name = NONE)`, then `DROP SUBSCRIPTION s`. See "What a migration may run" and "Statements after `COMMIT`" in the README. A schema file may declare a table's `CLUSTER ON`, and `apply` does not compare it with the database.
+
+  Breaking: the driver decides what a migration may run from the parsed statement, and refuses before running anything a statement the dialect cannot read and these: `BEGIN`, `COMMIT` and `ROLLBACK` inside the body (use `ROLLBACK TO SAVEPOINT`); transaction modes and the settings `[default_]transaction_isolation`, `[default_]transaction_read_only` and `[default_]transaction_deferrable` (remove them); two-phase commit (remove it); session-level `SET`, `RESET` and `set_config(…, false)` (write `SET LOCAL`); `client_encoding` and `SET NAMES` (the driver uses UTF-8); role switches (a migration runs as one role); `DECLARE … WITH HOLD` (remove `WITH HOLD`); `LISTEN`, `UNLISTEN`, `LOAD`, `DISCARD` and `CHECKPOINT` (remove them); `COPY` (write `INSERT … VALUES` or `INSERT … SELECT`, and use `pg_dump --inserts`); `DO` and `CALL` (write the statements directly). `VACUUM`, `CLUSTER` without a table, `REINDEX SCHEMA | DATABASE | SYSTEM`, `REINDEX … CONCURRENTLY` and `DETACH PARTITION … CONCURRENTLY` must be written after `COMMIT` (`REINDEX SYSTEM CONCURRENTLY` is refused everywhere). `DETACH PARTITION … FINALIZE` is refused: `apply` completes an interrupted detach itself.
+
+  Breaking: every connection sends the startup options `search_path=public`, `standard_conforming_strings=on`, `client_encoding=UTF8`, `row_security=on`, an empty `default_tablespace` and `default_table_access_method=heap`, which override database and role defaults and your own `options`. If you relied on such a default, name the schema or tablespace in the migration. `apply`, `down`, `adopt` and `compact` refuse to run when `session_replication_role` is not `origin`: remove that default from the role, the database, the server configuration or your URL.
+
+  Breaking: each migration starts after `DEALLOCATE ALL`, and the driver runs `CLOSE ALL` and `RESET ALL` after its body, so prepared statements, cursors and settings no longer carry over between migrations.
+
+  Breaking: the new statements after `COMMIT` run one at a time, outside a transaction. After a failure, `apply` or `down` resumes at the failed statement: it drops the invalid indexes an interrupted `REINDEX … CONCURRENTLY` leaves and finalizes an interrupted detach; `VACUUM`, `ANALYZE`, `CLUSTER` and `REINDEX` run again. A partly applied migration is recorded in `public.__uncutsql_progress` (the migration, its checksum and direction, the statements done, the schema at `COMMIT` and the last error); leave that table in place. Older drivers refuse these scripts. A partition left pending detach by hand is refused: run the `ALTER TABLE … DETACH PARTITION … FINALIZE` that the message gives.
+
+### Patch Changes
+
+- Updated dependencies [70e063e]
+  - @uncutsql/postgresql@0.17.0
+
+## 0.13.0
+
+### Minor Changes
+
+- 2dc007d: **Breaking:** The driver reads and applies the roles, owners and privileges of `@uncutsql/postgresql`. The migration allowlist accepts role and membership statements, `GRANT`, `REVOKE`, `ALTER DEFAULT PRIVILEGES`, `ALTER DATABASE` except `SET TABLESPACE`, `ALTER TABLESPACE`, `REASSIGN OWNED`, `DROP OWNED`, and `COMMENT ON` and `SECURITY LABEL ON` roles, databases and tablespaces. `apply` checks that each declared external role, database and tablespace exists. `inspect` and `extract` read owners, privileges, default privileges and the tablespaces of tables and indexes; `extract` writes them, with `DECLARE EXTERNAL ROLE` and `DECLARE EXTERNAL TABLESPACE`, and `adopt` compares them. Replay, in `adopt` and `compact`, creates a stand-in for each external role that the replay server lacks. Error messages show passwords, `CONNECTION` strings and `primary_conninfo` as `'***'`.
+
+  Breaking: older drivers refuse the scripts that use the new allowlist entries.
+
+  Breaking: `CREATE DATABASE`, `DROP DATABASE`, `ALTER DATABASE … SET TABLESPACE`, `CREATE TABLESPACE` and `DROP TABLESPACE` are refused in a migration before anything runs, because PostgreSQL does not run them in a transaction block; so is `ALTER SYSTEM`, which also changes the server for every database. `SET ROLE`, `RESET ROLE`, `SET SESSION AUTHORIZATION` and `RESET SESSION AUTHORIZATION` are refused, because a migration runs as one role.
+
+  Breaking: owners, privileges, default privileges and tablespaces are compared and fingerprinted, so a database with such state that the schema files do not declare now shows drift. On a database without UncutSQL history, run `extract` and then `adopt`. On a database with history, declare the owners, privileges, default privileges and tablespaces in the schema files and run `generate`; then bring the live database back to the recorded state by hand (`REVOKE` the added grants and grant back what was revoked, `ALTER … OWNER TO` the role that runs the migrations, undo the `ALTER DEFAULT PRIVILEGES` entries, move relations back to `pg_default`); then run `apply`, whose new migration writes them again. The grants are missing between the manual step and `apply`, so run them one after the other. State you do not want to keep only needs the manual step. Moving a table or an index to another tablespace copies it and locks it each time, so plan both moves for a maintenance window. The catalog fingerprint has new keys (`owners`, `privileges`, `defaultPrivileges`, and `tablespace` on `relations` and `indexes`), and history rows written before differ where they apply. `HeldObjects` gains `builtins` and `defaultPrivileges`.
+
+  Breaking: `extract` writes `OWNER TO`, `GRANT`, `REVOKE`, `ALTER DEFAULT PRIVILEGES`, `TABLESPACE` and the external declarations, and omits privileges granted by a role other than the object's owner. `adopt` fails where owners or privileges differ from the replayed migrations.
+
+  Breaking: `compact` refuses a range of migrations that changes a role, a database, a tablespace or a server setting. `adopt` and `compact` refuse an external tablespace or database that the replay server lacks, and a supplied replay database that holds privileges, default privileges or an owner of `public`.
+
+### Patch Changes
+
+- Updated dependencies [2dc007d]
+- Updated dependencies [2dc007d]
+  - @uncutsql/core@0.21.0
+  - @uncutsql/postgresql@0.16.0
+
+## 0.12.0
+
+### Minor Changes
+
+- cee34b4: **Breaking:** The driver reads and applies the catalog objects of `@uncutsql/postgresql`: operators, operator families and classes, casts, conversions, languages, transforms, access methods, text search objects, foreign data wrappers, servers, user mappings, foreign tables, publications, subscriptions and security labels, with their comments. `inspect` and `extract` read the new kinds, a table's non-heap access method and foreign tables. The migration allowlist accepts every form the dialect parses, including `SECURITY LABEL ON PROCEDURAL LANGUAGE` and the `COMMENT ON` kinds `generate` writes, in the migration transaction. It refuses the subscription forms PostgreSQL does not run in a transaction block, before running them: `CREATE SUBSCRIPTION` that creates a slot, `ALTER SUBSCRIPTION … REFRESH PUBLICATION`, `SET`, `ADD` and `DROP PUBLICATION` without `refresh = false`, `SET (failover)` and `SET (two_phase = false)`, and every `DROP SUBSCRIPTION`. `IMPORT FOREIGN SCHEMA` is refused by replay, and so are comments and security labels on shared objects (databases, roles, tablespaces, large objects).
+
+  Breaking: older drivers refuse the scripts that use the new allowlist entries.
+
+  Breaking: `CREATE SUBSCRIPTION` that creates a slot, `ALTER SUBSCRIPTION … REFRESH PUBLICATION`, `SET | ADD | DROP PUBLICATION` without `refresh = false`, `SET (failover)`, `SET (two_phase = false)` and every `DROP SUBSCRIPTION` are refused in a migration, naming the statement.
+
+  Breaking: `inspectDatabase` and `catalogFingerprint` take a `Scope` (`{ namespaces, objects }`) instead of the managed schema names: `namespaces` is the former array, and `objects` is `"every"` (every database-wide object that is not built in or owned by an extension, as `extract` reads them) or a `HeldObjects` listing the database-wide objects to read. `Scope` and `HeldObjects` are exported.
+
+  Breaking: the catalog fingerprint has new keys for these kinds (including `accessMethods` and `method` on `relations`). History rows written before them differ from the new fingerprint where the keys apply.
+
+  Publications, subscriptions, foreign data wrappers, servers, user mappings, languages, access methods, casts and transforms are database-wide. Only the ones the migrations create are compared, fingerprinted and reported as drift; the others, such as a platform's `supabase_realtime` publication, are ignored in `apply`, `rollback` and `adopt`. A migration that creates one that already exists fails at that statement. Reading a subscription's connection string needs a superuser only when the migrations create a subscription. `apply` checks that each declared external publication, foreign data wrapper and server exists, and `adopt` creates empty stand-ins for them. The tables of managed schemas that are members of an external publication are compared, fingerprinted and reported as drift when one is added or removed by hand; the external publication's options, owner and other members are never compared or written.
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+  - @uncutsql/core@0.20.0
+  - @uncutsql/postgresql@0.15.0
+
+## 0.11.0
+
+### Minor Changes
+
+- 5311ad9: **Breaking:** The driver reads and applies the schema objects of `@uncutsql/postgresql`: materialized views with their indexes, options and access method, routines (procedures, window functions, SQL-standard bodies, support functions) and extended statistics, with their comments. `inspect` no longer refuses an index on a materialized view or extended statistics. The migration allowlist accepts `ALTER MATERIALIZED VIEW`, `REFRESH MATERIALIZED VIEW [CONCURRENTLY]`, `CREATE STATISTICS`, `ALTER STATISTICS`, `DROP STATISTICS`, `CREATE [OR REPLACE] PROCEDURE`, `ALTER FUNCTION | PROCEDURE | ROUTINE`, `DROP PROCEDURE | ROUTINE`, aggregates, event triggers, rules, policies, `CREATE OR REPLACE [CONSTRAINT] TRIGGER` and temporary sequences, in the migration transaction. `CALL`, `DO` and `EXECUTE` stay refused.
+
+  Breaking: older drivers refuse the scripts that use the new allowlist entries.
+
+  Breaking: the catalog fingerprint has new keys: the `views` entry (access method, tablespace, clustered index, role, extensions, column properties and TOAST options), the `functions` entry (object file, SQL body, support function and role) and a `statistics` entry, with a `statistics` row in `comments`. History rows written before them lack these keys and differ from the new fingerprint where the keys apply. `canonicalDatabaseSchema` keeps `statistics`.
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+- Updated dependencies [5311ad9]
+  - @uncutsql/core@0.19.0
+  - @uncutsql/postgresql@0.14.0
+
 ## 0.10.1
 
 ### Patch Changes

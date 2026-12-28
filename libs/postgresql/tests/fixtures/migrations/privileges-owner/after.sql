@@ -1,0 +1,14 @@
+DECLARE EXTERNAL ROLE uncutsql_priv_r;
+DECLARE EXTERNAL ROLE uncutsql_priv_s;
+DECLARE EXTERNAL ROLE uncutsql_priv_o;
+CREATE TABLE kept (a integer);
+ALTER TABLE kept OWNER TO uncutsql_priv_s;
+GRANT SELECT ON kept TO uncutsql_priv_r;
+GRANT UPDATE (a) ON kept TO uncutsql_priv_r;
+CREATE TABLE changed (a integer);
+ALTER TABLE changed OWNER TO uncutsql_priv_s;
+REVOKE ALL ON changed FROM uncutsql_priv_o;
+GRANT SELECT ON changed TO uncutsql_priv_s;
+CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;
+ALTER FUNCTION f() OWNER TO uncutsql_priv_s;
+REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;

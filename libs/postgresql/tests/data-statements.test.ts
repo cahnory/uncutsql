@@ -116,18 +116,6 @@ test("an incomplete OVERRIDING clause is a parse error at the statement", () => 
   );
 });
 
-test("a DO block is refused, saying to write the statements directly", () => {
-  for (const source of [
-    "DO $$ BEGIN DELETE FROM t; END $$",
-    "DO LANGUAGE plpgsql $$ BEGIN END $$",
-  ]) {
-    const message = refusal(source);
-    assert.ok(message.includes("DO blocks are not supported yet"), message);
-    assert.ok(message.includes("write the statements directly"), message);
-    assert.ok(message.includes("PL/pgSQL"), message);
-  }
-});
-
 test("data statements have no structural effect on replay", () => {
   const table = "CREATE TABLE public.t (a integer UNIQUE, b integer);";
   const base = Effect.runSync(Effect.flatMap(dialect.parse(table), dialect.toDatabaseSchema));

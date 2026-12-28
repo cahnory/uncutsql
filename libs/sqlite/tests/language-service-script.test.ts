@@ -48,18 +48,21 @@ test("shows each precondition failure at its statement", () => {
 });
 
 test("shows a statement that is not modelled yet, and still formats and outlines it", () => {
-  const statement = "CREATE VIRTUAL TABLE t2 USING fts5(a);";
+  const statement = "CREATE TABLE t2 AS SELECT rowid FROM t;";
   const source = `CREATE TABLE t (a);\n${statement}\nCREATE INDEX i ON t2 (a);`;
-  assert.deepEqual(failures(source), [
-    [statement, "CREATE VIRTUAL TABLE main.t2 USING fts5: virtual tables are not supported yet"],
-  ]);
+  const found = failures(source);
+  assert.deepEqual(
+    found.map(([text]) => text),
+    [statement],
+  );
+  assert.match(found[0]![1]!, /^CREATE TABLE main\.t2 AS: .* is not supported yet$/);
   assert.deepEqual(
     analyze(source).symbols.map((item) => item.name),
     ["t", "t2", "i"],
   );
   const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
   const formatted = Effect.runSync(dialect.format(parse(statement)));
-  assert.match(formatted, /^CREATE VIRTUAL TABLE "t2" USING\b/);
+  assert.match(formatted, /^CREATE TABLE "t2" AS\b/);
   assert.deepEqual(parse(formatted), parse(statement));
 });
 

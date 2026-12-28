@@ -74,6 +74,14 @@ declares no column types.
 | `graphSchemaOf(contract, { reads })`            | The same from a TypeScript application contract, or a `GraphSchemaError`. `reads`: apply the mapper's representations and keep the columns' types. The generator uses it.                                                    |
 | `renderGraphSchemaModule(derived, importFrom?)` | A `Result` of the module that exports `schema` (`importFrom`: where `GraphSchema` is imported from, `@uncutsql/query` by default).                                                                                           |
 
+## Virtual tables
+
+SQLite virtual tables of the modules UncutSQL knows are tables of the graph. A query reads their
+hidden columns (`rowid`, `rank`) by name; no write takes them, and `RowOfTable` leaves them out.
+
+Writing them through the graph is limited by SQLite: it refuses the updates and deletes, and a
+created row reads back `rowid` as `-1` (the `id` of an R*Tree as `null`).
+
 ## Diagnostics
 
 Beside the mapper's, the generator reports what the graph leaves out: a view, a relation whose

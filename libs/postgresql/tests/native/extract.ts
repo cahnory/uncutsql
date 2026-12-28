@@ -47,6 +47,10 @@ const queries = {
         pg_get_expr(d.adbin, d.adrelid) AS text
       FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum) o
     ${relationMember}`,
+  functionBodies: `SELECT n.nspname AS schema, p.proname AS name, p.pronargs::integer AS inputs,
+      pg_get_function_sqlbody(p.oid) AS text
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE p.prosqlbody IS NOT NULL AND ${userSchema}`,
   functions: `SELECT n.nspname AS schema, p.proname AS name, p.pronargs::integer AS inputs,
       pg_get_expr(p.proargdefaults, 0) AS text
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -67,24 +71,27 @@ const queries = {
 const readDefinitions = async (client: Client, model: DatabaseSchema) => {
   await client.query("BEGIN; SET LOCAL search_path = pg_catalog");
   const rows = async (sql: string) => (await client.query(sql)).rows as never[];
-  const functions = (
-    (await rows(queries.functions)) as {
-      inputs: number;
-      name: string;
-      schema: string;
-      text: string;
-    }[]
-  ).map(({ inputs, name, schema: schemaName, text }) => {
-    const matches = (model.functions ?? []).filter(
-      (fn) =>
-        fn.identity.schema === schemaName && fn.name === name && fn.signature.length === inputs,
+  const keyed = async (sql: string, strict: boolean) =>
+    ((await rows(sql)) as { inputs: number; name: string; schema: string; text: string }[]).flatMap(
+      ({ inputs, name, schema: schemaName, text }) => {
+        const matches = (model.functions ?? []).filter(
+          (fn) =>
+            fn.identity.schema === schemaName && fn.name === name && fn.signature.length === inputs,
+        );
+        // Functions of extensions are not in the model.
+        if (!strict && matches.length === 0) {
+          return [];
+        }
+        assert.equal(matches.length, 1, `one model function for ${schemaName}.${name}`);
+        return [{ key: functionKey(matches[0]!), text }];
+      },
     );
-    assert.equal(matches.length, 1, `one model function for ${schemaName}.${name}`);
-    return { key: functionKey(matches[0]!), text };
-  });
+  const functions = await keyed(queries.functions, true);
+  const functionBodies = await keyed(queries.functionBodies, false);
   const definitions: ExtractDefinitions = {
     checks: await rows(queries.checks),
     columns: await rows(queries.columns),
+    functionBodies,
     functions,
     indexes: await rows(queries.indexes),
     triggers: await rows(queries.triggers),

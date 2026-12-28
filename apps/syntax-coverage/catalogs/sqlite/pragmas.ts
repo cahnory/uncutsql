@@ -10,6 +10,7 @@ export const pragmaStatement: Section = {
     { form: "PRAGMA name", probes: ["PRAGMA user_version;"], reference: `${pragmaDoc}#syntax` },
     {
       form: "PRAGMA schema.name",
+      oneDocument: true,
       probes: ["PRAGMA aux.user_version;"],
       reference: `${pragmaDoc}#syntax`,
       setup: attached,

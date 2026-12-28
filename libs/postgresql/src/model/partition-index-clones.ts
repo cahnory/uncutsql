@@ -3,8 +3,9 @@ import type { Constraint, DatabaseIndex } from "@uncutsql/core";
 
 import type { Expression } from "../codecs/expression/types.ts";
 import { derivedIndexName, derivedKeyName } from "../migration/names.ts";
-import { holderOfName, setIndexes } from "./alterations.ts";
+import { holderOfName, setIndexes, uniqueOnForeignPartitionRefusal } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
+import { isForeignTable } from "./foreign-tables.ts";
 import { relationIdentity } from "./identity.ts";
 import { includeOption } from "./indexes.ts";
 import {
@@ -22,6 +23,7 @@ import {
 import type { IndexReference } from "./partition-indexes.ts";
 import { isPartitioned, keyedConstraintProblem } from "./partitioning.ts";
 import { partitionChildren, partitionKeys } from "./partitions.ts";
+import { constraintInTablespace, indexInTablespace } from "./tablespaces.ts";
 import { mapTableConstraints } from "./trigger-states.ts";
 
 /*
@@ -45,6 +47,10 @@ const ensureIndex = (
 ): void => {
   const parentTable = state.relations.get(parentKey)!;
   const child = state.relations.get(childKey)!;
+  // PostgreSQL builds no index on a foreign partition (a unique one is refused before).
+  if (isForeignTable(child)) {
+    return;
+  }
   const reference = referenceTo(parentTable, parent);
   const own = state.tableIndexes.get(childKey) ?? [];
   if (
@@ -73,7 +79,7 @@ const ensureIndex = (
     includeOf(parent),
     (taken) => holderOfName(state, relationIdentity(child.identity.schema, taken)) !== undefined,
   );
-  const built = cloneOfIndex(parent, name, reference);
+  const built = indexInTablespace(cloneOfIndex(parent, name, reference), state.indexTablespace);
   setIndexes(state, childKey, [...own, built]);
   if (isPartitioned(child)) {
     for (const grandchild of partitionChildren(state.relations, childKey)) {
@@ -133,6 +139,7 @@ export const cloneIndexToPartitions = (
   only: boolean,
   place: () => void,
 ): Refusal | undefined =>
+  (index.unique && !only ? uniqueOnForeignPartitionRefusal(state, ownerKey) : undefined) ??
   guarded(state, [ownerKey], () => {
     place();
     for (const child of only ? [] : partitionChildren(state.relations, ownerKey)) {
@@ -153,6 +160,9 @@ const cloneKeys = (
 ): void => {
   const parent = state.relations.get(parentKey)!;
   let child = state.relations.get(childKey)!;
+  if (isForeignTable(child)) {
+    return;
+  }
   const matched = new Set<string>();
   for (const key of keyConstraintsOf(parent)) {
     if (only !== undefined && !only.has(key.name)) {
@@ -183,8 +193,10 @@ const cloneKeys = (
     const added = cloneOfKey(key, undefined);
     const name = derivedKeyName(child.name, added, taken);
     // The name is written only where it is not the one the model derives.
-    const stored =
-      name === derivedKeyName(child.name, added, () => false) ? added : cloneOfKey(key, name);
+    const stored = constraintInTablespace(
+      name === derivedKeyName(child.name, added, () => false) ? added : cloneOfKey(key, name),
+      state.indexTablespace,
+    );
     matched.add(name);
     child = { ...child, constraints: [...child.constraints, stored] };
     state.relations.set(childKey, child);
@@ -203,6 +215,7 @@ export const cloneKeysToPartitions = (
   parentKey: string,
   names?: ReadonlySet<string>,
 ): Refusal | undefined =>
+  uniqueOnForeignPartitionRefusal(state, parentKey) ??
   guarded(state, [parentKey], () => {
     for (const child of partitionChildren(state.relations, parentKey)) {
       cloneKeys(state, parentKey, child, names);

@@ -26,15 +26,14 @@ Or select it in an existing configuration:
 Schema files contain these statements, applied in the order they are written (several files in
 their combined order). Every statement has one class, and the class sets its effect:
 
-| Class                   | Statements                                                             | Effect on the schema                                                                               |
-| ----------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Structural              | `CREATE`, `ALTER TABLE`, `DROP`                                        | Changes the schema, as described below                                                             |
-| Data                    | `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, queries                       | None in a schema file; checked against the schema at that point. Migrations run them as data steps |
-| Session and transaction | `BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, `PRAGMA` | Savepoints and rollbacks restore the schema; a pragma has no effect, except as noted               |
-| Operational             | `ANALYZE`, `REINDEX`, `VACUUM`, `EXPLAIN`                              | None; the names they use must exist. `VACUUM` cannot run in a migration transaction and is refused |
-| Environment             | `ATTACH`, `DETACH`                                                     | Refused: attached databases are not supported yet                                                  |
-| Opaque                  | `PRAGMA writable_schema`                                               | Refused: write the statements directly                                                             |
-| Not modelled yet        | `CREATE VIRTUAL TABLE`, `PRAGMA legacy_alter_table` on                 | Refused: not supported yet                                                                         |
+| Class                   | Statements                                                                                 | Effect on the schema                                                                                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Structural              | `CREATE` (`VIRTUAL TABLE` included), `ALTER TABLE`, `DROP`                                 | Changes the schema, as described below                                                                                                                                                 |
+| Data                    | `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, queries                                           | None in a schema file; checked against the schema at that point. Migrations run them as data steps                                                                                     |
+| Session and transaction | `BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, `PRAGMA`, `ATTACH`, `DETACH` | Savepoints and rollbacks restore the schema, not the attachments; `ATTACH` and `DETACH` are checked in replay, and attached content is opaque; a pragma has no effect, except as noted |
+| Operational             | `ANALYZE`, `REINDEX`, `VACUUM`, `EXPLAIN`                                                  | None; the names they use must exist. `VACUUM` cannot run in a migration transaction and is refused                                                                                     |
+| Opaque                  | `PRAGMA writable_schema`                                                                   | Refused: write the statements directly                                                                                                                                                 |
+| Not modelled yet        | `PRAGMA legacy_alter_table` on                                                             | Refused: not supported yet                                                                                                                                                             |
 
 A refused statement fails at its file and statement number (the editor marks the statement). A statement the parser does not read yet is
 a parse error at its position.
@@ -115,8 +114,133 @@ a parse error at its position.
   cannot run inside a migration transaction, so the driver refuses a migration that contains it
   before anything runs.
 - **`EXPLAIN [QUERY PLAN] statement`** checks the statement as written and applies none of its effect.
-- **`ATTACH`** and **`DETACH`** are parsed and formatted, but refused: attached databases are not
-  supported yet.
+- **`ATTACH`** and **`DETACH`** are checked as SQLite checks them, and the statements that name
+  an attached database apply to the objects your script creates there. An attachment lasts to the
+  end of its file, so a `temp` view or trigger that reads it must be dropped first. Attached
+  objects never reach the schema. The content of an attached database is opaque: `aux.name` that
+  your script did not create is accepted with any column, until you drop or rename it. The SQLite
+  driver still refuses to run both. Three limits:
+  - an object the script did not create is not seen, so a creation that collides with it
+    (`IF NOT EXISTS` included) or a read of a column it lacks passes the check and fails at run time;
+  - while a database is attached, a name without a schema that resolves nowhere is refused as not
+    supported yet: qualify names of attached databases.
+  - a parenthesised subquery as the schema name, as in `ATTACH 'f.db' AS (SELECT 'a')` or
+    `DETACH (SELECT 'aux')`, does not parse yet, although SQLite runs it.
+
+#### Virtual tables
+
+`CREATE VIRTUAL TABLE` (FTS5, R-Tree or any other module) declares a virtual table.
+
+- For the modules below, the arguments are checked with SQLite's messages, and columns are known:
+  an undeclared column is refused, `*` and `INSERT` without a column list leave hidden columns out,
+  and the editor lists the visible ones. Written SQL uses a canonical spelling of the arguments,
+  without what SQLite ignores.
+
+  | Module               | Columns (hidden in brackets)                                                                              |
+  | -------------------- | --------------------------------------------------------------------------------------------------------- |
+  | `fts5`               | the declared ones, [`<table>`], [`rank`]                                                                  |
+  | `fts3`, `fts4`       | the declared ones (`content` without any), [`<table>`], [`docid`], [`__langid` or the `languageid=` name] |
+  | `fts5vocab`          | those of its type (`row`, `col`, `instance`)                                                              |
+  | `fts4aux`            | `term`, `col`, `documents`, `occurrences`, [`languageid`]                                                 |
+  | `fts3tokenize`       | `input`, `token`, `start`, `end`, `position`                                                              |
+  | `rtree`, `rtree_i32` | `id`, the coordinates, the auxiliary ones                                                                 |
+  | `geopoly`            | `_shape`, the auxiliary ones                                                                              |
+  | `dbstat`             | its ten statistics, [`schema`], [`aggregate`]                                                             |
+
+- FTS5 column names, options and built-in tokenizers (`unicode61`, `ascii`, `porter`, `trigram`)
+  are read, and the hidden `<table>` and `rank` columns are known.
+- FTS3 and FTS4 ignore column types. An `fts4` table with `content=` and no column takes the columns
+  of that source, which must exist at creation.
+- External content (`content=`, `content_rowid=`): every read and write of the FTS table needs the
+  source (a table, view or virtual table of the same schema) with the table's columns and the rowid
+  column (`rowid` by default; the `languageid=` column too). While the FTS table exists, you cannot
+  drop or rename the source, nor drop or rename one of these columns (table rebuilds included):
+  SQLite would accept it and break the table. Drop the FTS table first, change the source, then
+  create the FTS table again and run `INSERT INTO <table>(<table>) VALUES ('rebuild')`. SQLite also
+  accepts some statements over a missing source, such as an FTS5 `INSERT` or `MATCH`: they are
+  refused.
+- For other modules, the arguments are kept as written and the columns are not known: any column
+  name is accepted.
+- Reads: an R*Tree `id` is an integer and its coordinates 32-bit floats or integers; FTS and
+  auxiliary columns hold any value.
+- Writes: `INSERT`, `UPDATE` and `DELETE` are checked as on a table. Refused with SQLite's message:
+  upsert, `UPDATE … RETURNING`, `DELETE … RETURNING`, and on a contentless table what SQLite
+  refuses (`DELETE` and `UPDATE` of indexed columns; `contentless_delete=1` takes a `DELETE` and an
+  `UPDATE` of all indexed columns; `fts4` none). These are refused even if no row would match. An
+  `INSERT` that gives the column named as the table a value is an FTS command and writes no row.
+- Writes to an R*Tree: SQLite converts silently what `id` and the coordinates cannot hold, so a
+  migration is refused (`NoFitGuard`, `NeverFits`, `AlteredLiteral`) unless each value provably
+  fits: an integer `id`; a 32-bit float (`rtree`) or integer (`rtree_i32`) coordinate. Literals
+  that fit, and copies between R*Tree columns of the same kind, pass. A `NULL` coordinate (an
+  omitted one too) is refused, as SQLite stores 0. No `CAST` proves a float, and no guard is
+  written: a value read from an ordinary table cannot be written into a coordinate.
+- Full-text queries are read as SQLite runs them: `MATCH` on a table or column, `rank MATCH`,
+  `table = …` (`fts5`), the call form `FROM f(…)` (at most one argument per hidden column) and
+  `bm25`, `highlight`, `snippet`, `matchinfo`, `offsets` and `optimize`. `MATCH` or one of these
+  functions on anything else is refused with SQLite's message, wherever replay knows every
+  source; SQLite itself fails only once a row is evaluated.
+- In a contentless `fts5` table, a column that is not stored reads `NULL`. A contentless `fts4`
+  table is only read through `MATCH`, without its declared columns, `snippet` or `offsets`
+  (`SQL logic error`).
+- `dbstat`, `fts5vocab`, `fts4aux` and `fts3tokenize` are read-only: `INSERT`, `UPDATE` and
+  `DELETE` are refused. The FTS table that `fts5vocab` or `fts4aux` names must exist when the table
+  is read, not when it is created.
+
+- `DROP TABLE` drops it. `ALTER TABLE … RENAME TO` works for the modules SQLite ships.
+- Other `ALTER TABLE` forms, `CREATE INDEX` and `CREATE TRIGGER` on it are refused, as SQLite
+  refuses them.
+- `uncutsql generate` adds, renames (for the modules SQLite ships) and drops virtual tables. A changed
+  one is dropped and created again, never silently: it asks what happens to the rows.
+  - `drop`, `drop_if_empty` and `migrate` work as for a table. With `migrate`, fill the new table from
+    the old one, which the draft names (`__uncutsql_old_<name>` when the name is reused). A module
+    UncutSQL does not know cannot be renamed, so a changed table of such a module cannot be migrated.
+  - `copy` copies the rows and their rowids. It is offered when both modules are known and writable,
+    every visible column is kept, every new column accepts `NULL`, an `fts4` `languageid` column is
+    kept, and neither side is contentless or has external content. It is not offered for `fts5` with
+    `locale=1`, `geopoly` with a `HIDDEN` column, a column named `rowid`, or a change into `rtree`,
+    `rtree_i32` or `geopoly` from another family.
+  - A copy between `rtree` and `rtree_i32`, or of an auxiliary column into a coordinate, is guarded:
+    if SQLite would convert any value, the migration aborts and changes nothing.
+  - An FTS table with external content (`content=`) can be answered `rebuild`, which re-reads its
+    source. Such a table is also recreated when its source is rebuilt, renamed or removed.
+  - A read-only module (`dbstat`, `fts5vocab`, `fts4aux`, `fts3tokenize`) asks nothing.
+  - A recreated table loses the settings written by FTS commands (`rank`, `automerge` …).
+- A rebuild that would take the source of an external-content table without recreating that table
+  (D1's rebuild of referencing tables) is refused as `UnsupportedRowCopy`.
+
+The shadow tables of the modules SQLite ships are checked as SQLite's defensive mode does (on by
+default in node:sqlite on Node 24, absent on Node 22):
+
+- while the virtual table exists, no table, view, index, trigger or virtual table may take a
+  reserved name (`<name>_node`, `<name>_data` …), and a virtual table is refused when a shadow
+  table it creates has a taken name;
+- a shadow table may be read, but not dropped, altered, written or given a trigger. A table of
+  yours that has a reserved name the module does not create stays in your schema, with the same
+  protection;
+- as in SQLite, `DROP TABLE` of an FTS3 or FTS4 table also drops your `<name>_docsize` and
+  `<name>_stat` tables.
+
+Known limits:
+
+- `CREATE INDEX` on a shadow table, which SQLite accepts, is not supported yet.
+- FTS3, FTS4 and FTS5 tokenizers that your application registers are refused ("unknown tokenizer",
+  "no such tokenizer").
+- The columns of an `fts4` table stay unknown when they come from a source whose columns are not
+  known, or from a view of an attached database.
+- A line break or comment inside one FTS5 argument (between a name and `UNINDEXED` or `=`), which
+  SQLite refuses, is accepted.
+- A table constraint in the arguments of `geopoly`, which SQLite accepts, is not supported yet.
+- `fts3tokenize` accepts SQLite's own tokenizers only (`simple`, `porter`, `unicode61`): one that
+  your application registers is refused.
+- A ranking or auxiliary function that your application registers is not checked.
+- A foreign key whose parent is a virtual table is accepted, as SQLite creates it, although SQLite
+  then refuses writes to the child ("foreign key mismatch").
+- The shadow tables of other modules are not known: nothing is reserved or protected, and reading
+  one is refused.
+- A table named `<name>_stat` before an FTS4 table `<name>` is refused, although SQLite takes it
+  over as the shadow table.
+- The `<name>_stat` table that an FTS3 `automerge` command creates is not followed: reading it is
+  refused.
 
 The table of a `CREATE INDEX`, the table or view of a `CREATE TRIGGER` and the target of a `DROP`
 or `ALTER TABLE` must be declared by an earlier statement; in a schema directory, which is read in sorted path
@@ -158,9 +282,7 @@ schema it targets.
 **Not modelled yet.** `CREATE TABLE … AS SELECT` declares the table with the columns and declared
 types SQLite gives it; a column whose name or type only the engine can tell (a compound query whose
 queries differ in type, a `rowid`, a table-valued function) is refused as not supported yet, and
-writing the table with explicit columns avoids it. `CREATE
-VIRTUAL TABLE` (FTS5, R-Tree and other modules) is likewise parsed, formatted and listed in the
-editor outline, but refused as not supported yet. Turning `legacy_alter_table` on is refused the
+writing the table with explicit columns avoids it. Turning `legacy_alter_table` on is refused the
 same way.
 
 **Writing tips**
@@ -239,6 +361,10 @@ with completion, against the schema after its up.
 The dialect provides the column facts that `uncutsql codegen` uses: types, nullability,
 defaults, generated columns, keys and foreign keys. Views are reported and skipped. See the
 [code generation guide](../../docs/codegen.md).
+
+Virtual tables of known modules are typed as tables, the read-only modules (`dbstat`, `fts5vocab`,
+`fts4aux`, `fts3tokenize`) as read-only ones. Hidden columns, `rowid` and `rank` are in no row,
+insert or update type. Virtual tables of other modules are reported and skipped.
 
 Generated `insert` and `update` schemas check on writes only:
 

@@ -1,11 +1,17 @@
-// The script protocol of ADR 0004 Decision 3: split, envelope, allowlist and reserved names. This
+// The script protocol of ADR 0004 Decision 3: split, envelope, classifiers and reserved names. This
 // targets trusted, checksummed, generated migrations; it is not a sandbox for arbitrary SQL.
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
+import type { DatabaseSchema } from "@uncutsql/core";
+import { dialect, maintenanceReach } from "@uncutsql/postgresql";
+import type { Statement as ParsedStatement } from "@uncutsql/postgresql";
 import { skipPostgresTrivia } from "@uncutsql/postgresql/tokens";
 
+import { bodyRefusal } from "./body.ts";
 import { PostgresExecutionError } from "./error.ts";
+import { historySchema, quoteIdent } from "./inspect.ts";
 import type { ObjectName, StepTarget } from "./progress.ts";
+import { stepOutcome } from "./step.ts";
 
 type Token =
   /** An unquoted key word or identifier, folded to lower case. */
@@ -86,10 +92,26 @@ const unterminated = (quote: string, start: number) =>
     ),
   );
 
-/** Splits a script into statements at the semicolons outside comments, strings and identifiers. */
+/** The index of the key word after `CREATE`, past an optional `OR REPLACE`. */
+const afterOrReplace = (tokens: readonly Token[]): number =>
+  wordAt(tokens, 1) === "or" && wordAt(tokens, 2) === "replace" ? 3 : 1;
+
+/** Whether `tokens` start `CREATE [OR REPLACE] FUNCTION` or `PROCEDURE`. */
+const createsRoutine = (tokens: readonly Token[]): boolean => {
+  const kind = wordAt(tokens, afterOrReplace(tokens));
+  return wordAt(tokens, 0) === "create" && (kind === "function" || kind === "procedure");
+};
+
+/**
+ * Splits a script into statements at the semicolons outside comments, strings, identifiers and
+ * parentheses. The semicolons of a `BEGIN ATOMIC … END` body belong to the routine, as `psql`
+ * reads them (`CASE … END` nests inside it). So do the semicolons inside parentheses, such as the
+ * actions of a multi-action `CREATE RULE … DO (…)`.
+ */
 const split = (source: string): Effect.Effect<readonly Statement[], PostgresExecutionError> => {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
+  let parenDepth = 0;
   const flush = () => {
     if (tokens.length > 0) {
       statements.push({
@@ -99,15 +121,17 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
       });
     }
     tokens = [];
+    parenDepth = 0;
   };
   let offset = 0;
+  let atomicDepth = 0;
   while ((offset = skipPostgresTrivia(source, offset)) < source.length) {
     const start = offset;
     const char = source[start]!;
     if (source.startsWith("/*", start)) {
       return Effect.fail(invalid(`unterminated block comment at offset ${start}`));
     }
-    if (char === ";") {
+    if (char === ";" && atomicDepth === 0 && parenDepth === 0) {
       flush();
       offset++;
       continue;
@@ -123,7 +147,17 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
         tokens.push({ end: offset, kind: "string", start });
       } else {
         offset = start + name.length;
-        tokens.push({ end: offset, kind: "word", start, value: name.toLowerCase() });
+        const lower = name.toLowerCase();
+        tokens.push({ end: offset, kind: "word", start, value: lower });
+        if (atomicDepth > 0) {
+          atomicDepth += lower === "case" ? 1 : lower === "end" ? -1 : 0;
+        } else if (
+          lower === "atomic" &&
+          wordAt(tokens, tokens.length - 2) === "begin" &&
+          createsRoutine(tokens)
+        ) {
+          atomicDepth = 1;
+        }
       }
     } else if (char === "'") {
       const end = quotedEnd(source, start, "'", false);
@@ -156,6 +190,11 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
       const digits = match(number, source, start);
       offset = start + (digits?.length ?? 1);
       tokens.push({ end: offset, kind: "symbol", start, value: source.slice(start, offset) });
+      if (char === "(") {
+        parenDepth++;
+      } else if (char === ")") {
+        parenDepth = Math.max(0, parenDepth - 1);
+      }
     }
   }
   flush();
@@ -201,239 +240,74 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
   return undefined;
 };
 
-/** The `COMMENT ON` target kinds of one word; `MATERIALIZED VIEW` is the other one. */
-const commentKinds: ReadonlySet<string> = new Set([
-  "column",
-  "constraint",
-  "extension",
-  "function",
-  "index",
-  "schema",
-  "sequence",
-  "table",
-  "trigger",
-  "type",
-  "view",
-]);
-
 const isSymbol = (token: Token | undefined, value: string) =>
   token?.kind === "symbol" && token.value === value;
 
-/**
- * Whether the leading key words are allowed (Decision 3, step 3). The allowlist only checks those
- * key words: finalize's parse is the full check of the rest of the statement.
- */
-const allowed = (tokens: readonly Token[]): boolean => {
-  if (isSymbol(tokens[0], "(")) {
-    return true;
-  }
-  const [first, second, third, fourth] = [0, 1, 2, 3].map((index) => wordAt(tokens, index));
-  switch (first) {
-    case "create":
-      return (
-        // ADR 0026 Decision 6: extensions are created, updated and dropped.
-        second === "extension" ||
-        second === "schema" ||
-        second === "sequence" ||
-        second === "table" ||
-        // ADR 0046 Decision 2.1: the persistence prefixes of `CREATE TABLE` in PostgreSQL's grammar.
-        ((second === "temporary" || second === "temp" || second === "unlogged") &&
-          third === "table") ||
-        ((second === "global" || second === "local") &&
-          (third === "temporary" || third === "temp") &&
-          fourth === "table") ||
-        // ADR 0028 Decision 4: enum types are created, altered and dropped.
-        second === "type" ||
-        // ADR 0046 Decision 2.1: domains and collations, as the dialect parses them.
-        second === "domain" ||
-        second === "collation" ||
-        second === "view" ||
-        // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
-        second === "trigger" ||
-        (second === "constraint" && third === "trigger") ||
-        // ADR 0023 Decision 6: functions, with or without OR REPLACE.
-        second === "function" ||
-        (second === "or" && third === "replace" && fourth === "function") ||
-        (second === "materialized" && third === "view") ||
-        (second === "index" && third !== "concurrently") ||
-        (second === "unique" && third === "index" && fourth !== "concurrently")
-      );
-    case "drop":
-      return (
-        second === "extension" ||
-        second === "schema" ||
-        second === "sequence" ||
-        second === "table" ||
-        second === "type" ||
-        second === "domain" ||
-        second === "collation" ||
-        second === "view" ||
-        second === "function" ||
-        second === "trigger" ||
-        (second === "materialized" && third === "view") ||
-        (second === "index" && third !== "concurrently")
-      );
-    case "alter":
-      return (
-        second === "extension" ||
-        // ADR 0056 Decision 2.4: changed index properties.
-        second === "index" ||
-        (second === "table" && !detachesConcurrently(tokens)) ||
-        second === "sequence" ||
-        second === "type" ||
-        second === "domain" ||
-        second === "collation"
-      );
-    case "lock":
-      return second === "table";
-    // ADR 0046 Decision 2.1: every data form the dialect parses: `SELECT … INTO`, data-modifying
-    // `WITH`, `RETURNING`, `MERGE` and every `TRUNCATE` form.
-    case "insert":
-      return second === "into";
-    case "update":
-      return true;
-    case "delete":
-      return second === "from";
-    case "merge":
-      return second === "into";
-    case "truncate":
-      return tokens.length > 1;
-    case "select":
-    case "table":
-    case "values":
-    case "with":
-      return true;
-    case "comment":
-      // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
-      return (
-        second === "on" &&
-        (commentKinds.has(third ?? "") || (third === "materialized" && fourth === "view"))
-      );
-    default:
-      return false;
-  }
-};
+/** Whether `transactionalStep` reads the model: only for what `CLUSTER` or `REINDEX` reaches. */
+export const stepNeedsModel = ({ target }: ScriptStep): boolean =>
+  (target.kind === "cluster" && target.statement.index !== undefined) ||
+  (target.kind === "reindex" && target.statement.tablespace !== undefined);
 
-const isIdentifier = (token: Token | undefined) =>
-  token?.kind === "word" || token?.kind === "quoted";
+/** A detach step as it runs inside a transaction: without its last word, `CONCURRENTLY`. */
+const plainDetach = (sql: string): Effect.Effect<string, PostgresExecutionError> =>
+  Effect.map(split(sql), ([statement]) => sql.slice(0, statement!.tokens.at(-1)!.start).trimEnd());
 
-/**
- * Whether the statement is `ALTER TABLE … DETACH PARTITION name CONCURRENTLY` or `… FINALIZE`
- * (ADR 0056 Decisions 5.6 and 5.11): PostgreSQL cannot run them in a transaction block. A quoted
- * identifier is never the keyword, and a partition named `finalize` is followed by no keyword.
- */
-const detachesConcurrently = (tokens: readonly Token[]): boolean => {
-  for (const [index, token] of tokens.entries()) {
-    if (
-      token.kind === "word" &&
-      token.value === "detach" &&
-      wordAt(tokens, index + 1) === "partition" &&
-      isIdentifier(tokens[index + 2])
-    ) {
-      const next = isSymbol(tokens[index + 3], ".") ? index + 5 : index + 3;
-      const mode = wordAt(tokens, next);
-      return mode === "concurrently" || mode === "finalize";
-    }
-  }
-  return false;
-};
-
-/**
- * Whether the statement may follow `COMMIT` (ADR 0030 Decision 4): exactly `CREATE [UNIQUE] INDEX
- * CONCURRENTLY name ON …`, `DROP INDEX CONCURRENTLY schema.name` or `COMMENT ON INDEX …`.
- */
-const allowedStep = (tokens: readonly Token[]): boolean => {
-  const [first, second, third] = [0, 1, 2].map((index) => wordAt(tokens, index));
-  if (first === "comment") {
-    return second === "on" && third === "index";
-  }
-  if (first === "drop") {
-    const dot = tokens[4];
-    return (
-      second === "index" &&
-      third === "concurrently" &&
-      tokens.length === 6 &&
-      isIdentifier(tokens[3]) &&
-      dot?.kind === "symbol" &&
-      dot.value === "." &&
-      isIdentifier(tokens[5])
-    );
-  }
-  const index = second === "unique" ? 2 : 1;
-  return (
-    first === "create" &&
-    wordAt(tokens, index) === "index" &&
-    wordAt(tokens, index + 1) === "concurrently" &&
-    isIdentifier(tokens[index + 2]) &&
-    // Refuses IF NOT EXISTS and an unnamed index.
-    wordAt(tokens, index + 3) === "on"
-  );
-};
-
-/**
- * A step as it runs inside a transaction (ADR 0032 Decision 2): without its `CONCURRENTLY` key
- * word, at the position {@link allowedStep} checks. `COMMENT ON INDEX` is unchanged.
- */
-export const transactionalStep = ({
-  sql,
-}: ScriptStatement): Effect.Effect<string, PostgresExecutionError> =>
+/** A step of a concurrent index as it runs inside a transaction: without its `CONCURRENTLY`. */
+const withoutConcurrently = (sql: string): Effect.Effect<string, PostgresExecutionError> =>
   Effect.map(split(sql), ([statement]) => {
     const { tokens } = statement!;
-    if (wordAt(tokens, 0) === "comment") {
-      return sql;
-    }
     const concurrently = tokens[wordAt(tokens, 1) === "unique" ? 3 : 2]!;
     return sql.slice(0, concurrently.start) + sql.slice(concurrently.end);
   });
 
-/** The name at `index`, qualified or in `public` (the steps' `search_path`), and the next index. */
-const qualifiedAt = (tokens: readonly Token[], index: number): [ObjectName, number] => {
-  const first = tokens[index] as { readonly value: string };
-  const dot = tokens[index + 1];
-  if (dot?.kind === "symbol" && dot.value === "." && isIdentifier(tokens[index + 2])) {
-    return [
-      {
-        name: (tokens[index + 2] as { readonly value: string }).value,
-        schema: first.value,
-      },
-      index + 3,
-    ];
-  }
-  return [{ name: first.value, schema: "public" }, index + 1];
-};
+const qualifiedName = ({ name, schema }: ObjectName) => `${quoteIdent(schema)}.${quoteIdent(name)}`;
 
-/** The text of a standard string constant, or undefined for another form. */
-const standardString = (text: string): string | undefined =>
-  text.startsWith("'") ? text.slice(1, -1).replaceAll("''", "'") : undefined;
-
-/** The index a step checked by {@link allowedStep} names (ADR 0030 Decision 5). */
-const stepTarget = ({ sql, tokens }: Statement): StepTarget => {
-  const [first, second] = [0, 1].map((index) => wordAt(tokens, index));
-  if (first === "drop") {
-    return { index: qualifiedAt(tokens, 3)[0], kind: "drop" };
+/**
+ * The statements that leave the catalog a step leaves and run inside a transaction (ADR 0032
+ * Decision 2, planner decision Y8). `model` is the state the step runs on, needed where
+ * {@link stepNeedsModel} says so; `check` is the partition constraint that a detach leaves as a
+ * `CHECK`, absent when it leaves none.
+ */
+export const transactionalStep = (
+  step: ScriptStep,
+  model?: DatabaseSchema,
+  check?: string,
+): Effect.Effect<readonly string[], PostgresExecutionError> => {
+  const { sql, target } = step;
+  switch (target.kind) {
+    case "comment":
+      return Effect.succeed([sql]);
+    case "create":
+    case "drop":
+      return Effect.map(withoutConcurrently(sql), (rewritten) => [rewritten]);
+    case "vacuum":
+      return Effect.succeed([]);
+    case "detach":
+      return Effect.map(plainDetach(sql), (rewritten) => [
+        rewritten,
+        ...(check === undefined
+          ? []
+          : [`ALTER TABLE ${qualifiedName(target.partition)} ADD CHECK (${check})`]),
+      ]);
+    case "cluster":
+      return Effect.succeed(
+        stepNeedsModel(step)
+          ? maintenanceReach(model!, target.statement).clustered.map(
+              (relation) =>
+                `ALTER TABLE ${qualifiedName(relation)} CLUSTER ON ${quoteIdent(relation.index)}`,
+            )
+          : [],
+      );
+    case "reindex":
+      return Effect.succeed(
+        stepNeedsModel(step)
+          ? maintenanceReach(model!, target.statement).reindexed.map(
+              (index) =>
+                `ALTER INDEX ${qualifiedName(index)} SET TABLESPACE ${quoteIdent(target.statement.tablespace!)}`,
+            )
+          : [],
+      );
   }
-  if (first === "comment") {
-    const [index, next] = qualifiedAt(tokens, 3);
-    const value = tokens[next + 1];
-    const text =
-      value?.kind === "string"
-        ? standardString(sql.slice(value.start - tokens[0]!.start, value.end - tokens[0]!.start))
-        : wordAt(tokens, next + 1) === "null"
-          ? null
-          : undefined;
-    // An empty comment removes the comment.
-    return { comment: text === "" ? null : text, index, kind: "comment" };
-  }
-  const name = tokens[second === "unique" ? 4 : 3] as {
-    readonly value: string;
-  };
-  const on = second === "unique" ? 5 : 4;
-  const [table] = qualifiedAt(tokens, wordAt(tokens, on + 1) === "only" ? on + 2 : on + 1);
-  return {
-    index: { name: name.value, schema: table.schema },
-    kind: "create",
-    table,
-  };
 };
 
 const nameAt = (tokens: readonly Token[], index: number): string | undefined => {
@@ -501,9 +375,61 @@ export const pinnedExtensions = (
     return pinned;
   });
 
-/** One line of at most 80 characters of a statement, for error messages. */
+/**
+ * `sql`, one statement that `split` produced, with the constant after each key word `PASSWORD`
+ * replaced by `'***'`.
+ */
+/**
+ * Whether the constant at `index` is a secret: after the key word `PASSWORD` or a quoted
+ * `"password"` option, a `CONNECTION` string, or the value of `primary_conninfo`.
+ */
+const isSecretAt = (tokens: readonly Token[], index: number): boolean => {
+  const previous = tokens[index - 1];
+  if (wordAt(tokens, index - 1) === "password" || wordAt(tokens, index - 1) === "connection") {
+    return true;
+  }
+  if (previous?.kind === "quoted" && previous.value.toLowerCase() === "password") {
+    return true;
+  }
+  const assigned = isSymbol(previous, "=") || wordAt(tokens, index - 1) === "to";
+  return assigned && wordAt(tokens, index - 2) === "primary_conninfo";
+};
+
+const maskPasswords = (sql: string): string => {
+  const statements = Effect.runSync(Effect.result(split(sql)));
+  // Unreachable for a statement of `split`; show nothing rather than a secret.
+  if (Result.isFailure(statements)) {
+    return "...";
+  }
+  const tokens = statements.success.flatMap((statement) => statement.tokens);
+  let masked = "";
+  let kept = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (!isSecretAt(tokens, index)) {
+      continue;
+    }
+    const unicode = wordAt(tokens, index) === "u" && isSymbol(tokens[index + 1], "&");
+    const constant = unicode ? tokens[index + 2] : token;
+    if (constant?.kind !== "string") {
+      continue;
+    }
+    // SQL continues a constant across a newline, and an `E'…'` one keeps its backslash escapes.
+    const escaped = sql[constant.start]?.toLowerCase() === "e";
+    let end = constant.end;
+    let next = skipPostgresTrivia(sql, end);
+    while (sql[next] === "'") {
+      end = quotedEnd(sql, next, "'", escaped) ?? sql.length;
+      next = skipPostgresTrivia(sql, end);
+    }
+    masked += `${sql.slice(kept, token.start)}'***'`;
+    kept = end;
+  }
+  return masked + sql.slice(kept);
+};
+
+/** One line of at most 80 characters of a statement, passwords masked, for error messages. */
 export const excerpt = (sql: string): string => {
-  const line = sql.replace(/\s+/g, " ");
+  const line = maskPasswords(sql).replace(/\s+/g, " ");
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
 
@@ -535,34 +461,77 @@ const checkNames = (
   return Effect.void;
 };
 
-const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecutionError> => {
-  const guard = guardIndex(statement.tokens);
-  return Effect.andThen(
-    checkNames(statement, guard),
-    guard === undefined && !allowed(statement.tokens)
-      ? Effect.fail(
-          invalid(
-            `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
-          ),
-        )
-      : Effect.void,
+const isHistorySchema = (token: Token | undefined) =>
+  (token?.kind === "word" || token?.kind === "quoted") && token.value === historySchema;
+
+/**
+ * Whether the statement drops the history schema or renames it (ADR 0061 Decision 6.2): a
+ * `DROP SCHEMA` naming it, or `ALTER SCHEMA <it> RENAME TO`. The tables of the driver live there.
+ */
+const touchesHistorySchema = (tokens: readonly Token[]): boolean => {
+  const [first, second] = [0, 1].map((index) => wordAt(tokens, index));
+  if (first === "drop" && second === "schema") {
+    return tokens.slice(2).some(isHistorySchema);
+  }
+  return (
+    first === "alter" &&
+    second === "schema" &&
+    isHistorySchema(tokens[2]) &&
+    wordAt(tokens, 3) === "rename"
   );
 };
+
+/** A statement the body may not run, with why. */
+const refused = (statement: Statement, reason: string) =>
+  Effect.fail(
+    invalid(
+      `statement ${statement.number} is not allowed in a migration: ${reason}: ${excerpt(statement.sql)}`,
+    ),
+  );
+
+// The parser's message is not printed: it may quote a password.
+const unreadable = "the PostgreSQL dialect cannot read it";
+
+/** The AST of the statement, or `undefined` when the dialect cannot read it as one statement. */
+const parsedStatement = (statement: Statement): Effect.Effect<ParsedStatement | undefined> =>
+  Effect.match(dialect.parse(`${statement.sql};`), {
+    onFailure: () => undefined,
+    onSuccess: ([parsed, ...rest]) => (rest.length > 0 ? undefined : parsed),
+  });
+
+const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const guard = guardIndex(statement.tokens);
+    yield* checkNames(statement, guard);
+    const parsed = yield* parsedStatement(statement);
+    const reason = parsed === undefined ? unreadable : bodyRefusal(parsed);
+    if (reason !== undefined) {
+      return yield* refused(statement, reason);
+    }
+    if (guard === undefined && touchesHistorySchema(statement.tokens)) {
+      return yield* refused(
+        statement,
+        `the driver keeps its tables in the schema ${historySchema}`,
+      );
+    }
+  });
 
 const isExactly = (statement: Statement | undefined, keyword: string) =>
   statement?.tokens.length === 1 && wordAt(statement.tokens, 0) === keyword;
 
-const checkStep = (statement: Statement): Effect.Effect<void, PostgresExecutionError> =>
-  Effect.andThen(
-    checkNames(statement),
-    allowedStep(statement.tokens)
-      ? Effect.void
-      : Effect.fail(
-          invalid(
-            `statement ${statement.number} is not allowed after COMMIT: ${excerpt(statement.sql)}`,
-          ),
-        ),
-  );
+const checkStep = (statement: Statement): Effect.Effect<ScriptStep, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    yield* checkNames(statement);
+    const parsed = yield* parsedStatement(statement);
+    const outcome = parsed === undefined ? { reason: unreadable } : stepOutcome(parsed);
+    if ("target" in outcome) {
+      return { ...numbered(statement), target: outcome.target };
+    }
+    const reason = outcome.reason === undefined ? "" : `${outcome.reason}: `;
+    return yield* invalid(
+      `statement ${statement.number} is not allowed after COMMIT: ${reason}${excerpt(statement.sql)}`,
+    );
+  });
 
 /** A statement after `COMMIT`, with the index it names. */
 export interface ScriptStep extends ScriptStatement {
@@ -600,17 +569,11 @@ export const parseScript = (source: string): Effect.Effect<Script, PostgresExecu
     for (const statement of body) {
       yield* checkStatement(statement);
     }
-    const steps = statements.slice(commit + 1);
-    for (const step of steps) {
-      yield* checkStep(step);
-    }
+    const steps = yield* Effect.forEach(statements.slice(commit + 1), checkStep);
     return {
       body: body.map(numbered),
       commit: commit + 1,
-      steps: steps.map((step) => ({
-        ...numbered(step),
-        target: stepTarget(step),
-      })),
+      steps,
     } satisfies Script;
   });
 

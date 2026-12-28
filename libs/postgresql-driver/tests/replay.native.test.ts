@@ -15,8 +15,9 @@ import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
 import { applyMigrations } from "../src/index.ts";
 import { replay, replayScripts, withReplayDatabase } from "../src/replay.ts";
-import type { ReplaySnapshot, ReplayTarget } from "../src/replay.ts";
+import type { ReplayTarget } from "../src/replay.ts";
 import { parseScript } from "../src/script.ts";
+import { historyRows, rowsOf, verify } from "./migrations.ts";
 
 const server = nativeServer();
 
@@ -79,36 +80,13 @@ const fourth = `${third}
 
 const prefix = generate([first, second, third, fourth]);
 
-const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string) =>
-  Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>
-    diff.changes.length
-      ? Effect.fail(
-          new Error(`Database schema differs (${stage}): ${JSON.stringify(diff.changes)}`),
-        )
-      : Effect.void,
-  );
-
 /** The history rows apply writes for `migrations` on a new database. */
 const appliedRows = (migrations: readonly MigrationSource[], desired: DatabaseSchema) =>
   server.withDatabase(async (client) => {
     const url = (await server.cluster()).url(client.database!);
     await Effect.runPromise(applyMigrations(url, migrations, desired, verify));
-    const { rows } = await client.query(
-      `SELECT id, database_json, catalog_json FROM public.__uncutsql_migrations ORDER BY id`,
-    );
-    return rows.map((row) => ({
-      fingerprint: JSON.parse(row.catalog_json) as unknown,
-      id: row.id as number,
-      model: JSON.parse(row.database_json) as unknown,
-    }));
+    return historyRows(client);
   });
-
-const rowsOf = (snapshots: readonly ReplaySnapshot[]) =>
-  snapshots.map(({ fingerprint, migration, model }) => ({
-    fingerprint: JSON.parse(JSON.stringify(fingerprint)) as unknown,
-    id: migration.id,
-    model: JSON.parse(JSON.stringify(model)) as unknown,
-  }));
 
 /** Runs `body` with a target database: its open client and URL. */
 const withTarget = <A>(

@@ -73,10 +73,10 @@ test("a non-default method is the postgresql:method option and is written back",
 
 test("fromDatabaseSchema refuses a foreign option or a malformed method, naming the index", () => {
   assert.match(refused(fromDatabaseSchema(foreign)), expected);
-  for (const method of ["btree", "rum", "GIN", 1]) {
+  for (const method of ["btree", "", 1]) {
     assert.match(
       refused(fromDatabaseSchema(withOptions(plain, { "postgresql:method": method }))),
-      /^Index t_x of public.t has postgresql:method .*, which is not a non-default built-in access method/,
+      /^Index t_x of public.t has postgresql:method .*, which is not the name of an access method other than btree/,
     );
   }
 });
@@ -212,10 +212,15 @@ test("a written operator class is kept by fromDatabaseSchema and the canonical f
     })),
   });
   const column = { _tag: "ColumnReference", column: "t" };
-  for (const opclass of ["jsonb_path_ops", "gin_trgm_ops", 1]) {
+  assert.match(
+    refused(fromDatabaseSchema(withTerm({ expression: column, opclass: 1 }))),
+    /has an index term unsupported by PostgreSQL/,
+  );
+  // A name is held as written; replay says whether the class exists (ADR 0073 Decision 4.3).
+  for (const opclass of ["jsonb_path_ops", "gin_trgm_ops"]) {
     assert.match(
       refused(fromDatabaseSchema(withTerm({ expression: column, opclass }))),
-      /has an index term unsupported by PostgreSQL/,
+      /perator class .*(does not exist for access method btree|is for access method gin)/,
     );
   }
 });

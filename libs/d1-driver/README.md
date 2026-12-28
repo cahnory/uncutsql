@@ -46,6 +46,8 @@ A migration is not applied, and the run stops with the migration number, when:
 
 "Migration N committed, but the live schema differs from the replayed model" means D1 stored a
 schema different from the local replay; the next run reports the difference.
+The tables SQLite creates for a virtual table (such as `docs_data` for an FTS5 table `docs`) are
+not part of your schema: checks and `extract` leave them out.
 The tables `__uncutsql_migrations` and `__uncutsql_apply_guard` are reserved, and a database with
 tables but no migration history is refused: `uncutsql adopt <database> <migration-number>` checks
 that its schema is the one after that migration, then records the history up to it in one batch.

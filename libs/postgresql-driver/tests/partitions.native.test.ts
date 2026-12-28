@@ -2,7 +2,7 @@
 // partitioned tables, partitions, partitioned indexes and the clones of keys, foreign keys and row
 // triggers into the model the replay of the same SQL builds; `extract` writes each partition in its
 // own part; a baseline reads each table with `ONLY`; `DETACH … CONCURRENTLY` and
-// `FINALIZE` are refused before anything runs. The environment variables of `native.test.ts` apply.
+// `FINALIZE` are refused in the body before anything runs. The environment variables of `native.test.ts` apply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -20,7 +20,7 @@ import { setUpTransaction } from "../src/connection.ts";
 import { PostgresExecutionError } from "../src/error.ts";
 import { inTransaction } from "../src/execution.ts";
 import { applyMigrations, extract as extractOperation, inspectDatabase } from "../src/index.ts";
-import { listUserNamespaces } from "../src/inspect.ts";
+import { wholeObjects, wholeScope } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -130,7 +130,7 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
 const inspectedModel = async (client: pg.Client) => {
   await client.query("BEGIN");
   await Effect.runPromise(setUpTransaction(client));
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const read = await Effect.runPromise(inspectDatabase(client, scope));
   await client.query("COMMIT");
   return read;
@@ -239,7 +239,7 @@ native("a clone of a trigger in another state than enabled is refused", () =>
       ALTER TABLE ONLY pt_1 DISABLE TRIGGER x`);
     await client.query("BEGIN");
     await Effect.runPromise(setUpTransaction(client));
-    const outcome = await Effect.runPromiseExit(inspectDatabase(client, ["public"]));
+    const outcome = await Effect.runPromiseExit(inspectDatabase(client, wholeObjects(["public"])));
     await client.query("COMMIT");
     assert.equal(outcome._tag, "Failure");
     assert.match(JSON.stringify(outcome), /disabled trigger public\.pt_1\.x/);
@@ -252,7 +252,7 @@ native("an unlogged partition is still refused as such", () =>
       CREATE UNLOGGED TABLE up_1 PARTITION OF up FOR VALUES FROM (0) TO (10)`);
     await client.query("BEGIN");
     await Effect.runPromise(setUpTransaction(client));
-    const outcome = await Effect.runPromiseExit(inspectDatabase(client, ["public"]));
+    const outcome = await Effect.runPromiseExit(inspectDatabase(client, wholeObjects(["public"])));
     await client.query("COMMIT");
     assert.equal(outcome._tag, "Failure");
     assert.match(JSON.stringify(outcome), /unlogged table public\.up_1/);
@@ -359,8 +359,11 @@ const desiredAfter = (file: { readonly sql: string }) =>
     ),
   );
 
-for (const clause of ["CONCURRENTLY", "FINALIZE"]) {
-  native(`the driver refuses DETACH PARTITION … ${clause} before it runs any statement`, () =>
+for (const [clause, reason] of [
+  ["CONCURRENTLY", "write it after COMMIT"],
+  ["FINALIZE", "apply completes an interrupted DETACH PARTITION \\.\\.\\. CONCURRENTLY itself"],
+] as const) {
+  native(`the driver refuses DETACH PARTITION … ${clause} in the body`, () =>
     server.withDatabase(async (client) => {
       const detach = `ALTER TABLE ap DETACH PARTITION ap_1 ${clause}`;
       const file = migration(
@@ -374,7 +377,7 @@ for (const clause of ["CONCURRENTLY", "FINALIZE"]) {
       assert.ok(error instanceof PostgresExecutionError, String(error));
       assert.match(
         error.message,
-        new RegExp(`statement 6 is not allowed in a migration: ${detach}`),
+        new RegExp(`statement 6 is not allowed in a migration: .*${reason}: ${detach}`),
       );
       const found = await client.query("SELECT to_regclass('public.ap') AS found");
       assert.equal(found.rows[0].found, null);

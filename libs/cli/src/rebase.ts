@@ -654,6 +654,7 @@ export const authoredOf = <Ast, Plan, E extends Error, R>(
       ...schemas,
       // The line of a finalized migration holds its resolved decisions.
       decisions: lineEntries(upDecisionsJson(file.sql)) as unknown as MigrationDecision[],
+      downAnswers: lineEntries(down && "sql" in down ? down.decisions : undefined),
       typeChange: dialect.typeChange,
     });
     const skipped = edits.flatMap((edit) => (edit.action === "skip" ? [edit.statement] : []));

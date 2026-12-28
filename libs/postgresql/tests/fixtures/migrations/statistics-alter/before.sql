@@ -1,0 +1,10 @@
+CREATE TABLE t (a integer, b integer, c integer);
+CREATE STATISTICS st_target ON a, b FROM t;
+ALTER STATISTICS st_target SET STATISTICS 100;
+CREATE STATISTICS st_default ON a, c FROM t;
+ALTER STATISTICS st_default SET STATISTICS 7;
+CREATE STATISTICS st_owner ON b, c FROM t;
+ALTER STATISTICS st_owner OWNER TO pg_read_all_data;
+CREATE STATISTICS st_owned ON a, (b + c) FROM t;
+ALTER STATISTICS st_owned OWNER TO pg_read_all_data;
+CREATE STATISTICS st_same ON a, b, c FROM t;

@@ -57,3 +57,17 @@ test("vector columns declare binary, and keep SQLite's possible values and enfor
 test("the dialect record resolves with libSQL's resolver", () => {
   assert.equal(dialect.resolveSemanticSchema, resolveSemanticSchema);
 });
+
+test("virtual tables have SQLite's facts", () => {
+  const virtual = Effect.runSync(
+    Effect.flatMap(dialect.parse("CREATE VIRTUAL TABLE v USING fts5(a);"), (ast) =>
+      dialect.toDatabaseSchema(ast),
+    ),
+  );
+  const resolved = Effect.runSync(resolveSemanticSchema(virtual)).schema.relations;
+  assert.equal(resolved[0]?.kind, "virtualTable");
+  assert.deepEqual(
+    resolved,
+    Effect.runSync(sqlite.resolveSemanticSchema(virtual)).schema.relations,
+  );
+});

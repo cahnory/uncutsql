@@ -8,7 +8,9 @@ import type {
   DatabaseEnum,
   DatabaseExtension,
   DatabaseExternals,
+  DatabaseForeignData,
   DatabaseFunction,
+  DatabasePublication,
   DatabaseSchema,
   DatabaseTable,
   MigrationSource,
@@ -19,14 +21,19 @@ import type { DataType } from "@uncutsql/postgresql";
 import type { PostgresSession } from "./connection.ts";
 import { PostgresExecutionError } from "./error.ts";
 import { byName, installedExtension } from "./extensions.ts";
-import { catalogQuery, enumTypeOf, extensionTypeOf, literal, liveType } from "./inspect.ts";
+import {
+  catalogQuery,
+  enumTypeOf,
+  extensionTypeOf,
+  literal,
+  liveType,
+  quoteIdent,
+} from "./inspect.ts";
 
 const isEnum = (type: DataType) => "kind" in type && type.kind === "enum";
 
 /** A name part of a message, quoted only when it would make `schema.name` ambiguous. */
-const part = (name: string): string => (/[."]/.test(name) ? quoted(name) : name);
-
-const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+const part = (name: string): string => (/[."]/.test(name) ? quoteIdent(name) : name);
 
 const qualifierOf = ({ schema }: { readonly schema?: string }): string | undefined =>
   schema === "public" ? undefined : schema;
@@ -52,12 +59,12 @@ const formatType = (type: DataType): string => {
 /** A declared type as `to_regprocedure` and DDL read it under `search_path = public`. */
 export const signatureType = (type: DataType): string => {
   if (isEnum(type)) {
-    return `${quoted(type.schema!)}.${quoted(type.name)}${"[]".repeat(type.dimensions ?? 0)}`;
+    return `${quoteIdent(type.schema!)}.${quoteIdent(type.name)}${"[]".repeat(type.dimensions ?? 0)}`;
   }
   const { schema, ...unqualified } = type;
   return schema === undefined
     ? formatType(type)
-    : `${quoted(schema)}.${formatType(unqualified as DataType)}`;
+    : `${quoteIdent(schema)}.${formatType(unqualified as DataType)}`;
 };
 
 /** A live type in the text of {@link formatType}, or as `format_type` wrote it. */
@@ -152,6 +159,29 @@ const extensionObject = ({ name }: DatabaseExtension): ExternalObject => ({
   key: `extension ${name}`,
   label: `extension ${name}`,
 });
+
+const publicationObject = ({ name }: DatabasePublication): ExternalObject => ({
+  key: `publication ${name}`,
+  label: `publication ${name}`,
+});
+
+/** A role, database or tablespace: a cluster object, declared by its name alone. */
+type ClusterKind = "database" | "role" | "tablespace";
+
+const clusterObject = (kind: ClusterKind, { name }: { readonly name: string }): ExternalObject => ({
+  key: `${kind} ${name}`,
+  label: `${kind} ${name}`,
+});
+
+type ExternalForeignData = Extract<
+  DatabaseForeignData,
+  { readonly kind: "foreignDataWrapper" | "server" }
+>;
+
+const foreignObject = ({ kind, name }: ExternalForeignData): ExternalObject => {
+  const label = `${kind === "server" ? "server" : "foreign data wrapper"} ${name}`;
+  return { key: label, label };
+};
 
 /** A mismatch of `external`, where `text` follows its label. */
 const mismatchOf = (
@@ -279,6 +309,57 @@ const checkExtension = (session: PostgresSession, extension: DatabaseExtension) 
     return mismatches;
   });
 
+/**
+ * An external publication, wrapper or server exists by name; nothing else of it is declared or
+ * compared (ADR 0073 Decision 17.2).
+ */
+const checkNamed = (
+  session: PostgresSession,
+  external: ExternalObject,
+  catalog: "pg_foreign_data_wrapper" | "pg_foreign_server" | "pg_publication",
+  column: "fdwname" | "pubname" | "srvname",
+  name: string,
+) =>
+  Effect.map(
+    catalogQuery(
+      session,
+      "external object",
+      `SELECT 1 FROM ${catalog} WHERE ${column} = ${literal(name)}`,
+    ),
+    ([row]) => (row === undefined ? [mismatchOf(external, "is missing")] : []),
+  );
+
+const clusterCatalogs = {
+  database: ["pg_database", "datname"],
+  role: ["pg_roles", "rolname"],
+  tablespace: ["pg_tablespace", "spcname"],
+} as const;
+
+/** An external role, database or tablespace exists by name; nothing else is compared. */
+const checkCluster = (
+  session: PostgresSession,
+  kind: ClusterKind,
+  item: { readonly name: string },
+) => {
+  const [catalog, column] = clusterCatalogs[kind];
+  return Effect.map(
+    catalogQuery(
+      session,
+      "external object",
+      `SELECT 1 FROM ${catalog} WHERE ${column} = ${literal(item.name)}`,
+    ),
+    ([row]) => (row === undefined ? [mismatchOf(clusterObject(kind, item), "is missing")] : []),
+  );
+};
+
+const checkPublication = (session: PostgresSession, item: DatabasePublication) =>
+  checkNamed(session, publicationObject(item), "pg_publication", "pubname", item.name);
+
+const checkForeignData = (session: PostgresSession, item: ExternalForeignData) =>
+  item.kind === "server"
+    ? checkNamed(session, foreignObject(item), "pg_foreign_server", "srvname", item.name)
+    : checkNamed(session, foreignObject(item), "pg_foreign_data_wrapper", "fdwname", item.name);
+
 const labelList = (labels: readonly string[]): string =>
   `(${labels.map((label) => `'${label.replaceAll("'", "''")}'`).join(", ")})`;
 
@@ -319,17 +400,28 @@ const byKey =
   (left: T, right: T): number =>
     key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0;
 
-/** The externals in the order of the reports: enums, tables, functions, extensions. */
+/**
+ * The externals in the order of the reports: enums, tables, functions, extensions, wrappers,
+ * servers, publications, roles, databases, tablespaces.
+ */
 const inOrder = (externals: DatabaseExternals = {}) => ({
+  databases: (externals.databases ?? []).toSorted(byKey((item) => item.name)),
   enums: (externals.enums ?? []).toSorted(byKey((item) => tableKey(item.identity))),
   extensions: byName(externals.extensions),
+  foreignData: (externals.foreignData ?? []).toSorted(
+    byKey((item) => `${item.kind === "server" ? 1 : 0}${item.name}`),
+  ),
   functions: (externals.functions ?? []).toSorted(byKey(functionKey)),
+  publications: (externals.publications ?? []).toSorted(byKey((item) => item.name)),
+  roles: (externals.roles ?? []).toSorted(byKey((item) => item.name)),
   tables: (externals.tables ?? []).toSorted(byKey((table) => tableKey(table.identity))),
+  tablespaces: (externals.tablespaces ?? []).toSorted(byKey((item) => item.name)),
 });
 
 /**
  * Every mismatch between `externals` and the live catalog: enums (ADR 0028 Decision 5), then
- * tables, then functions, then extensions (ADR 0026 Decision 7), each in key or name order. Must
+ * tables, then functions, then extensions (ADR 0026 Decision 7), then wrappers, servers,
+ * publications, roles, databases and tablespaces, each in key or name order. Must
  * run in a transaction set up by `setUpTransaction`.
  */
 export const externalMismatches = (
@@ -337,12 +429,27 @@ export const externalMismatches = (
   externals: DatabaseExternals | undefined,
 ): Effect.Effect<readonly ExternalMismatch[], PostgresExecutionError> =>
   Effect.gen(function* () {
-    const { enums, extensions, functions, tables } = inOrder(externals);
+    const {
+      databases,
+      enums,
+      extensions,
+      foreignData,
+      functions,
+      publications,
+      roles,
+      tables,
+      tablespaces,
+    } = inOrder(externals);
     return [
       ...(yield* Effect.forEach(enums, (item) => checkEnum(session, item))),
       ...(yield* Effect.forEach(tables, (table) => checkTable(session, table))),
       ...(yield* Effect.forEach(functions, (fn) => checkFunction(session, fn))),
       ...(yield* Effect.forEach(extensions, (extension) => checkExtension(session, extension))),
+      ...(yield* Effect.forEach(foreignData, (item) => checkForeignData(session, item))),
+      ...(yield* Effect.forEach(publications, (item) => checkPublication(session, item))),
+      ...(yield* Effect.forEach(roles, (item) => checkCluster(session, "role", item))),
+      ...(yield* Effect.forEach(databases, (item) => checkCluster(session, "database", item))),
+      ...(yield* Effect.forEach(tablespaces, (item) => checkCluster(session, "tablespace", item))),
     ].flat();
   });
 
@@ -370,12 +477,27 @@ export interface ExternalReliance {
 }
 
 const objectsOf = (externals: DatabaseExternals | undefined): readonly ExternalObject[] => {
-  const { enums, extensions, functions, tables } = inOrder(externals);
+  const {
+    databases,
+    enums,
+    extensions,
+    foreignData,
+    functions,
+    publications,
+    roles,
+    tables,
+    tablespaces,
+  } = inOrder(externals);
   return [
     ...enums.map(enumObject),
     ...tables.map(tableObject),
     ...functions.map(functionObject),
     ...extensions.map(extensionObject),
+    ...foreignData.map(foreignObject),
+    ...publications.map(publicationObject),
+    ...roles.map((item) => clusterObject("role", item)),
+    ...databases.map((item) => clusterObject("database", item)),
+    ...tablespaces.map((item) => clusterObject("tablespace", item)),
   ];
 };
 

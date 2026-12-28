@@ -11,12 +11,13 @@ import type { DatabaseSchema } from "@uncutsql/core";
 
 import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { declarationCount, parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const modelOf = (sql: string): DatabaseSchema => {
@@ -188,9 +189,10 @@ test("the model is written back as the ordinary constraint", () => {
 
 const costsOf = (before: string, sql: string): readonly (readonly string[])[] => {
   const flows = Effect.runSync(
-    Effect.flatMap(dialect.parse(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
+    Effect.flatMap(parseWithRoles(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
   );
-  const skip = Effect.runSync(dialect.parse(before)).length;
+  const skip =
+    Effect.runSync(dialect.parse(before)).length + declarationCount(`${before};\n${sql}`);
   return flows.slice(skip).map((flow) =>
     (flow.costs ?? []).map((item) => {
       const on = "table" in item && item.table ? item.table.name : "";

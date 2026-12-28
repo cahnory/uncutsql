@@ -94,10 +94,15 @@ repository's `update`.
 
 - Each class's `.insert` and `.update` schemas follow the database: required columns, columns
   with defaults, nullability, and generated columns that cannot be written.
+- SQLite virtual tables of the modules UncutSQL knows are typed as tables, without their hidden
+  columns (`rowid`, `rank`). A read-only one (`dbstat`, `fts5vocab`) is a `Schema.Class` of its
+  rows, without `insert` or `update`.
 - The exported `tables` object maps each table name to its class.
 - The exported `repositories` object gives, for each table whose primary key is one column, the
   `idColumn` and `tableName` that `SqlModel.makeRepository` takes besides the class. A table
-  without such a key (no primary key, or one of several columns) has no entry.
+  without such a key (no primary key, or one of several columns) has no entry. Virtual tables
+  have no entry either: `makeRepository` reads written rows back with `RETURNING`, which SQLite
+  refuses on their updates and does not fill with the generated key on their inserts.
 - Key types carry the same brand as the Kysely types generated from the same mapper profile,
   so both can be used in one application.
 

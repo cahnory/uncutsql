@@ -1,4 +1,4 @@
-import type { SchemaValue } from "@uncutsql/core";
+import type { Constraint, SchemaValue } from "@uncutsql/core";
 
 /**
  * A syntax value as a schema value, `_tag` renamed `kind`. Syntax nodes hold JSON values only;
@@ -39,3 +39,11 @@ export const syntaxValue = (value: SchemaValue): unknown => {
   }
   return value;
 };
+
+/** A model constraint as the syntax node that declares it. */
+export const syntaxConstraint = (value: Constraint) => ({
+  _tag: value.kind,
+  ...Object.fromEntries(
+    Object.entries(value.properties).map(([key, item]) => [key, syntaxValue(item)]),
+  ),
+});

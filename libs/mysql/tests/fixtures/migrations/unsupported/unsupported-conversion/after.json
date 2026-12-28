@@ -1,0 +1,8 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "conversions": [
+      { "definition": {}, "identity": { "name": "latin", "schema": "public" }, "name": "latin" }
+    ]
+  }
+}

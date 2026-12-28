@@ -1,0 +1,4 @@
+CREATE TABLE t (id integer PRIMARY KEY, a text, b text);
+CREATE TABLE gone (id integer PRIMARY KEY);
+CREATE PUBLICATION p FOR TABLE t (id, a), gone;
+CREATE PUBLICATION q FOR TABLE t WHERE (b IS NOT NULL);

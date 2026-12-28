@@ -133,6 +133,13 @@ const chooseTypeChangeResolution = (
     }
   });
 
+const virtualChoices = [
+  { action: "drop_if_empty", label: "Drop only if the table is empty" },
+  { action: "drop", label: style("red", "Drop and discard any data") },
+  { action: "copy", label: "Copy the rows into the recreated table" },
+  { action: "rebuild", label: "Rebuild the index from the external content source" },
+] as const;
+
 const chooseRemovalResolution = (
   item: RemovalDecision,
   candidates: readonly string[],
@@ -141,7 +148,11 @@ const chooseRemovalResolution = (
 ) => {
   const choices: { label: string; value: RemovalDecision["resolution"] }[] = [];
   // Enums and composite types hold no rows, so there is nothing to guard.
-  const guarded = supportsDropGuards && !("enum" in item || "type" in item);
+  const answers = "answers" in item ? item.answers : undefined;
+  const guarded =
+    supportsDropGuards &&
+    !("enum" in item || "type" in item) &&
+    answers?.includes("drop_if_empty") !== false;
   if ("type" in item) {
     choices.push({
       label: style("red", item.attribute === undefined ? "Drop the type" : "Drop the attribute"),
@@ -152,6 +163,12 @@ const chooseRemovalResolution = (
       label: style("red", item.value === undefined ? "Drop the type" : "Remove the value"),
       value: { action: "drop" },
     });
+  } else if (answers) {
+    for (const { action, label } of virtualChoices) {
+      if (answers.includes(action) && (action !== "drop_if_empty" || guarded)) {
+        choices.push({ label, value: { action } });
+      }
+    }
   } else {
     if (guarded) {
       choices.push({
@@ -174,7 +191,11 @@ const chooseRemovalResolution = (
     });
   }
   // Last, so that the numbers of the other choices do not depend on it.
-  if (!("type" in item) && (!("enum" in item) || item.value !== undefined)) {
+  if (
+    !("type" in item) &&
+    (!("enum" in item) || item.value !== undefined) &&
+    answers?.includes("migrate") !== false
+  ) {
     choices.push(migrateChoice);
   }
 
@@ -226,7 +247,8 @@ export const chooseResolution = (
     } else if (resolution.action === "migrate") {
       ui.output.write(`${migratePromise}\n`);
     }
-    return { ...item, resolution };
+    // Only a virtual table question offers `copy` and `rebuild`.
+    return { ...item, resolution } as MigrationDecision;
   });
 
 // The loss and failure questions of one column share this key.

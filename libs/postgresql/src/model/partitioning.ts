@@ -20,11 +20,14 @@ import type { DataType } from "./data-type.ts";
 import { extensionOperatorClass } from "./extensions/catalog.ts";
 import { indexTermModel, indexTermSyntax } from "./indexes.ts";
 import {
+  declaredClassAccepts,
   defaultOperatorClass,
   extensionColumnDefault,
+  findDeclaredClass,
   isOperatorClassOf,
   operatorClassAccepts,
 } from "./operator-classes.ts";
+import type { ClassScope } from "./operator-classes.ts";
 import { systemColumns } from "./scopes.ts";
 import { tableStorageParameters } from "./storage-parameters.ts";
 import { hasPartitionByShape, partitionByOption } from "./table-options.ts";
@@ -179,26 +182,38 @@ const classProblem = (
   strategy: PartitionBy["strategy"],
   element: PartitionKeyElement,
   type: DataType | undefined,
+  declared: ClassScope | undefined,
 ): PartitionProblem | undefined => {
   const method = methodOf(strategy);
   if (element.opclass !== undefined) {
-    const { name } = element.opclass;
-    if (!isOperatorClassOf(method, name) && extensionOperatorClass(method, name) === undefined) {
-      return partitionProblem(
-        `operator class "${name}" does not exist for access method "${method}"`,
-      );
+    const { name, schema } = element.opclass;
+    const builtin =
+      (schema === undefined || schema === "pg_catalog") &&
+      (isOperatorClassOf(method, name) || extensionOperatorClass(method, name) !== undefined);
+    const own = builtin ? undefined : findDeclaredClass(declared, method, element.opclass);
+    if (!builtin && own === undefined) {
+      return declared?.unlisted === true
+        ? undefined
+        : partitionProblem(
+            `operator class "${schema === undefined ? name : `${schema}.${name}`}" does not exist for access method "${method}"`,
+            "UndeclaredOperatorClass",
+          );
     }
-    return type !== undefined && !operatorClassAccepts(method, name, type)
-      ? partitionProblem(
-          `operator class "${name}" does not accept data type ${dataTypeLabel(type)}`,
-        )
-      : undefined;
+    const accepts =
+      own === undefined
+        ? type === undefined || operatorClassAccepts(method, name, type)
+        : type === undefined || declaredClassAccepts(declared, own, type);
+    return accepts
+      ? undefined
+      : partitionProblem(
+          `operator class "${name}" does not accept data type ${dataTypeLabel(type!)}`,
+        );
   }
   if (type === undefined || type.schema !== undefined) {
     return undefined;
   }
-  return defaultOperatorClass(method, type) === undefined &&
-    extensionColumnDefault(method, type) === undefined
+  return defaultOperatorClass(method, type, declared) === undefined &&
+    extensionColumnDefault(method, type, declared) === undefined
     ? partitionProblem(
         `data type ${dataTypeLabel(type)} has no default operator class for access method "${method}"`,
       )
@@ -213,6 +228,7 @@ export const partitionKeyModel = (
   partitionBy: PartitionBy,
   table: Pick<DatabaseTable, "columns">,
   resolve: (expression: Expression) => Expression,
+  declared?: ClassScope,
 ): { readonly value: SchemaValue } | { readonly problem: PartitionProblem } => {
   const { key, strategy } = partitionBy;
   if (strategy === "list" && key.length > 1) {
@@ -278,7 +294,7 @@ export const partitionKeyModel = (
     if (collateProblem !== undefined) {
       return { problem: partitionProblem(collateProblem.message) };
     }
-    const refused = classProblem(strategy, element, type);
+    const refused = classProblem(strategy, element, type, declared);
     if (refused !== undefined) {
       return { problem: refused };
     }
@@ -286,6 +302,7 @@ export const partitionKeyModel = (
       method,
       { ...element, expression: resolved } as IndexTerm,
       types,
+      declared,
     ) as {
       [key: string]: SchemaValue;
     };

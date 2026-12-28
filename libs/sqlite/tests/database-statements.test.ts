@@ -176,21 +176,6 @@ test("ANALYZE, REINDEX and VACUUM check their names as SQLite does", () => {
   }
 });
 
-test("ATTACH and DETACH are not modelled yet", () => {
-  assert.deepEqual(refusals("ATTACH ':memory:' AS a1; DETACH DATABASE a1;"), [
-    {
-      code: "NotModelledYet",
-      message: "ATTACH DATABASE … AS a1: attached databases are not supported yet",
-      statement: 0,
-    },
-    {
-      code: "NotModelledYet",
-      message: "DETACH DATABASE a1: attached databases are not supported yet",
-      statement: 1,
-    },
-  ]);
-});
-
 test("EXPLAIN checks its statement as written and keeps none of its effect", () => {
   for (const sql of [
     "EXPLAIN CREATE TABLE u (a)",

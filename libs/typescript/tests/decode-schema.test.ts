@@ -123,8 +123,8 @@ const assertRefused = (input: unknown, label = JSON.stringify(input)) => {
   assert.equal(result.failure.code, "invalid-input", label);
 };
 
-test("accepts contract version 4 only, here and in the file generator", () => {
-  assert.equal(typeScriptApplicationContract.version, 4);
+test("accepts contract version 5 only, here and in the file generator", () => {
+  assert.equal(typeScriptApplicationContract.version, 5);
   assert.ok(Result.isSuccess(decode(schemaWith(string))));
   const plugin = makeTypeScriptFileGenerator({
     defaultFileName: "out.ts",
@@ -132,8 +132,8 @@ test("accepts contract version 4 only, here and in the file generator", () => {
     name: "test",
     render: () => Result.succeed(""),
   });
-  assert.deepEqual(plugin.descriptor.input.versions, [4]);
-  for (const version of [1, 2, 3, 5]) {
+  assert.deepEqual(plugin.descriptor.input.versions, [5]);
+  for (const version of [1, 2, 3, 4, 6]) {
     const input = schemaWith(string, version);
     assertRefused(input);
     const refused = Effect.runSync(

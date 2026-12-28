@@ -56,13 +56,13 @@ test("an alias replaces the table name", () => {
   assert.notDeepEqual(diagnostics(sql("t")), []);
 });
 
-test("WHERE CURRENT OF is not modelled yet", () => {
+test("WHERE CURRENT OF needs an open cursor", () => {
   for (const [sql, verb] of [
     ["UPDATE t SET b = 'x' WHERE CURRENT OF c", "UPDATE public.t"],
     ["DELETE FROM t WHERE CURRENT OF c", "DELETE FROM public.t"],
   ] as const) {
     assert.deepEqual(diagnostics(`${arbiterSetup}${sql};`), [
-      ["NotModelledYet", `${verb} … WHERE CURRENT OF: cursors are not supported yet`],
+      ["UndeclaredCursor", `${verb}: cursor "c" does not exist`],
     ]);
   }
 });

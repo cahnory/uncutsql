@@ -1,5 +1,39 @@
 # @uncutsql/sqlite
 
+## 0.14.1
+
+### Patch Changes
+
+- 2dc007d: `fromDatabaseSchema` refuses the core state that SQLite does not model, external roles, databases and tablespaces, cluster state, privileges and default privileges, with `EncodeError`. Lowering refuses privileges and default privileges the same way.
+- Updated dependencies [2dc007d]
+  - @uncutsql/core@0.21.0
+
+## 0.14.0
+
+### Minor Changes
+
+- cee34b4: **Breaking:** `fromDatabaseSchema` and lowering refuse the core lists that SQLite does not model, operators, operator families, casts, conversions, languages, transforms, access methods, text search objects, foreign data, publications, subscriptions and security labels, with `UnsupportedOperator`, `UnsupportedOperatorFamily`, `UnsupportedCast`, `UnsupportedConversion`, `UnsupportedLanguage`, `UnsupportedTransform`, `UnsupportedAccessMethod`, `UnsupportedTextSearch`, `UnsupportedForeignData`, `UnsupportedPublication`, `UnsupportedSubscription` and `UnsupportedSecurityLabel`. Externals of the new kinds (`publications`, `foreignData`) are refused with `UnsupportedExternal`, and `publicationMembers` with `UnsupportedPublication`.
+
+  Breaking: `MigrationDiagnostic.code` gains those codes. Breaking for exhaustive consumers.
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+  - @uncutsql/core@0.20.0
+
+## 0.13.0
+
+### Minor Changes
+
+- 5311ad9: **Breaking:** `fromDatabaseSchema` and lowering refuse the core lists that SQLite does not model, rules, policies, event triggers and statistics, with `UnsupportedRule`, `UnsupportedPolicy`, `UnsupportedEventTrigger` and `UnsupportedStatistics`.
+
+  Breaking: `MigrationDiagnostic.code` gains those four codes. Breaking for exhaustive consumers.
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+  - @uncutsql/core@0.19.0
+
 ## 0.12.1
 
 ### Patch Changes

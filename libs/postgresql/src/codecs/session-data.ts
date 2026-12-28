@@ -1,4 +1,4 @@
-// The session, transaction and data statements that generated migrations write (ADR 0036). Only
+// The session and data statements that generated migrations write (ADR 0036). Only
 // the written forms are read; their variants are committed "not supported yet" errors.
 import { Effect } from "effect";
 
@@ -27,13 +27,13 @@ import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import {
   assignmentsRule,
   decodeOverriding,
+  decodeRelationList,
   defaultRefusal,
   encodeOverriding,
   encodeReturning,
-  notYet,
+  encodeTarget,
   onConflictRule,
   optionalReturning,
-  rejectWords,
   targetListRule,
   valueRule,
   valuesRule,
@@ -48,27 +48,36 @@ import type { Query, WithClause } from "./query/types.ts";
 import { encodeWith, optionalWith } from "./query/with.ts";
 import type { TypeName } from "./type-name.ts";
 
-/** `BEGIN`. */
-export interface Begin {
-  readonly _tag: "Begin";
-}
-
-/** `COMMIT`. */
-export interface Commit {
-  readonly _tag: "Commit";
-}
-
 /** A query as a statement: `SELECT`, `VALUES`, `TABLE`, `WITH …` or a parenthesized query. */
 export interface QueryStatement {
   readonly _tag: "QueryStatement";
   readonly query: Query;
 }
 
-/** `LOCK TABLE [schema.]name IN ACCESS EXCLUSIVE MODE`. */
+/** The table lock modes, a mode that another one starts with after it. */
+const lockModes = [
+  "ACCESS SHARE",
+  "ACCESS EXCLUSIVE",
+  "ROW SHARE",
+  "ROW EXCLUSIVE",
+  "SHARE UPDATE EXCLUSIVE",
+  "SHARE ROW EXCLUSIVE",
+  "SHARE",
+  "EXCLUSIVE",
+] as const;
+
+export type TableLockMode = (typeof lockModes)[number];
+
+/**
+ * `LOCK [TABLE] [ONLY] name [*], … [IN mode MODE] [NOWAIT]`. An omitted mode is
+ * `ACCESS EXCLUSIVE`, as PostgreSQL's grammar makes it.
+ */
 export interface LockTable {
   readonly _tag: "LockTable";
-  readonly name: string;
-  readonly schema?: string;
+  readonly mode: TableLockMode;
+  readonly nowait?: true;
+  /** At least one. */
+  readonly tables: readonly (QualifiedName & { readonly only?: true })[];
 }
 
 /**
@@ -104,45 +113,6 @@ export interface Insert extends WithClause {
   readonly values?: readonly (readonly Value[])[];
 }
 
-/** A statement of one key word, refusing the clauses that PostgreSQL accepts after it. */
-const bare = <Tag extends "Begin" | "Commit">(
-  tag: Tag,
-  written: string,
-  clauses: readonly string[],
-): Codec<{ readonly _tag: Tag }> => {
-  const word = keyword(written);
-  return located(
-    tag,
-    make<{ readonly _tag: Tag }>({
-      decode: (cursor) =>
-        Effect.gen(function* () {
-          const state = reader(cursor);
-          if ((yield* take(state, word)) === undefined) {
-            return yield* Effect.fail(parseError(cursor, written));
-          }
-          yield* rejectWords(state, written, clauses);
-          return finish(state, { _tag: tag });
-        }),
-      encode: (value) =>
-        value._tag === tag ? Effect.succeed(written) : encodeError(`Expected ${written}`),
-    }),
-  );
-};
-
-export const beginRule = (): Codec<Begin> =>
-  bare("Begin", "BEGIN", [
-    "ATOMIC",
-    "DEFERRABLE",
-    "ISOLATION",
-    "NOT",
-    "READ",
-    "TRANSACTION",
-    "WORK",
-  ]);
-
-export const commitRule = (): Codec<Commit> =>
-  bare("Commit", "COMMIT", ["AND", "PREPARED", "TRANSACTION", "WORK"]);
-
 const words = {
   as: keyword("AS"),
   copied: [comma, keyword("last_value"), comma, keyword("is_called"), closeParen, keyword("FROM")],
@@ -150,7 +120,7 @@ const words = {
   insert: keyword("INSERT"),
   into: keyword("INTO"),
   lock: keyword("LOCK"),
-  mode: phrase("IN ACCESS EXCLUSIVE MODE"),
+  modes: lockModes.map((mode) => [mode, phrase(`IN ${mode} MODE`)] as const),
   nowait: keyword("NOWAIT"),
   on: keyword("ON"),
   only: keyword("ONLY"),
@@ -187,29 +157,32 @@ export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
           if ((yield* take(state, words.lock)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "LOCK TABLE"));
           }
-          if ((yield* take(state, words.table)) === undefined) {
-            return yield* rejectAt(state.cursor, notYet("LOCK without TABLE"));
+          yield* take(state, words.table);
+          const tables = yield* decodeRelationList(names, state);
+          let mode: TableLockMode = "ACCESS EXCLUSIVE";
+          for (const [written, clause] of words.modes) {
+            if ((yield* take(state, clause)) !== undefined) {
+              mode = written;
+              break;
+            }
           }
-          if (yield* peek(state, words.only)) {
-            return yield* rejectAt(state.cursor, notYet("LOCK TABLE ONLY"));
-          }
-          const target = yield* decodeQualifiedName(names, state);
-          if ((yield* take(state, words.mode)) === undefined) {
-            return yield* rejectAt(
-              state.cursor,
-              notYet("LOCK TABLE other than of one table IN ACCESS EXCLUSIVE MODE"),
-            );
-          }
-          if (yield* peek(state, words.nowait)) {
-            return yield* rejectAt(state.cursor, notYet("LOCK TABLE … NOWAIT"));
-          }
-          return finish(state, { _tag: "LockTable" as const, ...target });
+          const nowait = (yield* take(state, words.nowait)) !== undefined;
+          return finish(state, {
+            _tag: "LockTable" as const,
+            mode,
+            tables,
+            ...(nowait ? { nowait: true as const } : {}),
+          });
         }),
       encode: (value) =>
-        Effect.map(
-          encodeQualifiedName(names, value),
-          (target) => `LOCK TABLE ${target} IN ACCESS EXCLUSIVE MODE`,
-        ),
+        Effect.gen(function* () {
+          const printed: string[] = [];
+          for (const table of yield* nonEmpty(value.tables, "table")) {
+            printed.push(yield* encodeTarget(names, table));
+          }
+          const nowait = value.nowait ? " NOWAIT" : "";
+          return `LOCK TABLE ${printed.join(", ")} IN ${value.mode} MODE${nowait}`;
+        }),
     }),
   );
 

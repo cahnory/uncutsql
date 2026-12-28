@@ -173,3 +173,17 @@ test("a primary key added to a partitioned table is written on the parent only",
   assert.ok(script.includes("ALTER TABLE public.p ADD CONSTRAINT p_pkey PRIMARY KEY (a)"), script);
   assert.ok(!script.includes("c1_pkey"), script);
 });
+
+test("a new partition in pg_default under a parent with a tablespace says so", () => {
+  const placed = `DECLARE EXTERNAL TABLESPACE fast; ${parent} TABLESPACE fast`;
+  const inherited = modelOf(`${placed}; ${child("c1", "1")}`);
+  assert.equal(
+    inherited.tables.find((table) => table.name === "c1")?.options["postgresql:tablespace"],
+    "fast",
+  );
+  const { script } = succeeded(placed, `${placed}; ${child("c1", "1")} TABLESPACE pg_default`);
+  assert.ok(
+    script.includes("PARTITION OF public.p FOR VALUES IN (1) TABLESPACE pg_default;"),
+    script,
+  );
+});

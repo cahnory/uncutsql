@@ -1,0 +1,14 @@
+CREATE FUNCTION eq(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2';
+CREATE FUNCTION ne(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 <> $2';
+CREATE FUNCTION lt(integer, bigint) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 < $2';
+CREATE FUNCTION gt(bigint, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 > $2';
+CREATE FUNCTION le(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 <= $2';
+CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = eq, NEGATOR = !==, HASHES, MERGES);
+CREATE OPERATOR !== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = ne, NEGATOR = ===);
+CREATE OPERATOR <<< (LEFTARG = integer, RIGHTARG = bigint, FUNCTION = lt, COMMUTATOR = >>>, RESTRICT = scalargtsel, JOIN = scalarltjoinsel);
+CREATE OPERATOR >>> (LEFTARG = bigint, RIGHTARG = integer, FUNCTION = gt, COMMUTATOR = <<<);
+CREATE OPERATOR <=> (LEFTARG = integer, RIGHTARG = integer, FUNCTION = le);
+ALTER OPERATOR <=> (integer, integer) OWNER TO pg_read_all_data;
+CREATE OPERATOR ~~~ (LEFTARG = integer, RIGHTARG = integer, FUNCTION = le);
+CREATE TABLE t (a integer, b integer, CONSTRAINT ordered CHECK (a ~~~ b));
+CREATE VIEW v AS SELECT a FROM t WHERE a ~~~ b;

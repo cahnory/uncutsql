@@ -3,6 +3,7 @@ import type { DatabaseTrigger } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { Refusal, Structure } from "./alterations.ts";
+import { dependsOnOption } from "./indexes.ts";
 import { partitionChildren, partitionLinkOf } from "./partitions.ts";
 
 /*
@@ -28,14 +29,17 @@ const isRowTrigger = (trigger: DatabaseTrigger): boolean => definitionOf(trigger
 
 const idOf = (key: string, name: string): string => JSON.stringify([key, name]);
 
-const cloneOf = (trigger: DatabaseTrigger, child: DatabaseTrigger["target"]): DatabaseTrigger => ({
-  ...trigger,
-  definition: {
-    ...(trigger.definition as object),
-    inherited: true,
-  } as DatabaseTrigger["definition"],
-  target: child,
-});
+/** A clone has the parent's definition but not its dependency on an extension (checked natively). */
+const cloneOf = (trigger: DatabaseTrigger, child: DatabaseTrigger["target"]): DatabaseTrigger => {
+  const { [dependsOnOption]: _depends, ...definition } = trigger.definition as {
+    readonly [name: string]: unknown;
+  };
+  return {
+    ...trigger,
+    definition: { ...definition, inherited: true } as DatabaseTrigger["definition"],
+    target: child,
+  };
+};
 
 /**
  * The clones that `triggers` of the table `parentKey` give to its partitions, recursively, or the

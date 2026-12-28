@@ -1,0 +1,4 @@
+{
+  "type_change_failure:public.t.v": { "action": "accept_failure" },
+  "type_change_loss:public.t.v": { "action": "accept_loss" }
+}

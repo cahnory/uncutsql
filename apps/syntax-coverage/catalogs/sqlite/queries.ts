@@ -114,6 +114,7 @@ export const from: Section = {
     },
     {
       form: "FROM schema.table",
+      oneDocument: true,
       probes: [
         "CREATE VIEW v AS SELECT a FROM main.u;",
         "CREATE VIEW temp.v AS SELECT a FROM aux.x;",

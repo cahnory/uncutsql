@@ -2,13 +2,39 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
+  accessMethodObjects,
+  castObjects,
   commentObjects,
+  conversionObjects,
+  declaresDefaultPrivileges,
   enumObjects,
+  eventTriggerObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
+  foreignDataObjects,
   functionLabel,
+  languageObjects,
+  operatorFamilyLabel,
+  operatorFamilyObjects,
+  operatorLabel,
+  operatorObjects,
+  policyObjects,
+  privilegeObjects,
+  procedureMembers,
+  publicationMemberLabel,
+  publicationMemberObjects,
+  publicationObjects,
+  ruleObjects,
   schemaValueEqual,
+  securityLabelObjects,
+  statisticsObjects,
+  subscriptionObjects,
   tableKey,
+  textSearchLabel,
+  textSearchObjects,
+  transformObjects,
+  virtualTableObjects,
 } from "@uncutsql/core";
 import type {
   Constraint,
@@ -57,6 +83,7 @@ import {
 import { namespaceStatement } from "../model/namespaces.ts";
 import { optionsPair, tableSyntax } from "../model/tables.ts";
 import { queryRelations, viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
+import { virtualTablesUnsupported } from "../model/virtual-tables.ts";
 import {
   alterActions,
   alterationDiagnostics,
@@ -999,6 +1026,33 @@ export const lowerMigrationOf = (
       return yield* fail(externalProcedures);
     }
     const procedures = migration.procedures;
+    const virtualTables = virtualTableObjects(before, after);
+    if (virtualTables.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: virtualTablesUnsupported(virtualTables, rules.model.subsetName),
+        }),
+      );
+    }
+    // ADR 0074: privileges are refused, in the models and in `SetPrivileges` procedures.
+    const privileged = privilegeObjects(
+      [before, after],
+      procedures.flatMap((procedure) => (procedure._tag === "SetPrivileges" ? [procedure] : [])),
+    );
+    if (privileged.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: `Database model declares privileges unsupported by ${rules.model.subsetName}`,
+        }),
+      );
+    }
+    if (declaresDefaultPrivileges([before, after], procedures)) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: `Database model declares default privileges unsupported by ${rules.model.subsetName}`,
+        }),
+      );
+    }
     const droppedTables = procedures.flatMap((procedure) =>
       procedure._tag === "DropTable" ? [procedure.table] : [],
     );
@@ -1030,6 +1084,100 @@ export const lowerMigrationOf = (
       ).map((item): MigrationDiagnostic => ({
         code: "UnsupportedComment",
         message: `${item.label}: comments are not supported in ${rules.model.subsetName} yet; remove the comment`,
+        table: item.identity,
+      })),
+      // ADR 0073 Decision 13.6: security labels are refused by their object, in the models and in
+      // `SetSecurityLabel` procedures.
+      ...securityLabelObjects(
+        [before, after],
+        procedures.flatMap((procedure) =>
+          procedure._tag === "SetSecurityLabel" ? [procedure] : [],
+        ),
+      ).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedSecurityLabel",
+        message: `Security label on ${item.description} cannot be written: the ${rules.model.subsetName} subset has no security labels yet; remove it`,
+        table: item.identity,
+      })),
+      ...eventTriggerObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedEventTrigger",
+        message: `Event trigger ${item.name} cannot be written: the ${rules.model.subsetName} subset has no event triggers yet; remove the event trigger`,
+        table: { name: item.name },
+      })),
+      ...languageObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedLanguage",
+        message: `Language ${item.name} cannot be written: the ${rules.model.subsetName} subset has no procedural languages yet; remove the language`,
+        table: { name: item.name },
+      })),
+      ...transformObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedTransform",
+        message: `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the ${rules.model.subsetName} subset has no transforms yet; remove the transform`,
+        table: { name: item.language },
+      })),
+      ...accessMethodObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedAccessMethod",
+        message: `Access method ${item.name} cannot be written: the ${rules.model.subsetName} subset has no access methods yet; remove the access method`,
+        table: { name: item.name },
+      })),
+      ...publicationObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedPublication",
+        message: `Publication ${item.name} cannot be written: the ${rules.model.subsetName} subset has no publications yet; remove it`,
+        table: { name: item.name },
+      })),
+      ...publicationMemberObjects([before, after], procedureMembers(procedures)).map(
+        (item): MigrationDiagnostic => ({
+          code: "UnsupportedPublication",
+          message: `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the ${rules.model.subsetName} subset has no publications yet; remove it`,
+          table: item.table,
+        }),
+      ),
+      ...subscriptionObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedSubscription",
+        message: `Subscription ${item.name} cannot be written: the ${rules.model.subsetName} subset has no subscriptions yet; remove it`,
+        table: { name: item.name },
+      })),
+      ...conversionObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedConversion",
+        message: `Conversion ${item.name} cannot be written: the ${rules.model.subsetName} subset has no conversions yet; remove the conversion`,
+        table: { name: item.name },
+      })),
+      ...operatorObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedOperator",
+        message: `Operator ${operatorLabel(item)} cannot be written: the ${rules.model.subsetName} subset has no operators yet; remove the operator`,
+        table: item.identity,
+      })),
+      ...castObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedCast",
+        message: `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the ${rules.model.subsetName} subset has no casts yet; remove the cast`,
+        table: { name: JSON.stringify(item.source) },
+      })),
+      ...operatorFamilyObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedOperatorFamily",
+        message: `Operator family ${operatorFamilyLabel(item)} cannot be written: the ${rules.model.subsetName} subset has no operator families yet; remove the operator family`,
+        table: item.identity,
+      })),
+      ...textSearchObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedTextSearch",
+        message: `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the ${rules.model.subsetName} subset has no text search objects yet; remove it`,
+        table: item.identity,
+      })),
+      ...foreignDataObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedForeignData",
+        message: `${foreignDataLabel(item)} cannot be written: the ${rules.model.subsetName} subset has no foreign data yet; remove it`,
+        table: { name: item.kind === "userMapping" ? item.server : item.name },
+      })),
+      ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedRule",
+        message: `Rule ${item.name} on ${item.target.name} cannot be written: the ${rules.model.subsetName} subset has no rules yet; remove the rule`,
+        table: item.identity,
+      })),
+      ...policyObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedPolicy",
+        message: `Policy ${item.name} on ${item.target.name} cannot be written: the ${rules.model.subsetName} subset has no policies yet; remove the policy`,
+        table: item.identity,
+      })),
+      ...statisticsObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedStatistics",
+        message: `Statistics ${item.name} on ${item.target.name} cannot be written: the ${rules.model.subsetName} subset has no extended statistics; remove the statistics`,
         table: item.identity,
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.

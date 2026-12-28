@@ -23,13 +23,19 @@ Everything [@uncutsql/sqlite accepts](../sqlite/README.md#what-you-can-write-in-
 parser, the formatter, the schema model, the editor support and the code generation facts are
 SQLite's.
 
-That is `CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW` and `CREATE TRIGGER`; `DROP` of those four;
+That is `CREATE TABLE`, `CREATE VIRTUAL TABLE`, `CREATE INDEX`, `CREATE VIEW` and `CREATE TRIGGER`;
+their `DROP`;
 `ALTER TABLE … RENAME TO` and `ADD [COLUMN]`; and `INSERT [OR ROLLBACK] INTO … SELECT`,
 `UPDATE … SET`, `SELECT`, `BEGIN`, `BEGIN IMMEDIATE`, `COMMIT` and `PRAGMA foreign_keys`, which
 change nothing in the schema. [SQLite's rules](../sqlite/README.md#what-you-can-write-in-a-schema)
 apply. They include every statement `uncutsql generate` writes for D1: a migration's script, read
 after the schema it starts from, gives the schema it targets. Other statements are not supported
 yet.
+
+**Virtual table modules.** D1 ships a subset of SQLite's extensions.
+[Its documentation](https://developers.cloudflare.com/d1/sql-api/sql-statements/) names two virtual
+table modules, `fts5` and `fts5vocab`. A migration that needs a module D1 does not have fails when
+it is applied, and its batch is rolled back.
 
 ## How migrations are generated
 

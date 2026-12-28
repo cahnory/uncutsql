@@ -393,6 +393,44 @@ test("a statement over D1's size limit is reported with the migration and a reme
 );
 
 // ---------------------------------------------------------------------------
+// Virtual tables: D1 ships FTS5.
+
+test("an FTS5 table is applied, extracted, adopted, rolled back and dropped", { skip }, () =>
+  withTarget(async (target, db) => {
+    const keep = "CREATE TABLE keep (x)";
+    const search = `${keep}; CREATE VIRTUAL TABLE docs USING fts5(title, body)`;
+    const { desired, first, initial, second } = await files(keep, search);
+    const third = source(3, await script(search, keep), await script(keep, search));
+    const shadows = async () =>
+      (await tableNames(db)).filter((name) => String(name).startsWith("docs"));
+
+    await run(apply(local, target, [first, second], desired));
+    assert.ok((await shadows()).includes("docs_data"));
+    assert.deepEqual(await run(apply(local, target, [first, second], desired)), {
+      appliedIds: [],
+      lastAppliedId: 2,
+    });
+    const { omitted, parts } = await run(local.extract!(target));
+    assert.deepEqual(omitted, []);
+    assert.deepEqual(
+      parts.map((part) => part.name),
+      ["keep", "docs"],
+    );
+
+    await db.prepare('DROP TABLE "__uncutsql_migrations"').run();
+    await run(local.adopt!(target, [first, second], adoptVerify, desired));
+    const tip = await run(local.checkpoint(target));
+    assert.deepEqual(tip, { id: 2, sha256: second.sha256 });
+    await run(local.rollback!(target, [second], initial, verify, tip));
+    assert.deepEqual(await shadows(), []);
+
+    await run(apply(local, target, [first, second], desired));
+    await run(apply(local, target, [first, second, third], initial));
+    assert.deepEqual(await shadows(), []);
+  }),
+);
+
+// ---------------------------------------------------------------------------
 // Adoption
 
 const adoptVerify = (actual: DatabaseSchema, expected: DatabaseSchema) =>

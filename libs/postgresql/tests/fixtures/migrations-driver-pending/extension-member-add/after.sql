@@ -1,0 +1,7 @@
+CREATE EXTENSION pg_trgm;
+CREATE TABLE ledger (id integer NOT NULL, code text NOT NULL);
+CREATE FUNCTION touched() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+ALTER EXTENSION pg_trgm ADD TABLE ledger;
+ALTER EXTENSION pg_trgm ADD FUNCTION touched();
+CREATE SEQUENCE counter;
+ALTER EXTENSION pg_trgm ADD SEQUENCE counter;

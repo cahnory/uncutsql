@@ -9,7 +9,7 @@ import type {
 
 export const typeScriptApplicationContract = {
   id: "@uncutsql/typescript",
-  version: 4,
+  version: 5,
 } as const satisfies ApplicationContract;
 
 /** An opaque type-only import. Use "default" for a default export. */
@@ -142,16 +142,29 @@ export interface TypeScriptColumn {
   readonly update: TypeScriptUpdate;
 }
 
+export type TypeScriptHiddenColumn = Pick<
+  TypeScriptColumn,
+  "database" | "identity" | "notes" | "propertyName"
+> & {
+  /** Absent when the domain is `opaque` and the profile gives `opaque` no representation. */
+  readonly select?: TypeScriptValueType;
+};
+
 export interface TypeScriptTable {
   readonly columns: readonly TypeScriptColumn[];
   /** The table's comment, non-empty. Generators emit it as documentation. */
   readonly comment?: string;
   /** Its resolved foreign keys, in declaration order (ADR 0059). */
   readonly foreignKeys: readonly TypeScriptForeignKey[];
+  /**
+   * The columns that `SELECT *` does not return, read when named; absent when there are none. They
+   * are not properties of a row, an insert or an update. A key may name one.
+   */
+  readonly hiddenColumns?: readonly TypeScriptHiddenColumn[];
   readonly identity: TableIdentity;
   /** Its keys, the primary key first (ADR 0059). */
   readonly keys: readonly TypeScriptKey[];
-  readonly kind: "table";
+  readonly kind: "table" | "virtualTable";
   /** The application property key, preserving the original SQL table name in v1. */
   readonly propertyName: string;
   readonly status: "mapped";
@@ -161,7 +174,7 @@ export interface TypeScriptUnsupportedRelation {
   /** Original SQL column names when known. */
   readonly columnNames?: readonly string[];
   readonly identity: TableIdentity;
-  readonly kind: "table" | "view";
+  readonly kind: "table" | "view" | "virtualTable";
   /** Original SQL relation name for diagnostics. */
   readonly name: string;
   readonly status: "unresolved" | "unsupported";

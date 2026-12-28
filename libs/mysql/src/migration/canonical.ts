@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { commentObjects, enumObjects, SchemaDiffError } from "@uncutsql/core";
+import { commentObjects, enumObjects, SchemaDiffError, virtualTableObjects } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -31,6 +31,7 @@ import { charsetOption, charsetOptions, collationOption } from "../model/identit
 import { supportIndexes } from "../model/indexes.ts";
 import { checkNamespaceShape } from "../model/namespaces.ts";
 import { indexTypeOf, usingOption } from "../model/profile.ts";
+import { virtualTablesUnsupported } from "../model/virtual-tables.ts";
 import { primaryKeyName } from "./names.ts";
 import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
@@ -311,6 +312,14 @@ export const canonicalSchemaOf = (
   defaults: CharsetDefaults,
 ): Effect.Effect<DatabaseSchema, EncodeError> =>
   Effect.gen(function* () {
+    const virtualTables = virtualTableObjects(model);
+    if (virtualTables.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: virtualTablesUnsupported(virtualTables, rules.model.subsetName),
+        }),
+      );
+    }
     // The defensive shape gate runs before every core traversal below, so no traversal can
     // defect on a JSON-restored model's externals (MYF-03 S3 review).
     yield* checkExternalShape(model);

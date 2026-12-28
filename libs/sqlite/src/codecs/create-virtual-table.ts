@@ -74,6 +74,10 @@ const readArguments = (cursor: Cursor): Effect.Effect<Read<ModuleArgument[]>, Pa
   }
 };
 
+/** The arguments of a parenthesized list, as the statement reads it. */
+export const tokenizeArguments = (source: string): Effect.Effect<ModuleArgument[], ParseError> =>
+  Effect.map(readArguments({ offset: 0, source }), (result) => result.value);
+
 const sameArguments = (left: readonly ModuleArgument[], right: readonly ModuleArgument[]) =>
   left.length === right.length &&
   left.every(

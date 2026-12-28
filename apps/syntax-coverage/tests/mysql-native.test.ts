@@ -41,17 +41,17 @@ import xaCatalog from "./fixtures/mysql-xa.ts";
 const cli = new URL("../src/validate.ts", import.meta.url).pathname;
 const fixture = new URL("./fixtures/mysql-catalog.ts", import.meta.url).pathname;
 
-test("openTransaction checks bit 0 of serverStatus", () => {
+test("oneDocument checks bit 0 of serverStatus", () => {
   assert.equal(transactionProblem(true, 3), undefined);
   assert.equal(transactionProblem(true, 16_387), undefined);
   assert.equal(transactionProblem(false, 2), undefined);
   assert.equal(
     transactionProblem(false, 3),
-    "the setup leaves a transaction open but openTransaction is not set",
+    "the setup leaves a transaction open but oneDocument is not set",
   );
   assert.equal(
     transactionProblem(true, 2),
-    "openTransaction is set but the setup leaves no transaction open",
+    "oneDocument is set but the setup leaves no transaction open",
   );
 });
 

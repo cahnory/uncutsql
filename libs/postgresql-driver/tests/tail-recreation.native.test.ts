@@ -11,13 +11,15 @@ import type pg from "pg";
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
 import { inspectDatabase } from "../src/inspect.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
 const parent = `CREATE TABLE t (a integer, b integer, c text DEFAULT 'x', d integer);
   INSERT INTO t VALUES (1, 2, 'y', 4)`;
 
-const inspect = (client: pg.Client) => Effect.runPromise(inspectDatabase(client, ["public"]));
+const inspect = (client: pg.Client) =>
+  Effect.runPromise(inspectDatabase(client, wholeObjects(["public"])));
 
 test("introspection reads re-created columns in the parent's order", { skip: server.skip }, () =>
   server.withDatabase(async (client) => {

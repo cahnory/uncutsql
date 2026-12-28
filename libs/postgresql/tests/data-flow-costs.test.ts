@@ -155,7 +155,7 @@ test("constraints, foreign keys and drops lock the tables they touch", () => {
 
 test("the generated lock and guard of a drop are a lock and a scan", () => {
   const found = costs(
-    "CREATE TABLE t (a integer)",
+    "BEGIN; CREATE TABLE t (a integer)",
     `CREATE TEMPORARY TABLE __uncutsql_drop_guard (reason text, violation integer CHECK (violation = 0)) ON COMMIT DROP;
      LOCK TABLE public.t IN ACCESS EXCLUSIVE MODE;
      INSERT INTO pg_temp.__uncutsql_drop_guard (reason, violation) SELECT 'drop_if_empty: public.t contains data', 1 FROM public.t LIMIT 1;

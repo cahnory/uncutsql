@@ -46,21 +46,21 @@ const catalog: Catalog = {
       items: [
         {
           form: "START TRANSACTION",
-          openTransaction: true,
+          oneDocument: true,
           probes: ["ROLLBACK;"],
           reference,
           setup: "START TRANSACTION;",
         },
         {
           form: "BEGIN",
-          openTransaction: true,
+          oneDocument: true,
           probes: ["ROLLBACK WORK;"],
           reference,
           setup: "BEGIN;",
         },
         {
           form: "XA START",
-          openTransaction: true,
+          oneDocument: true,
           probes: ["XA END 'cov_tx'; XA PREPARE 'cov_tx'; XA COMMIT 'cov_tx';"],
           reference,
           setup: "XA START 'cov_tx';",

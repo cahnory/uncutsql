@@ -19,6 +19,7 @@ import { inspectDatabase, inspectForExtract } from "../src/inspect.ts";
 import { omitDependents } from "../src/omissions.ts";
 import { baseTypeSql } from "./base-type.ts";
 import { applyExtracted } from "./first-migration.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -29,7 +30,7 @@ const native = (name: string, body: () => Promise<void>): void => {
 const scope = ["public"];
 
 const extract = async (client: pg.Client) => {
-  const inspection = await Effect.runPromise(inspectForExtract(client, scope));
+  const inspection = await Effect.runPromise(inspectForExtract(client, wholeObjects(scope)));
   const result = await Effect.runPromise(omitDependents(client, inspection));
   return { ...result, inspection, lines: formatExtractOmissions(result.omitted) };
 };
@@ -45,10 +46,6 @@ const omissions = `
   CREATE VIEW public.event_ids AS SELECT id FROM public.events;
   CREATE TABLE public.counts (id integer PRIMARY KEY, n public.pos);
   CREATE INDEX counts_id ON public.counts (id);
-  CREATE FUNCTION public.same(a integer, b integer) RETURNS boolean LANGUAGE sql
-    AS 'SELECT a = b';
-  CREATE OPERATOR public.=== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = public.same);
-  CREATE VIEW public.compared AS SELECT 1 OPERATOR(public.===) 1 AS same;
   CREATE TABLE public.orders (id integer PRIMARY KEY, code integer, note text NOT NULL)
     WITH (fillfactor = 70);
   CREATE INDEX orders_code ON public.orders (code);
@@ -61,24 +58,22 @@ native("test 3: refused units and their dependents are omitted", () =>
     await client.query(omissions);
     const { inspection, lines, model } = await extract(client);
     assert.deepEqual(lines, [
-      "unsupported operator public.===",
       "unsupported column type pos public.counts.n",
       "unsupported column type pos public.events.mood",
       "unsupported storage parameter fillfactor public.orders",
       "unsupported index public.orders_code (is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY)",
       "unsupported comment on index public.orders_pkey (cannot be represented: it is the index of constraint orders_pkey; remove the comment, or comment on the constraint)",
       "unsupported type public.pos",
-      "dependent view public.compared (depends on operator public.===)",
       "dependent index public.counts_id (depends on column type pos public.counts.n)",
       "dependent view public.event_ids (depends on column type pos public.events.mood)",
       "dependent table public.event_tags (depends on column type pos public.events.mood)",
     ]);
     // Refused units are gone before the dependents are omitted.
     assert.deepEqual(names(inspection.model.tables), ["event_tags", "orders"]);
-    assert.deepEqual(names(inspection.model.views), ["compared", "event_ids"]);
+    assert.deepEqual(names(inspection.model.views), ["event_ids"]);
     assert.deepEqual(names(model.tables), ["orders"]);
     assert.deepEqual(names(model.tables[0]?.indexes), ["orders_note"]);
-    assert.deepEqual(names(model.functions), ["same"]);
+    assert.equal(model.functions, undefined);
     assert.equal(model.views, undefined);
   }),
 );
@@ -86,30 +81,21 @@ native("test 3: refused units and their dependents are omitted", () =>
 native("a dropped sequence, enum or function makes its users dependents", () =>
   server.withDatabase(async (client) => {
     await client.query(`
-      CREATE UNLOGGED SEQUENCE public.ids;
-      CREATE TABLE public.numbered (id bigint DEFAULT nextval('public.ids'));
-      CREATE FUNCTION public.leak() RETURNS integer LANGUAGE sql LEAKPROOF AS 'SELECT 1';
-      CREATE TABLE public.checked (n integer CHECK (n > public.leak()));
+      CREATE FUNCTION public.leak(anyelement) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+      CREATE TABLE public.checked (n integer CHECK (n > public.leak(1)));
       CREATE TABLE public.plain (n integer);
-      CREATE FUNCTION public.body() RETURNS integer LANGUAGE sql AS 'SELECT public.leak()';
-      CREATE FUNCTION public.noop() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
-      ALTER FUNCTION public.noop() SET work_mem = '1MB';
-      CREATE TRIGGER touch BEFORE INSERT ON public.plain
-        FOR EACH ROW EXECUTE FUNCTION public.noop()`);
+      CREATE FUNCTION public.body() RETURNS integer LANGUAGE sql AS 'SELECT public.leak(1)';
+      CREATE AGGREGATE public.total(integer) (sfunc = int4pl, stype = integer)`);
     const { lines, model } = await extract(client);
     assert.deepEqual(lines, [
-      "unsupported unlogged sequence public.ids",
-      "unsupported leakproof function public.leak",
-      "unsupported function public.noop (with configuration work_mem)",
-      "dependent table public.checked (depends on leakproof function public.leak)",
-      "dependent table public.numbered (depends on unlogged sequence public.ids)",
-      "dependent trigger public.plain.touch (depends on function public.noop)",
+      "unsupported function public.leak (with polymorphic type anyelement)",
+      "unsupported aggregate public.total",
+      "dependent table public.checked (depends on function public.leak)",
     ]);
     assert.deepEqual(names(model.tables), ["plain"]);
     // A function body records no dependency.
     assert.deepEqual(names(model.functions), ["body"]);
     assert.equal(model.sequences, undefined);
-    assert.equal(model.triggers, undefined);
   }),
 );
 
@@ -153,9 +139,11 @@ native("physical attributes are reported and the objects are kept", () =>
         "unsupported column statistics target public.t_expr.expr",
         "unsupported clustered index public.t_n",
         "unsupported storage parameter fillfactor public.t_pkey",
-        "unsupported tablespace extract_space public.u",
       ]);
-      assert.deepEqual(model, await Effect.runPromise(inspectDatabase(client, scope)));
+      assert.deepEqual(
+        model,
+        await Effect.runPromise(inspectDatabase(client, wholeObjects(scope))),
+      );
       // Table-column storage and statistics targets are read into the model, not listed.
       const table = model.tables.find(({ name }) => name === "t");
       const constraintsOf = (column: string) =>
@@ -202,7 +190,7 @@ native("test 4: row-level security, policies and rules are unmanaged", () =>
   }),
 );
 
-native("test 5: owners, grants and default privileges are ignored", () =>
+native("test 5: owners, grants and default privileges are read", () =>
   server.withDatabase(async (client) => {
     await client.query(`
       CREATE TABLE public.t (id integer PRIMARY KEY, note text);
@@ -226,7 +214,31 @@ native("test 5: owners, grants and default privileges are ignored", () =>
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO extract_owner`);
       const after = await extract(client);
       assert.deepEqual(after.lines, []);
-      assert.deepEqual(after.model, before.model);
+      const owner = { "postgresql:owner": "extract_owner" };
+      const owned = <A extends { readonly definition: object }>(item: A) => ({
+        ...item,
+        definition: { ...item.definition, ...owner },
+      });
+      // `public`, the view and the column; the owner's own USAGE on its type is the default.
+      const { defaultPrivileges, privileges, ...rest } = after.model;
+      assert.deepEqual(
+        defaultPrivileges?.map(({ objects, role, schema }) => [role, schema, objects]),
+        [["CURRENT_USER", "public", "tables"]],
+      );
+      assert.deepEqual(
+        privileges?.map(({ target }) => target.kind),
+        ["column", "namespace", "view"],
+      );
+      assert.deepEqual(rest, {
+        ...before.model,
+        enums: before.model.enums!.map((item) => ({ ...item, options: owner })),
+        functions: before.model.functions!.map(owned),
+        sequences: before.model.sequences!.map(owned),
+        tables: before.model.tables.map((item) => ({
+          ...item,
+          options: { ...item.options, ...owner },
+        })),
+      });
     } finally {
       await client.query("DROP OWNED BY extract_owner CASCADE");
       await client.query("DROP ROLE extract_owner");
@@ -319,6 +331,9 @@ const everything = `
   CREATE VIEW public.titles AS
     SELECT a.handle, b.title FROM public.authors a JOIN app.books b ON b.author = a.id;
   CREATE VIEW public.recent AS SELECT title FROM public.titles;
+  CREATE VIEW public.cheap WITH (security_invoker = true) AS
+    SELECT id, price FROM app.books WHERE price < 5 WITH LOCAL CHECK OPTION;
+  ALTER VIEW public.cheap ALTER COLUMN price SET DEFAULT 1;
   CREATE MATERIALIZED VIEW public.totals AS SELECT count(*) AS n FROM app.books;
   COMMENT ON VIEW public.titles IS 'titles';
   COMMENT ON COLUMN public.titles.title IS 'title';
@@ -330,7 +345,7 @@ const everything = `
 
 const fingerprintOf = async (client: pg.Client, managed: readonly string[]) => {
   await client.query("BEGIN; SET LOCAL search_path = public");
-  const fingerprint = await Effect.runPromise(catalogFingerprint(client, managed));
+  const fingerprint = await Effect.runPromise(catalogFingerprint(client, wholeObjects(managed)));
   await client.query("COMMIT");
   return fingerprint;
 };
@@ -465,7 +480,15 @@ test("the self-check names the entries that do not read back", async () => {
   const missing = { columns: [], constraints: [], identity: { name: "b", schema: "public" } };
   const failure = await Effect.runPromise(
     Effect.flip(
-      checkReadBack([part], { namespaces, tables: [{ ...missing, name: "b", options: {} }] }, {}),
+      checkReadBack(
+        [part],
+        {
+          extensions: [{ name: "plpgsql" }],
+          namespaces,
+          tables: [{ ...missing, name: "b", options: {} }],
+        },
+        {},
+      ),
     ),
   );
   assert.equal(
@@ -480,11 +503,43 @@ native("test 8: apply refuses the database of test 3 with the first refusal", ()
     const target = (await server.cluster()).url(client.database!);
     const message =
       "index public.orders_code is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY";
-    const failure = await Effect.runPromise(Effect.flip(inspectDatabase(client, scope)));
+    const failure = await Effect.runPromise(
+      Effect.flip(inspectDatabase(client, wholeObjects(scope))),
+    );
     assert.equal(failure.message, message);
     const refused = await Effect.runPromise(
       Effect.flip(applyMigrations(target, [], { namespaces: [], tables: [] }, () => Effect.void)),
     );
     assert.equal(refused.message, message);
   }),
+);
+
+// ADR 0073 Decisions 15.3 and 15.4: a procedural language is read from pg_catalog, without schema.
+// It runs only where the server lists the language and its library loads.
+test(
+  "an installed procedural language is extracted from pg_catalog without schema",
+  { skip: server.skip },
+  async (t) => {
+    await server.withDatabase(async (client) => {
+      const name = "plperl";
+      const listed = await client.query("SELECT FROM pg_available_extensions WHERE name = $1", [
+        name,
+      ]);
+      if (listed.rowCount === 0) {
+        t.skip(`extension ${name} is not available on this server`);
+        return;
+      }
+      try {
+        await client.query(`CREATE EXTENSION ${name}`);
+      } catch (error) {
+        if (error instanceof pg.DatabaseError && error.code === "58P01") {
+          t.skip(`the library of extension ${name} cannot be loaded on this server`);
+          return;
+        }
+        throw error;
+      }
+      const model = await Effect.runPromise(inspectDatabase(client, wholeObjects(scope)));
+      assert.deepEqual(model.extensions, [{ name: "plperl", version: "1.0" }, { name: "plpgsql" }]);
+    });
+  },
 );

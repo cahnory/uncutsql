@@ -319,13 +319,68 @@ export const sameTable = (a: TableIdentity, b: TableIdentity) => tableKey(a) ===
 export const label = (table: TableIdentity, column?: string) =>
   [table.catalog, table.schema, table.name, column].filter((part) => part !== undefined).join(".");
 
+const virtualRelations = new WeakSet<DatabaseTable>();
+const relationsOf = new WeakMap<DatabaseSchema, readonly DatabaseTable[]>();
+
+/** Whether the relation `relations` gives stands for a virtual table. */
+export const isVirtualRelation = (table: DatabaseTable) => virtualRelations.has(table);
+
+/**
+ * The relations the checks read: the tables, and the virtual tables with known columns as tables of
+ * their visible columns, without a declared type (ADR 0077 Decision 10). The same schema gives the
+ * same objects.
+ */
+export const relations = (schema: DatabaseSchema): readonly DatabaseTable[] => {
+  if (!schema.virtualTables?.length) {
+    return schema.tables;
+  }
+  let found = relationsOf.get(schema);
+  if (!found) {
+    const virtual = schema.virtualTables.flatMap(({ columns, identity, name }): DatabaseTable[] => {
+      if (!columns) {
+        return [];
+      }
+      const table: DatabaseTable = {
+        columns: columns
+          .filter((column) => !column.hidden)
+          .map(({ key, name }) => ({ constraints: [], dataType: null, key, name })),
+        constraints: [],
+        identity,
+        name,
+        options: {},
+      };
+      virtualRelations.add(table);
+      return [table];
+    });
+    found = [...schema.tables, ...virtual];
+    relationsOf.set(schema, found);
+  }
+  return found;
+};
+
 export const findTable = (schema: DatabaseSchema, identity: TableIdentity) =>
-  schema.tables.find((table) => sameTable(table.identity, identity));
+  relations(schema).find((table) => sameTable(table.identity, identity));
+
+/** Whether an answer about the table itself has this action. */
+const answered = (
+  decisions: readonly MigrationDecision[],
+  table: TableIdentity,
+  action: "copy" | "rebuild",
+) =>
+  decisions.some(
+    (decision) =>
+      !("enum" in decision) &&
+      !("type" in decision) &&
+      !("kind" in decision) &&
+      decision.column === undefined &&
+      decision.resolution.action === action &&
+      sameTable(decision.table, table),
+  );
 
 export const findColumn = (table: DatabaseTable, name: string) =>
   table.columns.find((column) => column.key === name || column.name === name);
 
-const structureSteps = (flows: readonly StatementFlow[]): readonly StructureStep[] =>
+export const structureSteps = (flows: readonly StatementFlow[]): readonly StructureStep[] =>
   flows.flatMap((flow) => (flow._tag === "StructureFlow" ? flow.steps : []));
 
 /**
@@ -438,7 +493,10 @@ const tableBack = (
 };
 
 /** Follows a column through later steps; `undefined` when it does not survive them. */
-const traceForward = (later: readonly StructureStep[], start: ColumnRef): ColumnRef | undefined => {
+export const traceForward = (
+  later: readonly StructureStep[],
+  start: ColumnRef,
+): ColumnRef | undefined => {
   let { column, table } = start;
   for (const step of later) {
     if (step._tag === "TableRenamed" && sameTable(step.from, table)) {
@@ -458,11 +516,16 @@ const traceForward = (later: readonly StructureStep[], start: ColumnRef): Column
   return { column, table };
 };
 
-/** The table of `before` a table of `after` comes from, through the answered renames. */
+/**
+ * The relation of `before` a relation of `after` comes from, through the answered renames. A virtual
+ * table the file creates again holds another one's rows only when the answer copies them.
+ */
 export const sourceTable = (
   input: ClassifyFlowsInput,
   target: DatabaseTable,
 ): DatabaseTable | undefined => {
+  const sameKind = (source: DatabaseTable | undefined) =>
+    source && isVirtualRelation(source) === isVirtualRelation(target) ? source : undefined;
   let renamedAway = false;
   for (const decision of input.decisions) {
     if (
@@ -475,12 +538,20 @@ export const sourceTable = (
     }
     if (decision.resolution.action === "rename") {
       if (sameTable({ ...decision.table, name: decision.resolution.target }, target.identity)) {
-        return findTable(input.before, decision.table);
+        return sameKind(findTable(input.before, decision.table));
       }
       renamedAway ||= sameTable(decision.table, target.identity);
     }
   }
-  return renamedAway ? undefined : findTable(input.before, target.identity);
+  if (
+    renamedAway ||
+    (isVirtualRelation(target) &&
+      !answered(input.decisions, target.identity, "copy") &&
+      tableBack(structureSteps(input.flows), target.identity) === undefined)
+  ) {
+    return undefined;
+  }
+  return sameKind(findTable(input.before, target.identity));
 };
 
 /** The column of `source` a column of `target` comes from; `undefined` for a new column. */
@@ -684,8 +755,11 @@ export const isExpected = (
   if (answers.some((answer) => answer.resolution.action === "migrate")) {
     return false;
   }
-  const classification = input.typeChange?.classify(change);
+  // A virtual table's column has no declared type, so nothing converts it.
+  const virtual = isVirtualRelation(before.table);
+  const classification = virtual ? undefined : input.typeChange?.classify(change);
   const keeps =
+    virtual ||
     classification === "lossless" ||
     (classification === undefined &&
       (input.typeChange !== undefined ||
@@ -749,13 +823,27 @@ const isPlumbingAssignment = (
   }
   const survivor = traceForward(later, written);
   const target = survivor && findTable(input.after, survivor.table);
-  const column = target && findColumn(target, survivor.column);
-  const source = column && sourceTable(input, target);
+  const virtual = target !== undefined && isVirtualRelation(target);
+  // Only an answered copy explains a write to a virtual table.
+  if (!target || (virtual && !answered(input.decisions, target.identity, "copy"))) {
+    return false;
+  }
+  const column = findColumn(target, survivor!.column);
+  const source = sourceTable(input, target);
   const origin = tableBack(earlier, from);
   if (!source || !origin || !sameTable(origin, source.identity)) {
     return false;
   }
-  const previous = sourceColumn(input, source, target!, column!);
+  if (!column) {
+    // The row key of a virtual table is none of its columns: a copy keeps it under its own name.
+    return (
+      virtual &&
+      value._tag === "Column" &&
+      value.column === survivor!.column &&
+      sameTable(value.table, from)
+    );
+  }
+  const previous = sourceColumn(input, source, target, column);
   if (!previous) {
     // Identity too: a column the file added earlier, copied as it is by a rebuild.
     const same = { column: written.column, table: from };
@@ -782,7 +870,7 @@ const isPlumbingAssignment = (
   return isExpected(
     input,
     {
-      after: { column: column!, schema: input.after, table: target! },
+      after: { column, schema: input.after, table: target },
       before: { column: previous, schema: input.before, table: source },
     },
     value,
@@ -800,6 +888,10 @@ const isPlumbingFlow = (
     return true;
   }
   const { assignments, reads, rows, sideWrites, target, write } = flow;
+  // The command that re-reads the external source of a recreated table writes no row.
+  if (write === "none") {
+    return target !== undefined && answered(input.decisions, target, "rebuild");
+  }
   const [from, ...others] = rows.sources;
   if (
     !target ||

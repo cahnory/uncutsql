@@ -11,7 +11,15 @@ import type { GeneratorPlugin } from "@uncutsql/core";
 
 import { decodeTypeScriptApplicationSchema } from "./decode-schema.ts";
 import { typeScriptApplicationContract } from "./schema.ts";
-import type { TypeScriptApplicationSchema } from "./schema.ts";
+import type { TypeScriptApplicationSchema, TypeScriptTable } from "./schema.ts";
+
+/**
+ * A virtual table that SQLite only reads (`dbstat`, `fts5vocab`): no column can be inserted or
+ * updated (ADR 0077 Decision 12.3). A table of another kind keeps its insert and update types.
+ */
+export const isReadOnlyRelation = ({ columns, kind }: TypeScriptTable): boolean =>
+  kind === "virtualTable" &&
+  columns.every(({ insert, update }) => !insert.allowed && !update.allowed);
 
 const options = Schema.Struct({
   fileName: Schema.optionalKey(artifactPathSchema),

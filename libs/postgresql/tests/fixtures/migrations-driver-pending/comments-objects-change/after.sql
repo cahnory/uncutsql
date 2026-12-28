@@ -1,0 +1,18 @@
+CREATE TABLE t (id integer, a integer, b integer);
+CREATE TABLE log (id integer, a integer);
+CREATE FUNCTION int_plus(integer, integer) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce($1, 0) + coalesce($2, 0) $$;
+CREATE AGGREGATE total(integer) (SFUNC = int_plus, STYPE = integer, INITCOND = '0');
+CREATE PROCEDURE clear_log() LANGUAGE sql BEGIN ATOMIC DELETE FROM log; END;
+CREATE FUNCTION audit() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END';
+CREATE EVENT TRIGGER on_end ON ddl_command_end EXECUTE FUNCTION audit();
+CREATE COLLATION libc_c (lc_collate = 'C', lc_ctype = 'C');
+CREATE DOMAIN positive AS integer CONSTRAINT present NOT NULL CONSTRAINT above_zero CHECK (VALUE > 0);
+CREATE RULE t_log AS ON INSERT TO t DO ALSO INSERT INTO log (id, a) VALUES (NEW.id, NEW.a);
+ALTER TABLE t ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own ON t USING (a > 0);
+CREATE STATISTICS st_ab ON a, b FROM t;
+COMMENT ON AGGREGATE total(integer) IS 'sums integers';
+COMMENT ON EVENT TRIGGER on_end IS 'audits ends';
+COMMENT ON DOMAIN positive IS 'strictly above zero';
+COMMENT ON CONSTRAINT present ON DOMAIN positive IS 'never null';
+COMMENT ON POLICY own ON t IS 'positive rows';

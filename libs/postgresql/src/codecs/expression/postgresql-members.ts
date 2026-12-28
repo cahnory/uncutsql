@@ -2527,12 +2527,37 @@ export const postgresqlExpressionMembers = (
       );
     });
 
-  /** `table.*` is read where an argument or a row element is, and nowhere else. */
+  /**
+   * `table.*` is read where an argument or a row element is, and as an operand only for `OLD.*` and
+   * `NEW.*`, the rows of a trigger's `WHEN` condition.
+   */
   const WholeRowReference: ExpressionMember<WholeRowReference, Expression> = {
     bExpr: true,
-    decode: undefined,
+    decode: (cursor) =>
+      Effect.flatMap(wholeRow(cursor), (found) => {
+        const row = found?.value;
+        return found !== undefined &&
+          row?._tag === "WholeRowReference" &&
+          row.schema === undefined &&
+          (row.table === "old" || row.table === "new")
+          ? Effect.succeed(found)
+          : Effect.fail(parseError(cursor, "expression"));
+      }),
     encode: (value) => Effect.map(qualifier(value), (name) => `${name}.*`),
     precedence: precedence.primary,
+    // Only the words `OLD` and `NEW` start it; a quoted name and unreadable trivia are left to the
+    // decoder, which judges them.
+    refuse: (cursor) => {
+      const start = triviaStep(cursor);
+      if (start instanceof ParseError || start.source[start.offset] === '"') {
+        return undefined;
+      }
+      const end = scanWord(start.source, start.offset);
+      const word = end === undefined ? undefined : start.source.slice(start.offset, end);
+      return word?.toLowerCase() === "old" || word?.toLowerCase() === "new"
+        ? undefined
+        : parseError(cursor, "expression");
+    },
   };
   /** A list item: a whole-row reference, else an expression. */
   const rowItem: Codec<Expression> = make<Expression>({

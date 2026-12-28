@@ -1,0 +1,2 @@
+CREATE TABLE keep (id integer PRIMARY KEY);
+CREATE SCHEMA app AUTHORIZATION pg_monitor;

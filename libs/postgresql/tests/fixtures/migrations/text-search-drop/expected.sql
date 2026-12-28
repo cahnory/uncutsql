@@ -1,0 +1,12 @@
+-- WARNING: Dropping column public.docs.v removes its data.
+BEGIN;
+DROP VIEW public.vw;
+DROP INDEX public.docs_i;
+ALTER TABLE public.docs DROP COLUMN v;
+DROP TEXT SEARCH CONFIGURATION public.copied;
+DROP TEXT SEARCH CONFIGURATION public.c;
+DROP TEXT SEARCH DICTIONARY public.snow;
+DROP TEXT SEARCH DICTIONARY public.d;
+DROP TEXT SEARCH TEMPLATE public.t;
+DROP TEXT SEARCH PARSER public.p;
+COMMIT;

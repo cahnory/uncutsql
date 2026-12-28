@@ -14,6 +14,12 @@ import type { Affinity } from "./type-change.ts";
 /** The table option under which the flow states the `OR` verb of an `INSERT` or `UPDATE`. */
 export const statementVerbOption = "sqlite:statement OR";
 
+/** The table option under which the flow states that the table is in an attached schema. */
+export const attachedOption = "sqlite:attached";
+
+/** The table option under which the flow states that the table is an R*Tree. */
+export const rtreeOption = "sqlite:rtree";
+
 /** The integers a REAL holds exactly: those from -2^53 to 2^53. */
 const exactReal = 2n ** 53n;
 const exactAsReal = (domain: SemanticValueDomain) =>
@@ -105,9 +111,21 @@ export const fitGuard: NonNullable<Dialect<unknown, unknown>["fitGuard"]> = ({
   source,
   target,
 }: FitGuardRequest) => {
+  // No migration runs on an attached schema, so no fit question is asked about one.
+  if (model?.options[attachedOption]) {
+    return { _tag: "NoGuardNeeded" };
+  }
   const definition = model?.columns.find((item) => item.key === column);
   if (!model || !definition) {
     return { _tag: "NoGuardPossible", coercion: "the column's declaration is not known" };
+  }
+  // Only its `id` and coordinates refuse a value, and SQLite converts whatever they cannot hold.
+  if (model.options[rtreeOption]) {
+    return {
+      _tag: "NoGuardPossible",
+      coercion:
+        "an R*Tree converts what its id and coordinates cannot hold exactly, NULL, text and a CAST result included (rtree: 32-bit floats; rtree_i32: 32-bit integers)",
+    };
   }
   const side = { column: definition, table: model };
   const into = affinity(side);

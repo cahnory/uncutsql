@@ -2,7 +2,7 @@
 // declared extensions, and why a call reaches none.
 import { defaultNamespace } from "../identity.ts";
 import { extensionFunctions } from "./catalog.ts";
-import { writtenName } from "./declarations.ts";
+import { extensionSchema, writtenName } from "./declarations.ts";
 import type { ExtensionFunction } from "./entry.ts";
 import type { ExtensionScope } from "./types.ts";
 
@@ -15,7 +15,7 @@ export const extensionOverloads = (
   extensionFunctions(name)
     .filter(({ extension }) => {
       const declared = scope.earlier(extension.name);
-      return declared !== undefined && (declared.schema ?? defaultNamespace) === schema;
+      return declared !== undefined && extensionSchema(declared) === schema;
     })
     .map(({ value }) => value);
 
@@ -30,7 +30,7 @@ export const useExtensions = (
     const declared = scope.earlier(extension.name);
     if (
       declared !== undefined &&
-      (declared.schema ?? defaultNamespace) === schema &&
+      extensionSchema(declared) === schema &&
       accepted.includes(value)
     ) {
       scope.used?.(declared);
@@ -60,12 +60,12 @@ export const extensionFunctionHint = (
   }
   const subject = `${name} is provided by extension ${providers.join(" or ")}`;
   const earlier = providers.flatMap((provider) => scope.earlier(provider) ?? []);
-  if (earlier.some((item) => (item.schema ?? defaultNamespace) === schema)) {
+  if (earlier.some((item) => extensionSchema(item) === schema)) {
     return undefined;
   }
   const elsewhere = earlier[0];
   if (elsewhere !== undefined) {
-    const actual = elsewhere.schema ?? defaultNamespace;
+    const actual = extensionSchema(elsewhere);
     return `${name} is provided by extension ${elsewhere.name}, which is in schema ${actual}; write ${writtenName(actual)}.${name}(…)`;
   }
   if (providers.some(scope.declared)) {

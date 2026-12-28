@@ -3,9 +3,11 @@ export {
   alterCollation,
   alterDomain,
   alterExtension,
+  alterSchema,
   alterSequence,
   alterTable,
   alterType,
+  alterView,
   begin,
   columnDefinition,
   commentOn,
@@ -23,9 +25,15 @@ export {
   createTrigger,
   createType,
   createView,
+  declareExternalDatabase,
   declareExternalExtension,
+  declareExternalForeignDataWrapper,
   declareExternalFunction,
+  declareExternalPublication,
+  declareExternalRole,
+  declareExternalServer,
   declareExternalTable,
+  declareExternalTablespace,
   declareExternalType,
   dropCollation,
   dropDomain,
@@ -41,6 +49,7 @@ export {
   postgresqlGrammar,
   query,
   schema,
+  securityLabel,
   sequencePositionCopy,
   tableConstraint,
   typeName,
@@ -99,8 +108,15 @@ export type {
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export { builtinRoles } from "./model/builtin-catalog.ts";
 export type { ReplayOptions } from "./database.ts";
 export { dialect } from "./dialect.ts";
+export { makeObjectName } from "./migration/names.ts";
+export { maintenanceReach } from "./model/index-maintenance.ts";
+export type { MaintenanceReach } from "./model/index-maintenance.ts";
+export { settingEffects } from "./model/setting-changes.ts";
+export type { RoleSwitch, SettingChange, SettingEffects } from "./model/setting-changes.ts";
+export type { SettingRefusal } from "./model/setting-values.ts";
 export { restoreDefinitions, schemaParts } from "./extract.ts";
 export type {
   CollationProperties,
@@ -144,6 +160,7 @@ export type {
 export { identitySequenceName } from "./migration/names.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export { multirangeIdentity } from "./model/range-types.ts";
+export { columnDefaultsKey, viewReloptions } from "./model/views.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
 export {
   accessMethodExtension,
@@ -152,17 +169,36 @@ export {
   extensionDefaultOperatorClass,
   extensionFunctions,
   extensionOperatorClass,
+  extensionRelation,
   extensionType,
 } from "./model/extensions/catalog.ts";
+export { sameAccess, sortAccessItems } from "./model/access-lists.ts";
+export { builtinSignature, typeOfLabel } from "./model/object-access.ts";
 export type { Provided } from "./model/extensions/catalog.ts";
+export { fixedExtensionSchema } from "./model/extensions/declarations.ts";
 export type {
   ExtensionEntry,
   ExtensionFunction,
+  ExtensionInitialAccess,
   ExtensionOperatorClass,
+  ExtensionRelation,
   ExtensionType,
   ExtensionTypeModifier,
   ExtensionVolatility,
 } from "./model/extensions/entry.ts";
+export type {
+  AlterFunction,
+  AlterFunctionDependsOn,
+  AlterFunctionOption,
+  AlterFunctionOwner,
+  AlterFunctionRename,
+  AlterFunctionSetSchema,
+  AlterFunctionStatement,
+  ResetAllOption,
+  ResetOption,
+  RoutineArgument,
+  RoutineWord,
+} from "./codecs/alter-function.ts";
 export type {
   AlterIndex,
   AlterIndexAction,
@@ -173,12 +209,31 @@ export type {
   AlterIndexStatement,
 } from "./codecs/alter-index.ts";
 export type {
+  AlterMaterializedView,
+  AlterMaterializedViewAction,
+  AlterMaterializedViewColumnAction,
+  AlterMaterializedViewDependsOn,
+  AlterMaterializedViewMoveAll,
+  AlterMaterializedViewProperty,
+  AlterMaterializedViewStatement,
+} from "./codecs/alter-materialized-view.ts";
+export type {
+  AlterView,
+  AlterViewAction,
+  AlterViewDropDefault,
+  AlterViewOwnerTo,
+  AlterViewResetParameters,
+  AlterViewSetParameters,
+} from "./codecs/alter-view.ts";
+export type {
   AlterSequence,
+  AlterSequenceOption,
   AlterSequenceOptions,
   AlterSequenceOwner,
   AlterSequenceRename,
   AlterSequenceSetPersistence,
   AlterSequenceSetSchema,
+  SequenceRestart,
 } from "./codecs/alter-sequence.ts";
 export type {
   AlterIdentityChange,
@@ -216,8 +271,10 @@ export type {
   DropExtension,
   DropFunction,
   DropIndex,
+  DroppedExtension,
   DroppedFunction,
   DroppedIndex,
+  DroppedView,
   DropSchema,
   DropSequence,
   DropTrigger,
@@ -241,9 +298,69 @@ export type {
   Value,
 } from "./codecs/data-statements.ts";
 export type { Merge, MergeAction, MergeInsert, MergeWhen } from "./codecs/merge.ts";
+export type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
 export type {
   Begin,
   Commit,
+  CommitPrepared,
+  CommitStatement,
+  PrepareTransaction,
+  Release,
+  Rollback,
+  RollbackPrepared,
+  RollbackStatement,
+  Savepoint,
+  SetConstraints,
+  SetSessionCharacteristics,
+  SetTransaction,
+  SetTransactionStatement,
+  TransactionMode,
+} from "./codecs/transaction.ts";
+export type {
+  CopyColumns,
+  CopyEndpoint,
+  CopyFrom,
+  CopyOptions,
+  CopyStatement,
+  CopyTo,
+} from "./codecs/copy.ts";
+export type {
+  CloseAllCursors,
+  CloseCursor,
+  CloseStatement,
+  DeclareCursor,
+  Fetch,
+  FetchDirection,
+} from "./codecs/cursor.ts";
+export type {
+  Analyze,
+  AnalyzeOptions,
+  Checkpoint,
+  Cluster,
+  Reindex,
+  ReindexKind,
+  Vacuum,
+  VacuumOptions,
+  VacuumTable,
+} from "./codecs/maintenance.ts";
+export type {
+  Discard,
+  DiscardTarget,
+  Listen,
+  Load,
+  Notify,
+  Unlisten,
+} from "./codecs/session-commands.ts";
+export type {
+  Deallocate,
+  DeallocateAll,
+  DeallocateStatement,
+  Execute,
+  PreparedCall,
+} from "./codecs/prepared.ts";
+export type { Call, Do } from "./codecs/routine-calls.ts";
+export type { Explain, ExplainableStatement, ExplainOptions } from "./codecs/explain.ts";
+export type {
   Insert,
   LockTable,
   Preparable,
@@ -274,6 +391,236 @@ export type {
   DomainQualifier,
   DropDomain,
 } from "./codecs/create-domain.ts";
+export type { AlterSchema, AlterSchemaOwner, AlterSchemaRename } from "./codecs/alter-schema.ts";
+export type {
+  AlterEventTrigger,
+  AlterEventTriggerOwner,
+  AlterEventTriggerRename,
+  AlterEventTriggerState,
+  CreateEventTrigger,
+  DropEventTrigger,
+  EventTriggerFilter,
+} from "./codecs/event-trigger.ts";
+export type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
+export type { CreateTransform, DropTransform } from "./codecs/transform.ts";
+export type {
+  AlterTextSearch,
+  AlterTextSearchDictionary,
+  AlterTextSearchMapping,
+  AlterTextSearchOwner,
+  AlterTextSearchRename,
+  AlterTextSearchSetSchema,
+  CreateTextSearch,
+  CreateTextSearchConfiguration,
+  CreateTextSearchDictionary,
+  CreateTextSearchParser,
+  CreateTextSearchTemplate,
+  DropTextSearch,
+  TextSearchChange,
+  TextSearchKind,
+  TextSearchOption,
+  TextSearchValue,
+} from "./codecs/text-search.ts";
+export type {
+  AlterConversion,
+  AlterConversionOwner,
+  AlterConversionRename,
+  AlterConversionSetSchema,
+  CreateConversion,
+  DropConversion,
+} from "./codecs/conversion.ts";
+export type { CreateCast, CreateCastMethod, DropCast } from "./codecs/cast.ts";
+export type {
+  AlterOperator,
+  AlterOperatorOwner,
+  AlterOperatorSet,
+  AlterOperatorSetSchema,
+  CreateOperator,
+  DropOperator,
+  OperandType,
+  OperatorName,
+  OperatorSignature,
+} from "./codecs/operator.ts";
+export type {
+  AlterOperatorClass,
+  AlterOperatorFamilyAdd,
+  AlterOperatorFamilyDrop,
+  AlterOperatorMove,
+  AlterOperatorOwnerTo,
+  AlterOperatorRename,
+  ClassItem,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+  DroppedMember,
+  FunctionMember,
+  OperatorMember,
+  StorageMember,
+} from "./codecs/operator-class.ts";
+export type {
+  AlterForeignDataWrapper,
+  AlterForeignDataWrapperOwner,
+  AlterForeignDataWrapperRename,
+  AlterForeignDataWrapperStatement,
+  AlterServer,
+  AlterServerOwner,
+  AlterServerRename,
+  AlterServerStatement,
+  AlterUserMapping,
+  CreateForeignDataWrapper,
+  CreateServer,
+  CreateUserMapping,
+  DropForeignDataWrapper,
+  DropServer,
+  DropUserMapping,
+} from "./codecs/foreign-data.ts";
+export type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
+export type { AlterLargeObject } from "./codecs/large-object.ts";
+export type { DropOwned, ReassignOwned } from "./codecs/owned.ts";
+export type {
+  ResetAllSettings,
+  ResetRole,
+  ResetRoleStatement,
+  ResetSessionAuthorization,
+  ResetSetting,
+  ResetSettingStatement,
+  RoleSwitchScope,
+  SetRole,
+  SetRoleStatement,
+  SetSessionAuthorization,
+  SetSetting,
+  SetSettingStatement,
+  SettingValue,
+  ShowAllSettings,
+  ShowSetting,
+  ShowSettingStatement,
+  TimeZoneInterval,
+} from "./codecs/session-setting.ts";
+export type {
+  AllColumnPrivileges,
+  ClusterPrivilegeTarget,
+  GrantPrivileges,
+  GrantRole,
+  MembershipOption,
+  MembershipOptionName,
+  PrivilegeList,
+  PrivilegeRoutine,
+  PrivilegeTarget,
+  RevokePrivileges,
+  RevokeRole,
+} from "./codecs/grant.ts";
+export type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
+export type {
+  AlterGroupMembers,
+  AlterRole,
+  AlterRoleRename,
+  AlterRoleSetting,
+  AlterRoleStatement,
+  CreateRole,
+  DropRole,
+  RoleAttribute,
+  RoleKind,
+  RoleOption,
+} from "./codecs/role.ts";
+export type { RoleSetting } from "./codecs/settings.ts";
+export type {
+  AlterDefaultPrivileges,
+  DefaultPrivilegesAction,
+  DefaultPrivilegesClause,
+  DefaultPrivilegesTarget,
+} from "./codecs/default-privileges.ts";
+export type { AlterSystem } from "./codecs/alter-system.ts";
+export type {
+  AlterDatabase,
+  AlterDatabaseOwner,
+  AlterDatabaseRefreshCollationVersion,
+  AlterDatabaseRename,
+  AlterDatabaseSetting,
+  AlterDatabaseStatement,
+  AlterDatabaseTablespace,
+  CreateDatabase,
+  DatabaseOption,
+  DatabaseOptionName,
+  DatabaseValue,
+  DropDatabase,
+} from "./codecs/database.ts";
+export type {
+  AlterTablespaceOptions,
+  AlterTablespaceOwner,
+  AlterTablespaceRename,
+  AlterTablespaceStatement,
+  CreateTablespace,
+  DropTablespace,
+} from "./codecs/tablespace.ts";
+export type { AlterOption, CreateOption, OptionAction } from "./codecs/options.ts";
+export type {
+  AlterLanguage,
+  AlterLanguageOwner,
+  AlterLanguageRename,
+  CreateLanguage,
+  DropLanguage,
+} from "./codecs/language.ts";
+export type {
+  AlterPolicy,
+  AlterPolicyChange,
+  AlterPolicyRename,
+  CreatePolicy,
+  DropPolicy,
+  PolicyCommand,
+} from "./codecs/policy.ts";
+export type {
+  AlterPublication,
+  AlterPublicationObjects,
+  AlterPublicationOwner,
+  AlterPublicationParameters,
+  AlterPublicationRename,
+  CreatePublication,
+  DropPublication,
+  PublicationObject,
+  PublicationParameters,
+  PublicationSchema,
+  PublicationTable,
+  PublishAction,
+} from "./codecs/publication.ts";
+export type {
+  AlterSubscription,
+  AlterSubscriptionConnection,
+  AlterSubscriptionOwner,
+  AlterSubscriptionParameters,
+  AlterSubscriptionPublications,
+  AlterSubscriptionRefresh,
+  AlterSubscriptionRename,
+  AlterSubscriptionSkip,
+  AlterSubscriptionState,
+  CreateSubscription,
+  DropSubscription,
+  SubscriptionParameters,
+} from "./codecs/subscription.ts";
+export type {
+  AlterStatistics,
+  AlterStatisticsOwner,
+  AlterStatisticsRename,
+  AlterStatisticsSetSchema,
+  AlterStatisticsSetTarget,
+  CreateStatistics,
+  DropStatistics,
+  StatisticsColumn,
+  StatisticsExpression,
+  StatisticsKind,
+  StatisticsTerm,
+} from "./codecs/statistics.ts";
+export type {
+  AlterRuleRename,
+  CreateRule,
+  DropRule,
+  RuleAction,
+  RuleEvent,
+} from "./codecs/rule.ts";
+export type {
+  AlterTrigger,
+  AlterTriggerDependsOn,
+  AlterTriggerRename,
+} from "./codecs/alter-trigger.ts";
 export type {
   AlterCollation,
   AlterCollationOwner,
@@ -289,11 +636,16 @@ export type {
   DropCollation,
 } from "./codecs/create-collation.ts";
 export type {
+  AlterExtension,
+  AlterExtensionMember,
+  AlterExtensionSetSchema,
   AlterExtensionUpdate,
   CreateExtension,
+  ExtensionMember,
   ExtensionVersion,
 } from "./codecs/create-extension.ts";
-export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
+export type { CommentOn, CommentTarget } from "./codecs/comment.ts";
+export type { SecurityLabel } from "./codecs/security-label.ts";
 export type {
   AlterType,
   AlterTypeAction,
@@ -314,12 +666,18 @@ export type {
   CreateType,
 } from "./codecs/create-type.ts";
 export type {
+  AggregateArgument,
+  AggregateOption,
+  AggregateSignature,
+  CreateAggregate,
+} from "./codecs/create-aggregate.ts";
+export type {
   CreateFunction,
   FunctionArgument,
   FunctionArgumentMode,
   FunctionOption,
   FunctionResult,
-  FunctionSearchPathValue,
+  FunctionSettingValue,
   FunctionStrictness,
   FunctionType,
 } from "./codecs/create-function.ts";
@@ -342,9 +700,15 @@ export type {
 } from "./codecs/create-trigger.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type {
+  DeclareExternalDatabase,
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalRole,
+  DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
   ExternalColumn,
   ExternalFunctionArgument,

@@ -340,7 +340,7 @@ test("OVERRIDING SYSTEM VALUE assigns what is supplied, USER VALUE the identity 
 test("TRUNCATE removes rows; LOCK writes nothing", () => {
   const one = authored("TRUNCATE t");
   assert.deepEqual([one.write, one.target, one.assignments], ["truncate", t, []]);
-  const lock = authored("LOCK TABLE t IN ACCESS EXCLUSIVE MODE");
+  const lock = authored("BEGIN; LOCK TABLE t IN ACCESS EXCLUSIVE MODE");
   assert.deepEqual([lock.write, lock.target], ["none", undefined]);
 });
 
@@ -390,15 +390,17 @@ test("the generated drop-guard lock is a StructureFlow with no step and no autho
 });
 
 test("only the generated LOCK TABLE is a structure flow; other locks stay write-none data", () => {
-  // The grammar refuses ONLY, NOWAIT and several tables, so these forms are what can reach here.
   for (const sql of [
     "LOCK TABLE t IN ACCESS EXCLUSIVE MODE",
-    "LOCK TABLE s IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE public.t IN SHARE MODE",
+    "LOCK TABLE ONLY public.t IN ACCESS EXCLUSIVE MODE",
+    "LOCK TABLE public.t IN ACCESS EXCLUSIVE MODE NOWAIT",
+    "LOCK TABLE public.t, public.s IN ACCESS EXCLUSIVE MODE",
   ]) {
-    const flow = authored(sql);
+    const flow = authored(`BEGIN; ${sql}`);
     assert.deepEqual([flow.write, flow.target], ["none", undefined], sql);
   }
-  const lockFlow = flows(`${schema}\nLOCK TABLE public.t IN ACCESS EXCLUSIVE MODE`).at(-1)!;
+  const lockFlow = flows(`${schema}\nBEGIN; LOCK TABLE public.t IN ACCESS EXCLUSIVE MODE`).at(-1)!;
   assert.equal(lockFlow._tag, "StructureFlow");
   assert.deepEqual(steps([lockFlow]), []);
 });
@@ -642,7 +644,7 @@ CREATE TABLE t (a integer, g integer GENERATED ALWAYS AS (k(a)) STORED)`;
 
 test("COMMIT empties the ON COMMIT DELETE ROWS temporary tables and keeps the others", () => {
   const temporary = (clause: string) =>
-    `CREATE TEMP TABLE x (a integer) ${clause}; INSERT INTO x (a) VALUES (1); COMMIT;`;
+    `BEGIN; CREATE TEMP TABLE x (a integer) ${clause}; INSERT INTO x (a) VALUES (1); COMMIT;`;
   const at = (sql: string) => {
     const found = flows(sql).filter(
       (flow) => flow._tag === "DataFlow" && flow.write === "truncate",
@@ -653,9 +655,10 @@ test("COMMIT empties the ON COMMIT DELETE ROWS temporary tables and keeps the ot
   assert.deepEqual(at(temporary("ON COMMIT PRESERVE ROWS")), []);
   assert.deepEqual(at(temporary("")), []);
   assert.deepEqual(at(temporary("ON COMMIT DROP")), []);
-  assert.deepEqual(at("CREATE TEMP TABLE y ON COMMIT DELETE ROWS AS SELECT 1 AS a; COMMIT;"), [
-    { name: "y", schema: "pg_temp" },
-  ]);
+  assert.deepEqual(
+    at("BEGIN; CREATE TEMP TABLE y ON COMMIT DELETE ROWS AS SELECT 1 AS a; COMMIT;"),
+    [{ name: "y", schema: "pg_temp" }],
+  );
 });
 
 test("a NOT ENFORCED foreign key adds no side write; a NOT VALID one still does (D8)", () => {
@@ -705,4 +708,334 @@ test("NOT VALID and NOT ENFORCED scan nothing; VALIDATE and ENFORCED scan (D8.5)
   );
   // A valid constraint validates without a scan.
   assert.deepEqual(reasons(`${check}; ALTER TABLE t VALIDATE CONSTRAINT c;`), []);
+});
+
+// ADR 0061 Decision 8.2: the volatile-call rule reads every call a statement runs.
+test("a volatile call reached through a default, a view, a CHECK, a domain or an aggregate", () => {
+  const routine = (volatility: string) =>
+    `CREATE FUNCTION f(x integer) RETURNS integer LANGUAGE sql ${volatility} AS 'SELECT x';`;
+  const last = (sql: string) => flows(sql).at(-1) as DataFlow;
+  const cases: Record<string, (volatility: string) => string> = {
+    aggregate: (volatility) =>
+      `${routine(volatility).replace("f(x integer)", "f(s integer, x integer)")}
+       CREATE AGGREGATE g(integer) (SFUNC = f, STYPE = integer);
+       CREATE TABLE t (a integer); SELECT g(a) FROM t;`,
+    check: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer CHECK (f(a) > 0)); INSERT INTO t VALUES (1);`,
+    default: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer, b integer DEFAULT f(1));
+       INSERT INTO t (a) VALUES (1);`,
+    defaultInUpdate: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer, b integer DEFAULT f(1));
+       UPDATE t SET b = DEFAULT;`,
+    domain: (volatility) =>
+      `${routine(volatility)} CREATE DOMAIN d AS integer CHECK (f(VALUE) > 0);
+       CREATE TABLE t (a d); INSERT INTO t VALUES (1);`,
+    tableCheck: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer, CHECK (f(a) > 0)); UPDATE t SET a = 2;`,
+    view: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer);
+       CREATE VIEW w AS SELECT f(a) AS c FROM t; CREATE VIEW v AS SELECT c FROM w; SELECT * FROM v;`,
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const volatile = last(make("VOLATILE"));
+    assert.equal(volatile.sideWrites, "every table", name);
+    // STABLE and IMMUTABLE keep today's flows: only the side writes differ.
+    for (const volatility of ["STABLE", "IMMUTABLE"]) {
+      assert.deepEqual(last(make(volatility)), { ...volatile, sideWrites: [] }, name);
+    }
+  }
+  // A volatile default of a column the statement lists is not filled; a materialized view's query
+  // is not run by a read.
+  assert.deepEqual(
+    last(
+      `${routine("VOLATILE")} CREATE TABLE t (a integer, b integer DEFAULT f(1));
+       INSERT INTO t (a, b) VALUES (1, 2);`,
+    ).sideWrites,
+    [],
+  );
+  assert.deepEqual(
+    last(
+      `${routine("VOLATILE")} CREATE TABLE t (a integer);
+       CREATE MATERIALIZED VIEW w AS SELECT f(a) AS c FROM t; SELECT * FROM w;`,
+    ).sideWrites,
+    [],
+  );
+});
+
+// ADR 0073 Decisions 3.3 and 3.4: a declared operator is a call of its function.
+test("a declared operator runs its function: volatile gives side writes, its condition is opaque", () => {
+  const declared = (volatility: string) =>
+    `CREATE FUNCTION same(a integer, b integer) RETURNS boolean LANGUAGE sql ${volatility} AS 'SELECT a = b';
+     CREATE OPERATOR === (FUNCTION = same, LEFTARG = integer, RIGHTARG = integer);
+     CREATE FUNCTION same(a text, b integer) RETURNS boolean LANGUAGE sql ${volatility} AS 'SELECT true';
+     CREATE OPERATOR = (FUNCTION = same, LEFTARG = text, RIGHTARG = integer);
+     CREATE TABLE t (a integer, c text);`;
+  const last = (sql: string) => flows(sql).at(-1) as DataFlow;
+  const select = (volatility: string) => last(`${declared(volatility)} SELECT a === 1 FROM t;`);
+  assert.equal(select("VOLATILE").sideWrites, "every table");
+  assert.deepEqual(select("STABLE"), { ...select("VOLATILE"), sideWrites: [] });
+  // The same rule for the condition of a write and for `OPERATOR(schema.op)`.
+  assert.equal(
+    last(`${declared("VOLATILE")} DELETE FROM t WHERE a OPERATOR(public.===) 1;`).sideWrites,
+    "every table",
+  );
+  const shape = last(`${declared("IMMUTABLE")} DELETE FROM t WHERE a === 1;`).rows.shape;
+  assert.deepEqual(shape, {
+    _tag: "Filtered",
+    condition: {
+      _tag: "OpaqueCondition",
+      reads: [{ column: "a", table: { name: "t", schema: "public" } }],
+    },
+  });
+  // A declared `=` for other operands makes every `=` opaque: sound before exact.
+  assert.equal(
+    (
+      last(`${declared("IMMUTABLE")} DELETE FROM t WHERE a = 1;`).rows.shape as {
+        condition: { _tag: string };
+      }
+    ).condition._tag,
+    "OpaqueCondition",
+  );
+  // Without a declared operator of the name, the comparison keeps its lowering.
+  assert.equal(
+    (
+      last(`${declared("IMMUTABLE")} DELETE FROM t WHERE a <> 1;`).rows.shape as {
+        condition: { _tag: string };
+      }
+    ).condition._tag,
+    "Compare",
+  );
+});
+
+// ADR 0073 Decision 5.3: a cast WITH FUNCTION is a call of its function, as an operator is.
+test("a declared cast runs its function: volatile gives side writes", () => {
+  const declared = (volatility: string, context: string) =>
+    `CREATE TYPE e AS ENUM ('a', 'b');
+     CREATE FUNCTION ef(e) RETURNS integer LANGUAGE sql ${volatility} AS 'SELECT 1';
+     CREATE CAST (e AS integer) WITH FUNCTION ef(e)${context};
+     CREATE TABLE t (a e, n integer);`;
+  const last = (sql: string) => flows(sql).at(-1) as DataFlow;
+  // An assignment or implicit cast may run in any statement; an explicit one where a cast is written.
+  assert.equal(
+    last(`${declared("VOLATILE", " AS ASSIGNMENT")} SELECT n FROM t;`).sideWrites,
+    "every table",
+  );
+  assert.equal(
+    last(`${declared("VOLATILE", "")} SELECT a::integer FROM t;`).sideWrites,
+    "every table",
+  );
+  assert.deepEqual(last(`${declared("VOLATILE", "")} SELECT n FROM t;`).sideWrites, []);
+  assert.deepEqual(last(`${declared("STABLE", " AS ASSIGNMENT")} SELECT n FROM t;`).sideWrites, []);
+  // A cast without a function runs none.
+  assert.deepEqual(
+    last(`CREATE TYPE e AS ENUM ('a'); CREATE TABLE t (n integer); SELECT n::integer FROM t;`)
+      .sideWrites,
+    [],
+  );
+});
+
+test("ALTER COLUMN TYPE through a declared assignment cast converts the column opaquely", () => {
+  const declared = `CREATE TYPE e AS ENUM ('a', 'b');
+     CREATE FUNCTION ef(e) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+     CREATE CAST (e AS integer) WITH FUNCTION ef(e) AS ASSIGNMENT;
+     CREATE TABLE t (v e);`;
+  const flow = flows(`${declared} ALTER TABLE t ALTER COLUMN v TYPE integer;`).at(
+    -1,
+  ) as unknown as {
+    readonly steps: readonly {
+      readonly _tag: string;
+      readonly classification?: string;
+      readonly value?: { readonly _tag: string };
+    }[];
+  };
+  const [step] = flow.steps.filter((item) => item._tag === "ColumnConverted");
+  assert.equal(step?.value?._tag, "Opaque");
+  assert.equal(step?.classification, "both");
+});
+
+test("a volatile call under a foreign-key action", () => {
+  const routine = (volatility: string) =>
+    `CREATE FUNCTION f(x integer) RETURNS integer LANGUAGE sql ${volatility} AS 'SELECT x';`;
+  const last = (sql: string) => flows(sql).at(-1) as DataFlow;
+  const setDefault = (volatility: string, action = "ON DELETE SET DEFAULT") =>
+    `${routine(volatility)} CREATE TABLE parent (id integer PRIMARY KEY);
+     CREATE TABLE child (pid integer DEFAULT f(1) REFERENCES parent ${action});
+     DELETE FROM parent;`;
+  assert.equal(last(setDefault("VOLATILE")).sideWrites, "every table");
+  assert.equal(last(setDefault("VOLATILE", "ON DELETE SET NULL")).sideWrites.length, 1);
+  assert.equal(last(setDefault("STABLE")).sideWrites.length, 1);
+  assert.notEqual(last(setDefault("STABLE")).sideWrites, "every table");
+  // RESTRICT and NOT ENFORCED run no action.
+  for (const action of ["ON DELETE RESTRICT", "ON DELETE SET DEFAULT NOT ENFORCED"]) {
+    assert.deepEqual(last(setDefault("VOLATILE", action)).sideWrites, []);
+  }
+  const updated = (volatility: string) =>
+    `${routine(volatility)} CREATE TABLE parent (id integer PRIMARY KEY);
+     CREATE TABLE child (pid integer REFERENCES parent ON UPDATE CASCADE, CHECK (f(pid) > 0));
+     UPDATE parent SET id = id + 1;`;
+  assert.equal(last(updated("VOLATILE")).sideWrites, "every table");
+  assert.notEqual(last(updated("STABLE")).sideWrites, "every table");
+  const deep = (volatility: string) =>
+    `${routine(volatility)} CREATE TABLE parent (id integer PRIMARY KEY);
+     CREATE TABLE child (id integer PRIMARY KEY, pid integer REFERENCES parent ON DELETE CASCADE);
+     CREATE TABLE grandchild (cid integer DEFAULT f(1) REFERENCES child ON DELETE SET DEFAULT);
+     DELETE FROM parent;`;
+  assert.equal(last(deep("VOLATILE")).sideWrites, "every table");
+  assert.notEqual(last(deep("STABLE")).sideWrites, "every table");
+  // A cycle terminates.
+  assert.notEqual(
+    last(
+      `CREATE TABLE t (id integer PRIMARY KEY, up integer REFERENCES t ON DELETE CASCADE);
+       DELETE FROM t;`,
+    ).sideWrites,
+    "every table",
+  );
+});
+
+test("a built-in support function takes its volatility from the catalog", () => {
+  const sideWrites = (support: string) =>
+    (
+      flows(
+        `CREATE AGGREGATE g(integer) (SFUNC = ${support}, STYPE = integer);
+         CREATE TABLE t (a integer); SELECT g(a) FROM t;`,
+      ).at(-1) as DataFlow
+    ).sideWrites;
+  assert.deepEqual(sideWrites("int4pl"), []);
+});
+
+const foreignBase = `CREATE FOREIGN DATA WRAPPER w; CREATE SERVER s FOREIGN DATA WRAPPER w;
+CREATE FOREIGN TABLE ft (id integer NOT NULL, n integer CHECK (n > 0)) SERVER s;
+CREATE TABLE t (id integer, n integer);
+CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO t VALUES (1, 1); RETURN NEW; END $$;
+CREATE TRIGGER g AFTER INSERT ON ft FOR EACH ROW EXECUTE FUNCTION tf();
+CREATE TABLE p (id integer, n integer) PARTITION BY RANGE (id);
+CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10);
+CREATE FOREIGN TABLE p2 PARTITION OF p FOR VALUES FROM (10) TO (20) SERVER s;
+`;
+const foreignLast = (sql: string, count = 1) =>
+  flows(`${foreignBase}${sql}`).slice(-count) as readonly StatementFlow[];
+
+test("a read of a foreign table is opaque, also after a write to it (ADR 0073 Decision 9.3)", () => {
+  const [, read] = foreignLast(
+    "INSERT INTO ft VALUES (1, 2); INSERT INTO t SELECT id, n FROM ft WHERE n > 1;",
+    2,
+  ) as readonly [DataFlow, DataFlow];
+  assert.deepEqual(read.rows.shape, { _tag: "Opaque" });
+  assert.deepEqual(
+    read.assignments.map((item) => item.value._tag),
+    ["Opaque", "Opaque"],
+  );
+  assert.deepEqual(
+    read.rows.sources.map((item) => item.name),
+    ["ft"],
+  );
+  // Through a view, a CTE and a join.
+  for (const query of [
+    "CREATE VIEW v AS SELECT id, n FROM ft; INSERT INTO t SELECT id, n FROM v;",
+    "INSERT INTO t WITH c AS (SELECT id, n FROM ft) SELECT id, n FROM c;",
+    "INSERT INTO t SELECT ft.id, ft.n FROM ft JOIN t u ON u.id = ft.id;",
+    "INSERT INTO t SELECT id, n FROM ONLY ft;",
+  ]) {
+    const [flow] = foreignLast(query) as readonly [DataFlow];
+    assert.deepEqual(flow.rows.shape, { _tag: "Opaque" }, query);
+    assert.deepEqual(
+      flow.assignments.map((item) => item.value._tag),
+      ["Opaque", "Opaque"],
+      query,
+    );
+  }
+});
+
+test("a write on a foreign table has it as target and writes no local table (Decision 9.4)", () => {
+  const written = (sql: string) => foreignLast(sql)[0] as DataFlow;
+  for (const [sql, write] of [
+    ["UPDATE ft SET n = 1;", "update"],
+    ["DELETE FROM ft WHERE id = 1;", "delete"],
+    ["TRUNCATE ft;", "truncate"],
+  ] as const) {
+    const flow = written(sql);
+    assert.equal(flow.write, write);
+    assert.equal(flow.target?.name, "ft");
+    assert.equal(flow.mayAbort, true);
+    assert.deepEqual(flow.sideWrites, [], sql);
+  }
+  const insert = written("INSERT INTO ft VALUES (1, 2);");
+  assert.equal(insert.target?.name, "ft");
+  assert.equal(insert.mayAbort, true);
+  assert.deepEqual(
+    insert.assignments.map((item) => item.column),
+    ["id", "n"],
+  );
+});
+
+test("a local trigger on a foreign table is a side write, the foreign table itself is none", () => {
+  const insert = foreignLast("INSERT INTO ft VALUES (1, 2);")[0] as DataFlow;
+  assert.equal(insert.sideWrites, "every table");
+  assert.deepEqual(
+    insert.costs?.map((cost) => cost._tag),
+    ["TriggersFire"],
+  );
+  assert.deepEqual((foreignLast("INSERT INTO t VALUES (1, 2);")[0] as DataFlow).sideWrites, []);
+});
+
+test("a write routed to a foreign partition is a flow of that partition with no side write", () => {
+  const [local, foreign] = foreignLast(
+    "UPDATE p SET n = 5 WHERE id = 3;",
+    2,
+  ) as readonly DataFlow[];
+  assert.deepEqual([local!.target?.name, foreign!.target?.name], ["p1", "p2"]);
+  assert.deepEqual([local!.sideWrites, foreign!.sideWrites], [[], []]);
+  const routed = flows(`${foreignBase}INSERT INTO p VALUES (12, 1);`).slice(-2) as DataFlow[];
+  assert.deepEqual(
+    routed.map((flow) => flow.target?.name),
+    ["p1", "p2"],
+  );
+});
+
+test("dropping, recreating or changing a foreign table loses and converts no local data (Decision 9.5)", () => {
+  const steps = (sql: string) =>
+    (foreignLast(sql)[0] as { steps: readonly StructureStep[] }).steps.map((step) => step._tag);
+  for (const sql of [
+    "DROP FOREIGN TABLE ft;",
+    "DROP SERVER s CASCADE;",
+    "DROP FOREIGN DATA WRAPPER w CASCADE;",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN n TYPE bigint;",
+    "ALTER FOREIGN TABLE ft DROP COLUMN n;",
+  ]) {
+    assert.deepEqual(steps(sql), [], sql);
+  }
+  // The foreign partition is no loss when its parent goes; the local one is.
+  assert.deepEqual(steps("DROP TABLE p;"), ["TableDropped", "TableDropped"]);
+  assert.deepEqual(steps("DROP SCHEMA public CASCADE;"), [
+    "TableDropped",
+    "TableDropped",
+    "TableDropped",
+  ]);
+  assert.deepEqual(steps("ALTER TABLE p ALTER COLUMN n TYPE bigint;"), [
+    "ColumnConverted",
+    "ColumnConverted",
+  ]);
+});
+
+test("no loss or fit question for dropping, recreating or retyping a foreign table", () => {
+  const ask = (before: string, after: string) =>
+    Effect.runSync(prepareMigrationDecisions(model(before), model(after), dialect.typeChange))
+      .decisions;
+  const head = "CREATE FOREIGN DATA WRAPPER w; CREATE SERVER s FOREIGN DATA WRAPPER w;";
+  const table = (type: string, server = "s") =>
+    `CREATE FOREIGN TABLE ft (id integer, n ${type}) SERVER ${server};`;
+  const two = `${head} CREATE SERVER s2 FOREIGN DATA WRAPPER w;`;
+  assert.deepEqual(ask(`${head} ${table("integer")}`, head), []);
+  assert.deepEqual(ask(`${head} ${table("integer")}`, `${head} ${table("text")}`), []);
+  assert.deepEqual(ask(`${two} ${table("integer")}`, `${two} ${table("integer", "s2")}`), []);
+  assert.deepEqual(
+    ask(`${head} ${table("integer")}`, `${head} CREATE FOREIGN TABLE ft (id integer) SERVER s;`),
+    [],
+  );
+  // A local table still asks, also when it becomes foreign (Decision 9.6); the reverse asks nothing.
+  assert.notDeepEqual(ask("CREATE TABLE t (id integer);", ""), []);
+  const foreign = `${head} CREATE FOREIGN TABLE t (id integer) SERVER s;`;
+  assert.equal(ask(`${head} CREATE TABLE t (id integer);`, foreign).length, 1);
+  assert.deepEqual(ask(foreign, `${head} CREATE TABLE t (id integer);`), []);
 });

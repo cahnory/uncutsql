@@ -164,6 +164,12 @@ export const clusterOn = (
     : undefined;
 };
 
+/** `CLUSTER ON`: the table or materialized view with `name` as its clustering index. */
+export const clusteredOn = <T extends { readonly options?: DatabaseTable["options"] }>(
+  relation: T,
+  name: string,
+): T => ({ ...relation, options: { ...relation.options, [clusterOnOption]: name } });
+
 /** The checks of `ATExecReplicaIdentity` (`tablecmds.c`) for `USING INDEX`, in its order. */
 export const replicaIdentityIndex = (
   state: Structure,
@@ -218,6 +224,36 @@ export const inReplicaIdentity = (
   return tableIndexesOf(state, table).some(
     (item) => item.name === identity.index && item.keyColumns.includes(column),
   );
+};
+
+/**
+ * The replica identity PostgreSQL uses for `table`: `"full"` (every column), the columns of the
+ * identity index or of an immediate primary key, or `undefined` for none (`NOTHING`, or `DEFAULT`
+ * without a usable primary key), as `RelationGetReplicaIndex` and `relreplident` decide.
+ */
+export const replicaIdentityColumns = (
+  state: Structure,
+  table: DatabaseTable,
+): "full" | readonly string[] | undefined => {
+  const identity = table.options[replicaIdentityOption] as
+    | { readonly index?: string }
+    | string
+    | undefined;
+  if (identity === "full") {
+    return "full";
+  }
+  if (identity === "nothing") {
+    return undefined;
+  }
+  if (typeof identity === "object" && identity !== null) {
+    return tableIndexesOf(state, table).find((item) => item.name === identity.index)?.keyColumns;
+  }
+  // A deferrable primary key is not the default identity: `rd_pkindex` needs `indimmediate`.
+  const key = namedConstraints(table).find((item) => item.kind === "PrimaryKey");
+  if (key === undefined || key.constraint?.properties["deferrable"] === true) {
+    return undefined;
+  }
+  return tableIndexesOf(state, table).find((item) => item.name === key.name)?.keyColumns;
 };
 
 const withoutKey = (options: DatabaseTable["options"], key: string) =>

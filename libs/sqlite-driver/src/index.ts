@@ -15,6 +15,7 @@ import { lowercaseAscii } from "@uncutsql/core/utils";
 
 import { compactWithProfile } from "./compact.ts";
 import { labelled, library, SqliteExecutionError } from "./error.ts";
+import { readSchema, withoutShadows } from "./inspection.ts";
 import { invalidMigrationMessage } from "./migration-validation.ts";
 import { closeOnFailure, nodeSqliteProfile, openConnection } from "./profile.ts";
 import type { SqliteConnection, SqliteProfile } from "./profile.ts";
@@ -52,19 +53,31 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
     openConnection(profile, target, access).pipe(labelled(label));
   const close = (label: string) => (database: C) => native(label, () => database.close());
 
+  /**
+   * The objects of a schema without the internal ones and the shadow tables. Ordinary tables come
+   * before virtual tables (see `withoutShadows`).
+   */
   const listObjects = (database: C, schemaName: "main" | "temp") =>
-    native(`Inspect ${schemaName === "main" ? "" : "temporary "}schema`, () => {
-      const objects = database
-        .all(
-          `SELECT type, name, tbl_name, sql FROM ${schemaName}.sqlite_schema ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 WHEN 'index' THEN 2 ELSE 3 END, name`,
-        )
-        .map((row) => ({
-          name: String(row.name),
-          sql: row.sql,
-          tbl_name: row.tbl_name,
-          type: String(row.type),
-        }));
-      return objects.filter((object) => !profile.internalObjects(object, { historyName, objects }));
+    Effect.gen(function* () {
+      const label = `Inspect ${schemaName === "main" ? "" : "temporary "}schema`;
+      const objects = yield* native(label, () => {
+        // A virtual table is a table without a root page; they are kept in creation order.
+        const all = database
+          .all(
+            `SELECT type, name, tbl_name, sql, rootpage FROM ${schemaName}.sqlite_schema ORDER BY CASE type WHEN 'table' THEN iif(rootpage = 0, 1, 0) WHEN 'view' THEN 2 WHEN 'index' THEN 3 ELSE 4 END, iif(type = 'table' AND rootpage = 0, rowid, 0), name`,
+          )
+          .map((row) => ({
+            name: String(row.name),
+            sql: row.sql,
+            tbl_name: row.tbl_name,
+            type: String(row.type),
+            virtual: row.type === "table" && Number(row.rootpage) === 0,
+          }));
+        return all.filter(
+          (object) => !profile.internalObjects(object, { historyName, objects: all }),
+        );
+      });
+      return (yield* withoutShadows(database, dialect, schemaName, objects, label)).objects;
     });
 
   const inspectDatabase = (database: C) =>
@@ -90,18 +103,7 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
           new SqliteExecutionError({ message: "Migration left temporary schema objects behind" }),
         );
       }
-      const sql = objects.map((object) => String(object.sql)).join(";\n");
-      const ast = yield* dialect.parse(sql).pipe(
-        Effect.mapError(
-          (error) =>
-            new SqliteExecutionError({
-              message: `Unsupported live schema syntax: ${error.message}`,
-            }),
-        ),
-      );
-      return yield* dialect
-        .toDatabaseSchema(ast)
-        .pipe(Effect.mapError((error) => new SqliteExecutionError({ message: error.message })));
+      return yield* readSchema(dialect, objects);
     });
 
   const readHistory = (database: C, down: boolean, initialize = true) =>
@@ -243,7 +245,12 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
     Effect.gen(function* () {
       if (
         target === ":memory:" ||
-        [...desired.tables, ...(desired.views ?? []), ...(desired.triggers ?? [])].some(
+        [
+          ...desired.tables,
+          ...(desired.virtualTables ?? []),
+          ...(desired.views ?? []),
+          ...(desired.triggers ?? []),
+        ].some(
           (table) =>
             table.identity.catalog !== "main" ||
             table.identity.schema !== undefined ||
@@ -305,7 +312,10 @@ export const sqliteExecutor = <C extends SqliteConnection, Ast>(
                       );
                     }
                     const actual = yield* inspectDatabase(database);
-                    if (history.lastId === 0 && (actual.tables.length || actual.views?.length)) {
+                    if (
+                      history.lastId === 0 &&
+                      (actual.tables.length || actual.views?.length || actual.virtualTables?.length)
+                    ) {
                       return yield* Effect.fail(
                         new SqliteExecutionError({
                           message:

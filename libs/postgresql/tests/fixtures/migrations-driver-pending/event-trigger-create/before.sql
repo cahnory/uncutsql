@@ -1,0 +1,2 @@
+CREATE FUNCTION audit() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END';
+CREATE EVENT TRIGGER gone ON sql_drop EXECUTE FUNCTION audit();

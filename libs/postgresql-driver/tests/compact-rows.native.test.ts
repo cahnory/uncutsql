@@ -19,6 +19,7 @@ import { applyMigrations, executor } from "../src/index.ts";
 import { inspectDatabase } from "../src/inspect.ts";
 import { checkPrefix } from "../src/replay.ts";
 import { parseScript, splitScript } from "../src/script.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -111,8 +112,8 @@ const stateOf = (client: pg.Client) =>
     inTransaction(client, () =>
       Effect.all({
         data: readData(client, scope),
-        fingerprint: catalogFingerprint(client, scope),
-        model: inspectDatabase(client, scope),
+        fingerprint: catalogFingerprint(client, wholeObjects(scope)),
+        model: inspectDatabase(client, wholeObjects(scope)),
       }),
     ),
   );
@@ -172,21 +173,24 @@ native("a baseline holds the rows the migrations leave", async () => {
   });
 });
 
-native("point 1: the dialect parses INSERT … VALUES and not COPY", async () => {
-  assert.equal(await parses("INSERT INTO public.t (a) VALUES ('1'), (NULL);"), true);
-  assert.equal(await parses("INSERT INTO public.t DEFAULT VALUES;"), true);
-  assert.equal(await parses("COPY public.t (a) FROM stdin;"), false);
-  assert.equal(await accepted("COPY public.t (a) FROM stdin"), false);
-  await server.withDatabase(async (client) => {
-    // A table without columns holds rows, one `DEFAULT VALUES` statement each.
-    await run(
-      client,
-      "CREATE TABLE public.nothing ()",
-      "INSERT INTO public.nothing DEFAULT VALUES",
-    );
-    assert.equal(await value(client, "SELECT count(*)::int FROM public.nothing"), 1);
-  });
-});
+native(
+  "point 1: the dialect parses INSERT … VALUES and COPY, which the driver refuses",
+  async () => {
+    assert.equal(await parses("INSERT INTO public.t (a) VALUES ('1'), (NULL);"), true);
+    assert.equal(await parses("INSERT INTO public.t DEFAULT VALUES;"), true);
+    assert.equal(await parses("COPY public.t (a) FROM stdin;"), true);
+    assert.equal(await accepted("COPY public.t (a) FROM stdin"), false);
+    await server.withDatabase(async (client) => {
+      // A table without columns holds rows, one `DEFAULT VALUES` statement each.
+      await run(
+        client,
+        "CREATE TABLE public.nothing ()",
+        "INSERT INTO public.nothing DEFAULT VALUES",
+      );
+      assert.equal(await value(client, "SELECT count(*)::int FROM public.nothing"), 1);
+    });
+  },
+);
 
 /** Column type, as written in the cast, and the source expressions of its values. */
 const literalCases: readonly (readonly [string, readonly string[]])[] = [

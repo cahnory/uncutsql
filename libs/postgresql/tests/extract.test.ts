@@ -155,7 +155,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
       {
         name: "i",
         schema: "public",
-        text: "CREATE UNIQUE INDEX i ON public.t USING rum (a)",
+        text: "CREATE UNIQUE INDEX i ON public.t USING gin (a ASC DESC)",
       },
     ],
     triggers: [{ name: "g", schema: "public", table: "t", text: "CREATE TRIGGER g" }],
@@ -184,7 +184,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
   for (const line of [
     "unsupported view definition public.v (regclass is not supported except as the cast of a string literal)",
     'unsupported check constraint public.bad_check.k (Expected a CHECK constraint without DEFERRABLE at 1:17, found "DEFERRABLE")',
-    "unsupported index definition public.i (index access method rum is not supported)",
+    'unsupported index definition public.i (Expected ")" at 1:52, found "DESC)")',
     "unsupported generated column expression public.bad_generated.b (no definition was read)",
     "unsupported function argument default public.f (2 defaults were read for 1 arguments)",
   ]) {
@@ -283,7 +283,7 @@ test("schemaParts writes the parts of ADR 0031 Decision 5 in load order", () => 
           "COMMENT serial",
           "CreateIndex",
           "COMMENT index",
-          "AlterSequence",
+          "AlterSequenceOptions",
           "CreateTrigger",
           "COMMENT table trigger",
         ],
@@ -472,4 +472,31 @@ test("restoreDefinitions restores domain defaults and CHECK texts and collation 
   assert.match(text, /CREATE DOMAIN public.d AS INTEGER DEFAULT 1/);
   const { refusals } = restore(sql, {});
   assert.equal(refusals.length, 5);
+});
+
+test("the indexes of a materialized view are restored and written after the view (ADR 0061 Decision 5.2)", () => {
+  const sql = `CREATE TABLE t (a integer, b text);
+    CREATE MATERIALIZED VIEW m AS SELECT a, b FROM t;
+    CREATE UNIQUE INDEX m_a ON m (a);
+    CREATE INDEX m_b ON m (lower(b) DESC) WHERE a > 0;
+    COMMENT ON INDEX m_a IS 'Unique';
+    ALTER MATERIALIZED VIEW m CLUSTER ON m_a`;
+  const text = written(sql, {
+    indexes: [
+      {
+        name: "m_a",
+        schema: "public",
+        text: "CREATE UNIQUE INDEX m_a ON public.m USING btree (a)",
+      },
+      {
+        name: "m_b",
+        schema: "public",
+        text: "CREATE INDEX m_b ON public.m USING btree (lower(b) DESC) WHERE (a > 0)",
+      },
+    ],
+    views: [{ name: "m", schema: "public", text: " SELECT a,\n    b\n   FROM public.t;" }],
+  });
+  assert.ok(text.indexOf("CREATE MATERIALIZED VIEW") < text.indexOf("CREATE UNIQUE INDEX m_a"));
+  assert.ok(text.indexOf("CREATE UNIQUE INDEX m_a") < text.indexOf("CLUSTER ON m_a"));
+  assert.match(text, /CREATE INDEX m_b ON public\.m \(lower\(b\) DESC\) WHERE a > 0/i);
 });

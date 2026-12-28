@@ -1,5 +1,32 @@
 # @uncutsql/mariadb
 
+## 0.7.10
+
+### Patch Changes
+
+- Updated dependencies [2dc007d]
+- Updated dependencies [2dc007d]
+  - @uncutsql/mysql@0.10.1
+  - @uncutsql/core@0.21.0
+
+## 0.7.9
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+  - @uncutsql/mysql@0.10.0
+  - @uncutsql/core@0.20.0
+
+## 0.7.8
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+- Updated dependencies [5311ad9]
+  - @uncutsql/mysql@0.9.0
+  - @uncutsql/core@0.19.0
+
 ## 0.7.7
 
 ### Patch Changes

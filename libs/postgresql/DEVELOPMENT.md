@@ -285,8 +285,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `DatabaseIndex.options`, compared by `ViewChanged`); the model writes
       `options: { "postgresql:materialized": true }` and nothing for `IF NOT EXISTS` or the DATA
       clause, and `viewSyntax` refuses any other key or value. `IF NOT EXISTS` over a different
-      relation is `IgnoredIfNotExists`. `CREATE INDEX` on a materialized view is the
-      `UnsupportedMaterializedViewIndex` diagnostic, before `UndeclaredTable`. SQLite, MySQL,
+      relation is `IgnoredIfNotExists`. `CREATE INDEX` on a materialized view is modelled
+      as one on a table (PGO-05-2, below). SQLite, MySQL,
       MariaDB and DuckDB refuse any view option by name in `fromDatabaseSchema` and lowering.
       The Outline lists a materialized view as a view.
 - [x] 10e. Materialized views, migrations and drift (PGA-08-10, ADR 0020 Decision 6): the
@@ -296,8 +296,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `MaterializedViewComputed` warning, worded "is recreated … recomputed by the new query"
       when a materialized view of that name was dropped first, "is created … computed by its
       query" otherwise. `canonicalDatabaseSchema` keeps `postgresql:materialized`; the driver
-      reads relkind `m` as that view and refuses an index on it as `index on materialized view
-    s.v.i`. Pair case: `migrations/materialized-views`.
+      reads relkind `m` as that view and no longer refuses an index on it (PGO-05-6). Pair case: `migrations/materialized-views`.
 - [x] 12. Out-of-line constraints (PGA-03-1, ADR 0019 Decision 3): `alterTable` reads
       `ALTER TABLE [ONLY] [schema.]t ADD [CONSTRAINT n] table_constraint` into `AlterTable`
       (`only?`, `schema?`, `table`, `action: AddConstraint`), reusing the table-constraint codec.
@@ -321,8 +320,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       first occurrence of the tag closes, an unterminated quote is a committed error at its opening). Elsewhere `$`
       stays rejected: "dollar-quoted strings outside function bodies are not supported yet". Rejected by name
       ("… is not supported yet"): other languages, pseudo and polymorphic types (row and user type names are item 20),
-      `WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM`, other `SET` parameters, `SET … FROM CURRENT`,
-      `SET search_path = DEFAULT`, `BEGIN ATOMIC` bodies (`RETURN` bodies and `VARIADIC` since PGE-03-5), `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
+      `SET parameter = DEFAULT` (`WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM` and `SET` of any parameter since PGO-06-1), `BEGIN ATOMIC` bodies (`RETURN` bodies and `VARIADIC` since PGE-03-5), `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
       `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` maps it since PGA-06-4 (item 14). Tests: `tests/create-function.test.ts`.
 - [x] 14. Function model (PGA-06-4, ADR 0023 Decisions 1, 3 and 4): `src/model/functions.ts` maps each
       `CreateFunction` to a `DatabaseFunction` in `toDatabaseSchema` and back in `fromDatabaseSchema`.
@@ -335,18 +333,16 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       several give `record`, and an explicit result that differs is `InvalidFunctionResult`), `body`, and,
       only off PostgreSQL's defaults, `volatility`, `strict`, `security`, `parallel`, `cost` and `rows` (canonical
       decimal strings via `canonicalDecimal`: `100.0` and `1e2` are `100`; `COST`/`ROWS` 0 is `InvalidFunctionOptions`),
-      `configuration: { search_path: names }` (identifiers folded, strings and quoted names kept, `''` is one empty name).
+      `set: { name: text }` (PGO-06-1: any parameter; the `proconfig` text, so `search_path` is `a, "B"`).
       The body is the string constant's value (`bodyValue`): dollar text verbatim, `'…'` undoubled, `E'…'` decoded
-      by the string codec (an invalid `E'…'` is `InvalidFunctionBody`). Diagnostics: `DuplicateFunction` (same key; not an
-      `OR REPLACE` whose model equals the first), `InvalidFunctionReplacement` (see below), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
+      by the string codec (an invalid `E'…'` is `InvalidFunctionBody`). Diagnostics: `DuplicateFunction` (a plain `CREATE` of an existing key), `InvalidFunctionReplacement` (see below), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
       (`OUT` with a default, an input after a default without one), `InvalidFunctionResult`, `InvalidFunctionOptions`,
       `InvalidFunctionBody`. Argument defaults are stored as written; calls are not resolved (PGA-06-5).
-      Replay rule ([ADR 0023](../../docs/adr/0023-postgresql-functions.md) Decision 3): in a document with a
-      `BEGIN … COMMIT` envelope (`transactionEnvelopes`), a different `OR REPLACE` replaces the function when
+      Replay rule ([ADR 0023](../../docs/adr/0023-postgresql-functions.md) Decision 3, amended by
+      ADR 0061 Decision 2.4): `OR REPLACE` replaces the function in every document when
       `replaceableInPlace` (`src/model/functions.ts`, shared with lowering) holds, and gives
-      `InvalidFunctionReplacement` otherwise (result, input names or a lost default; the message says to
-      `DROP FUNCTION` first). A plain `CREATE` of an existing key stays `DuplicateFunction`; documents without an
-      envelope (schema files) keep the rule above.
+      `InvalidFunctionReplacement` otherwise (result, routine kind, input names or a lost default; the message
+      says to `DROP FUNCTION` first). A plain `CREATE` of an existing key is `DuplicateFunction`.
       `fromDatabaseSchema` writes `CREATE FUNCTION s.f(args) RETURNS … LANGUAGE …`, then volatility, `PARALLEL`,
       `STRICT`, `SECURITY DEFINER`, `COST`, `ROWS`, `SET search_path TO …`, then `AS $tag$body$tag$`, after
       sequences and before tables, each function after the functions its argument defaults call (any overload of the
@@ -384,7 +380,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       NULL column with rows, hence the `DROP NOT NULL` release. A primary-key column cannot drop
       NOT NULL; such a generated key column still fails at apply. `UnsupportedFunction` now
       reports only JSON-restored functions outside Decision 3 (another language, a type outside
-      the subset, a configuration other than `search_path`). `canonicalDatabaseSchema` reduces
+      the subset, a parameter PostgreSQL does not accept in `set`). `canonicalDatabaseSchema` reduces
       argument defaults to `default: true` and keeps bodies exactly. Tests:
       `tests/function-migrations.test.ts`; pair cases `function-replace` (P16, in place, seeded)
       and `function-recreate` (P9, bigint result, NOT NULL stored generated column); native
@@ -562,7 +558,7 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
 
 ## Triggers
 
-`model/triggers.ts` (ADR 0027 Decisions 2 and 3).
+`model/triggers.ts` (ADR 0027 Decisions 2 and 3). A `CREATE CONSTRAINT TRIGGER` must be written `FOR EACH ROW`: `FOR ROW` and `FOR EACH STATEMENT` are parse errors, as in PostgreSQL's grammar (PGO-13-2).
 
 - Model: `identity: { schema: target.schema, name }`, `scope: "target"` and `target`. `definition`
   keys, omitting PostgreSQL's defaults:
@@ -571,18 +567,33 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   - `columns`: the `UPDATE OF` columns, as written;
   - `level`: `row`; omitted for `statement`;
   - `when`: the expression, with `OLD.c` and `NEW.c` as column references qualified `old` or `new`
-    and calls qualified as everywhere;
+    and calls qualified as everywhere. `OLD.*` and `NEW.*` are `WholeRowReference` nodes (table
+    `old` or `new`; they parse as operands only there and in arguments), and a bare `OLD` or `NEW`
+    is a column reference without qualifier that the model reads as the whole row, as PostgreSQL
+    does; a whole-row reference follows the rules of column references (no `OLD` in an `INSERT`
+    trigger, no `NEW` in a `DELETE` one, none in a statement trigger, and no `NEW` in a `BEFORE`
+    trigger of a table with a generated column). Renames leave them as they are;
   - `oldTable`, `newTable`: the transition table names;
   - `function`: `{ schema, name }`; `pg_catalog` for a built-in;
   - `arguments`: the stored texts (an integer up to 2147483647 is reprinted, so `0042` is `'42'`);
-  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true }`;
+  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true,
+    from?: { schema, name } }`; `from` is the resolved `FROM referenced_table`. The trigger depends
+    on that relation: dropping it drops the trigger and its comment, with or without `CASCADE`
+    (PostgreSQL 18.7, checked natively, where the roadmap expected a `DependentObject` refusal), and
+    renames and moves of the table or view follow;
+  - `postgresql:dependsOn`: the sorted extension names of `ALTER TRIGGER … DEPENDS ON EXTENSION`
+    (the extension must be declared, `plpgsql` included; `NO DEPENDS` removes it). `DROP EXTENSION`
+    drops the trigger, `CREATE OR REPLACE` drops the dependency, and a partition clone does not
+    inherit it (each trigger has its own);
   - `enabled`: `disabled`, `replica` or `always`; omitted when enabled in `origin` mode. It is written by
     `ALTER TABLE … ENABLE | DISABLE TRIGGER` after the triggers, not by `CREATE TRIGGER` (see
     [Trigger states](#trigger-states-adr-0056-decision-84-pgt-04)).
 - Diagnostics are reported on the target (`column` for column problems): `UndeclaredTable`,
   `ExternalTriggerTarget`, `UndeclaredColumn`, `InvalidTrigger` (PostgreSQL's creation rules, also
   a `NEW` generated column in a `BEFORE` trigger's `WHEN`, and `WHEN` references other than
-  `OLD.c`/`NEW.c`), `DuplicateTrigger` (an identical `OR REPLACE` is accepted),
+  `OLD.c`/`NEW.c`/whole rows), `DuplicateTrigger` (42710, PostgreSQL's texts: a plain `CREATE` or a
+  rename over an existing name, `OR REPLACE` of a constraint trigger or of a partition clone),
+  `UndeclaredTrigger` (42704) and `IncompatibleChange` (0A000, the rename of a clone),
   `DuplicateConstraintName` (a constraint trigger named like a declared or derived constraint),
   `NameTooLong`, `UnsupportedSequenceFunction` and the function diagnostics below. `UPDATE OF`
   columns of a view are checked only when every output name is stated (a label, a column reference
@@ -597,23 +608,46 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   `SetReturningFunctionCall`, and `InvalidTrigger` for aggregates.
 - `functionDependents` adds `{ kind: "trigger", identity: target, trigger: name }` for the executed
   function and the `WHEN` calls.
+- `CREATE OR REPLACE TRIGGER` replaces in every document, a different definition included (the
+  schema-file `DuplicateTrigger` rule is gone): it resets the state to `origin`, keeps the comment,
+  drops the extension dependency and gives a partitioned parent new clones. `ALTER TRIGGER … RENAME
+  TO` re-keys the trigger, its clones and its comments; a rename to its own name changes nothing;
+  a missing trigger is refused before a collision. `DROP TRIGGER [IF EXISTS] … [CASCADE |
+  RESTRICT]` drops one trigger; `IF EXISTS` skips a missing trigger and a missing relation.
+  Replay of a constraint trigger keeps the constraint name slot as the trigger's name: PostgreSQL
+  leaves the `pg_constraint` row under the old name when the trigger is renamed, which the model does
+  not track (known limit; only a later constraint of that old name would differ).
 - `fromDatabaseSchema` writes triggers, then their states, last, ordered by target (tables, then views, in model order)
-  and name bytes, in `pg_get_triggerdef`'s shape. A built-in function is unqualified, or
+  and name bytes, in `pg_get_triggerdef`'s shape, with `FROM` and the deferral; the
+  `ALTER TRIGGER … DEPENDS ON EXTENSION` statements follow the triggers (clones included). A built-in function is unqualified, or
   `pg_catalog.f` when `public` declares or declares externally an `f`.
 - `applyRenames` renames targets, `UPDATE OF` columns and `OLD.`/`NEW.` columns.
-- `canonicalDatabaseSchema` keeps triggers, sorted by `triggerKey`, with `when` reduced to `true`.
+- `canonicalDatabaseSchema` keeps triggers, sorted by `triggerKey`, with `when` reduced to `true`
+  and the keys above (`constraint.from` follows table renames).
 - Migrations (ADR 0027 Decision 4). Phase 2c, after 2b and before 3, drops: removed triggers;
   changed ones unless equal modulo the table and column renames; kept ones that name in `UPDATE OF`
   or `WHEN` a column phase 9 retypes or phase 9 or 6a drops; kept ones whose executed or `WHEN`
   function phase 7c or 9b drops; kept ones on a view phase 3 drops; and those of tables phase 7
   drops. Phase 12a, after 12 and before 12b, creates the added and changed triggers and the dropped
   ones the after model keeps, by target in model order, then name. Down migrations use the same
-  rules on the reversed models. Functions replaced in place and table rewrites keep other triggers,
+  rules on the reversed models. A trigger is also dropped before the table or view of its `FROM`
+  is dropped. A renamed trigger is a drop and a create; `DEPENDS ON EXTENSION` is written after the
+  create (phase 12a). Functions replaced in place and table rewrites keep other triggers,
   and `FunctionDependentsRebuilt` never names a trigger.
 - Lowering gives `UnsupportedTrigger` only for a JSON-restored trigger with an unknown definition
   key, a wrongly shaped value or an identity without `scope: "target"`.
-- Tests: `tests/triggers.test.ts`, `tests/trigger-migrations.test.ts`,
-  `tests/fixtures/trigger-cases.ts` (also run natively), `tests/native.test.ts` and
+- Breaking changes (PGO-08-1): the schema-file `DuplicateTrigger` rule for `OR REPLACE` is gone and
+  its message is PostgreSQL's (`trigger "x" for relation "t" already exists`); `CreateTrigger`
+  gains `from`, `DropTrigger` gains `ifExists` and `cascade`, `Statement` gains `AlterTrigger`
+  (`AlterTriggerRename`, `AlterTriggerDependsOn`), and `WholeRowReference` is read as an operand
+  for `OLD.*` and `NEW.*`; the model gains `constraint.from` and `postgresql:dependsOn`; the
+  "not supported yet" messages for `FROM`, `INITIALLY` before `DEFERRABLE`, whole-row `OLD`/`NEW`,
+  `ALTER TRIGGER` and exponent arguments are gone; the same deferral clause twice is accepted, as
+  PostgreSQL accepts it, for constraints too. The driver does not read `tgconstrrelid` or the
+  extension dependency yet.
+- Tests: `tests/triggers.test.ts`, `tests/trigger-statements.test.ts`,
+  `tests/trigger-migrations.test.ts`, `tests/native/triggers.ts`, the `trigger-constraint-from` and
+  `trigger-depends-on-extension` migration fixtures, `tests/fixtures/trigger-cases.ts` (also run natively), `tests/native.test.ts` and
   `tests/fixtures/schema/valid-triggers/`, which the native migration corpus includes and the
   driver's native file applies and introspects.
 
@@ -625,21 +659,22 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
 migrations write them ([Migrations](#comment-migrations)). Target names are reported by the
 [language service](#language-service).
 
-- Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `INDEX`, `TYPE`,
-  `EXTENSION`, `COLUMN [schema.]relation.column`, `CONSTRAINT name ON [schema.]table`,
-  `TRIGGER name ON [schema.]relation` and `FUNCTION [schema.]name ([[IN | INOUT | VARIADIC]
-  [argname] argtype [, …]])`. Argument types are read as in `CREATE FUNCTION` and written in
-  canonical spelling.
+- Targets (PGO-12-5, ADR 0061 Decisions 14.1 and 15): every kind of PostgreSQL's `CommentStmt`
+  is a typed `CommentTarget` that encodes canonically (`PROCEDURAL LANGUAGE` is `LANGUAGE`).
+  `FUNCTION`, `PROCEDURE` and `ROUTINE` read `[schema.]name [(args)]` and `AGGREGATE` a
+  signature, both with `routineReferenceCodec` of `ALTER` and `DROP` (modes, names, `OUT`, `*`,
+  `ORDER BY`); `CONSTRAINT name ON DOMAIN d` is `DOMAIN CONSTRAINT`; `OPERATOR` has `left` and
+  `right` types, absent for `NONE`; `LARGE OBJECT` keeps its number as text. Argument types are
+  written in canonical spelling.
 - Strings: `'…'`, `E'…'`, `$$…$$` and `$tag$…$tag$` (`commentString` in `codecs/lexical.ts`),
   decoded to their text and always written as a standard string. Adjacent strings and `U&'…'`
   are rejected by the lexer.
 - `IS NULL` gives a `CommentOn` without `text`.
 - Rejected by name ("… is not supported yet", at the offending token): `IS ''` ("write IS NULL to
-  remove a comment"), `FUNCTION`
-  without parentheses ("write the argument types"), `OUT` and `IN OUT` signature arguments,
-  `CONSTRAINT … ON DOMAIN`, a database-qualified column, and every other kind (`rejectedKinds`:
-  `PROCEDURE`, `ROUTINE`, `AGGREGATE`, `DATABASE`, `ROLE`, `TABLESPACE`, `DOMAIN` and the rest).
-- Tests: `tests/comment-syntax.test.ts`.
+  remove a comment") and a database-qualified column. An operator with one type is PostgreSQL's
+  "missing argument" error.
+- Tests: `tests/comment-syntax.test.ts`, `tests/comment-kinds.test.ts` (replay and write-back),
+  native `tests/native/comment-kinds.ts` (`pg_description` and refusals).
 
 ### Model
 
@@ -651,7 +686,35 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
   whose output names the declaration does not state accepts any column.
 - Constraints resolve by `namedConstraints` (`migration/names.ts`): written or derived names.
   Function signatures go through `functionModel`, without argument names and modes.
-- Diagnostics, at the target (`table`, and `column` for `COLUMN`): `UndeclaredTable`,
+- Routines (PGO-12-5): comments of every routine kind go in the routine's `comment` (slot `function`),
+  found by `resolveRoutine`, as `DROP` does: a name without arguments must be unique
+  (`AmbiguousFunctionCall`, 42725); `PROCEDURE` of a function, `FUNCTION` of a procedure and
+  `AGGREGATE` of a function are `WrongObjectKind` (42809); `FUNCTION` and `ROUTINE` find an aggregate,
+  as PostgreSQL does (checked natively, `tests/native/comment-kinds.ts`).
+- Objects that carry their own comment: event triggers, rules, policies, statistics, domains and
+  collations hold `comment` on their map entry (`attachComment` in `database.ts`), so it follows renames,
+  moves and `CREATE OR REPLACE RULE`, and goes with a dropped object. A rule replaced keeps its comment.
+  **Decision (planner):** the comment of a domain constraint is a `comment` field on its entry in
+  the domain's `postgresql:checks` or `postgresql:notNull` definition, absent when none; core never
+  reads it and a change is a `DomainChanged`, because core does not know domain constraints (table
+  constraints keep their comment on the constraint). `RENAME CONSTRAINT` keeps it.
+- The catalog kinds (PGC-09-3, ADR 0073 Decision 2.7) hold `comment` on their entry like the kinds above
+  (`attachComment`; `CommentState` carries their replay maps): `ACCESS METHOD`, `CAST`, `CONVERSION`,
+  `FOREIGN DATA WRAPPER`, `LANGUAGE` (and `PROCEDURAL LANGUAGE`), `OPERATOR`, `OPERATOR FAMILY` and
+  `CLASS` (resolved `USING method`; a class's comment is on the class inside its family), `SERVER`, the four
+  `TEXT SEARCH` kinds and `TRANSFORM`, with `PUBLICATION` and `SUBSCRIPTION`. `FOREIGN TABLE` is a
+  table: its comment keeps the `table` slot, and `TABLE` of a foreign table or `FOREIGN TABLE` of a table
+  is `InvalidCommentTarget` (`… is a foreign table, not a table`; PostgreSQL 42809). A missing object is the
+  `Undeclared<Kind>` code of ADR 0073 Decision 14.2 with PostgreSQL's message, and "… is declared later";
+  a language, access method, cast, operator, class, family, text search object or wrapper of a declared
+  catalog extension (`LANGUAGE plpgsql` included) is `ExtensionObjectComment`; a built-in one (languages
+  `sql`, `c`, `internal`, the index methods and `heap`, `pg_catalog` objects) is `InvalidCommentTarget`
+  (`<label> is built in, which no schema file declares`; a known limit: PostgreSQL accepts), and an object in
+  an unmanaged schema `ExternalObjectComment`. `COMMENT ON OPERATOR … (int, NONE)` is a syntax error, as in
+  PostgreSQL. Comments on `DATABASE`, `ROLE` and `TABLESPACE` are modelled in the cluster state (`model/cluster-annotations.ts`; a missing name is `UndeclaredDatabase`, `UndeclaredRole` or `UndeclaredTablespace`), and `LARGE OBJECT` is `OpaqueStatement`.
+- Diagnostics, at the target (`table`, and `column` for `COLUMN`): `UndeclaredEventTrigger`,
+  `UndeclaredRule`, `UndeclaredPolicy`, `UndeclaredStatistics`, `UndeclaredCollation` and
+  `UndeclaredConstraint` for the new kinds, with PostgreSQL's wording; `UndeclaredTable`,
   `UndeclaredColumn`, `UndeclaredFunction`, `UndeclaredType`, `UndeclaredNamespace`,
   `UndeclaredExtension` and `UndeclaredCommentTarget` (index, sequence, constraint, trigger), with
   "… is declared later" when a later statement declares the object;
@@ -660,7 +723,13 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
   constraint, constraint trigger as `CONSTRAINT`, derived name shared by several constraints,
   primary key or unique index, identity sequence, built-in type).
 - Statements apply in order: a later text replaces the earlier one, and `IS NULL` removes it.
-- `fromDatabaseSchema` writes each comment after the declaration of its object, `public`'s first;
+- `fromDatabaseSchema` writes the comments of rules, policies, statistics, event triggers, domains,
+  collations, domain constraints and the catalog kinds (`objectComments`, which also lists operator
+  families with their classes, wrappers and servers) after the last of those objects, a foreign table's
+  with `FOREIGN TABLE` (`tableComments`; its columns stay `COLUMN`), and a
+  procedure's or aggregate's with `PROCEDURE` or `AGGREGATE`; `generate` writes them too
+  ("Comment migrations").
+  It writes each other comment after the declaration of its object, `public`'s first;
   a serial sequence's follows its table's comments. A comment on a constraint that has no
   commentable name (`NOT NULL`, `Default`) fails with `EncodeError`.
 - Default comments: `standard public schema` on `public`, and the catalog `comment` on an
@@ -687,6 +756,29 @@ unchanged, with no dialect tag ([ADR 0029, Decision 5](../../docs/adr/0029-postg
 Phase 12c (ADR 0029 Decision 3; `migration/comments.ts`), after 12b and before `DROP SCHEMA`,
 writes at most one `COMMENT ON` per object: namespaces, extensions, enums, sequences, functions,
 then each table (itself, columns, constraints, indexes), each view (itself, columns) and triggers.
+PGO-12-6 adds collations, domains and their constraints (after the functions), then rules,
+policies, statistics and event triggers. PGC-09-3 adds languages, transforms, access methods,
+publications, subscriptions, conversions, operators, casts, text search objects, wrappers and servers, then
+operator families with their classes (last); a foreign table's comment is `FOREIGN TABLE`. A function target is `PROCEDURE` for a procedure
+and `AGGREGATE name(signature)` for an aggregate (`functionComments`).
+
+- The new kinds follow the same rule: `SetComment` (rules, policies, statistics, event triggers) and
+  the comment of a domain, a collation or a domain constraint that an `AlterDomain`,
+  `RenameDomain`, `AlterCollation` or `RenameCollation` procedure changes write the after text or
+  `IS NULL`. `CommentPhase.written` lists the statements that create objects (`CreateCollation`,
+  `CreateDomain`, `AlterDomain … ADD CONSTRAINT`, `CreateRule` without `OR REPLACE`, `CreatePolicy`,
+  `CreateStatistics`, `CreateEventTrigger`, and the create statements of the catalog kinds: a recreated
+  operator or cast gets its comment again): those objects get their comment again, never `IS NULL`.
+  `CREATE OR REPLACE RULE`, `ALTER POLICY` and `ALTER STATISTICS` keep the comment.
+- **Changed.** A domain or collation whose only change is its comment is no longer refused
+  (`UnsupportedTypeChange` / `UnsupportedCollationChange`), and `MigrationDiagnosticCode` loses
+  `UnsupportedComment` again (PGO-12-1's interim refusal for rules, policies and event triggers).
+- Tests: `tests/comment-migrations.test.ts`; fixtures `migrations-driver-pending/comments-objects-add`,
+  `-change`, `-recreate` and `comments-catalog-objects` (the catalog kinds: add, change, remove, recreate) run
+  natively up and down. Core's `diffComments` now compares the comments of wrappers and servers. The native catalog snapshot gains `comments`
+  (`pg_description` of every object that is not pinned, by `pg_describe_object`).
+
+**Driver scope (decided 2026-12-18, planner, PGO-12-7 rescope).** In this roadmap the driver (`@uncutsql/postgresql-driver`) gains extended statistics and their comments (PGO-12-7-b). It does not gain readers for rules, policies, row-level security, aggregates or event triggers. No milestone of the PostgreSQL schema objects roadmap plans their driver introspection: PGO-05 and PGO-06 did for their kinds, PGO-07 to PGO-10 did not. PGO-12's acceptance is the coverage report. The facts: `inspect` refuses every rule and policy (`unsupported(...)`), row-level security (`unsupported("row-level security")`) and event-trigger functions (`unsupported("event_trigger function")`), and it has no reader for aggregates. The fixtures `comments-objects-add`, `-change` and `-recreate` create an aggregate, an event trigger, a rule, a policy with row-level security and a statistic. So they stay in `migrations-driver-pending`, applied natively up and down by this package, as `rule-*` and `policy-*` already are, until a later driver task reads those kinds. The driver allowlist still accepts `COMMENT ON` of every kind `generate` writes (PGO-12-8); a database that holds those objects is refused by `inspect`, as before. Statistics owner: the driver did not read ownership into the model, and its canonical form dropped `postgresql:owner` from statistics. Ended by PGP-08-2: the model and the driver keep the owner. The fingerprint's statistics entry carries `role`, the owner by name, absent for the running role, as for schemas, sequences and functions. So an `ALTER STATISTICS … OWNER TO` change is drift seen by the fingerprint and the model.
 
 - Created objects with a comment get `IS '…'`: those of create procedures, added columns and
   indexes, and added or changed constraints.
@@ -703,6 +795,20 @@ then each table (itself, columns, constraints, indexes), each view (itself, colu
   neither across the renames.
 - A view that phase 12 creates never gets `IS NULL`: its commented column may be gone.
 - Tests: `tests/comment-migrations.test.ts`, `tests/native.test.ts`.
+
+## Security labels
+
+`SECURITY LABEL [FOR provider] ON kind target IS 'label' | NULL` (ADR 0073 Decision 13, PGC-09-4). Diff and generate (PGC-09-7) are below; the driver is in `libs/postgresql-driver/DEVELOPMENT.md`.
+
+- **Codec** (`codecs/security-label.ts`). `SecurityLabel { provider?, target, label? }`; `label` is absent for `IS NULL`. The target is a `CommentTarget` read by the codecs of `codecs/comment.ts` (`commentTargetCodecs`), limited to the kinds of PostgreSQL 18's `SecLabelStmt`; `PROCEDURAL LANGUAGE` is written `LANGUAGE`. The provider is a non-reserved word or a string and is always written as a string. An empty label is a label: PostgreSQL's `SetSecurityLabel` deletes only for `NULL`.
+- **Replay** (`model/security-labels.ts`, `model/label-slots.ts`). A target resolves with `resolveComment`, with its codes and messages that start `SECURITY LABEL ON <kind> <target>:`; a domain may be written `ON TYPE`. Labels on roles, databases and tablespaces resolve the same way (`UndeclaredRole`, `UndeclaredDatabase`, `UndeclaredTablespace`), and a large object is `OpaqueStatement`. The label is not checked and a label without `FOR` has no provider (Decision 13.2).
+- **Decision 13.5.** A target that resolves to an object a declared extension provides (type, function, language) is accepted instead of refused with `ExtensionObjectComment`. It is held under `["provided", extension, kind, key]`, goes with `DROP EXTENSION` and follows `ALTER EXTENSION … SET SCHEMA`. A provided function written without an argument list takes the arguments of the catalog entry; it is written back as `ROUTINE`.
+- **Held in the comment map.** A label is an entry of the replay's `comments` map under `["securityLabel", provider | null, ...slot]`, so `moveComments`, snapshots and rollbacks cover it. `forgetSlot` and `moveSlot` replace a bare `comments.delete` or re-key wherever a slot is dropped or moved. The objects that hold their own comment (domains, event triggers, languages, publications, subscriptions) are checked after each statement (`pruneLabels`), and their renames call `moveSlot`.
+- **Folding.** `foldSecurityLabels` sets `DatabaseSchema.securityLabels` from the map, sorted by `securityLabelKey`: enums `enum`, other types `type`, domains `domain`, aggregates and procedures `function`, materialized views `view`, foreign tables `table`, schemas `namespace`, columns of views `viewColumn`. A model without labels has no key.
+- **Write-back.** `fromDatabaseSchema` writes the labels last, after every object, comment and member; replay of the output gives the same model.
+- **Generate** (`migration/security-labels.ts`, phase 12d, PGC-09-7). `SetSecurityLabel` lowers to `SecurityLabelOn`, written after the comments of phase 12c and before `DROP SCHEMA` (Decision 2.5). The kind follows the target as `fromDatabaseSchema` writes it (`securityLabelTarget`). A label is written when it is new or changed; when its object is created or dropped and created again (`commentSlots`: tables, columns, views, functions, domains, enums, types, schemas, languages…), since PostgreSQL drops it with the object; and when a created extension provides its object, an extension that is recreated included. A removed label of a kept object is `IS NULL`; a label that goes with its dropped object, or with a dropped or recreated extension, writes nothing. The down migration is the mirror. A schema without labels generates the same script as before. `UnsupportedSecurityLabel` is gone from PostgreSQL's `MigrationDiagnosticCode`.
+- **Tests.** `tests/security-label-migrations.test.ts` (ordering, recreates, `IS NULL`, down, extensions) and the fixtures of `tests/fixtures/migrations-reparse-only/`: replay of before + up gives the after model and after + down the before model. They are not applied natively: no provider ships with PostgreSQL 18.7 (Decision 13.3), and `tests/native/migrations.ts` and the driver tests read only `fixtures/migrations/` and `fixtures/migrations-driver-pending/`.
+- **Limits.** No provider ships with PostgreSQL, so no native test applies a label; the coverage setups run natively alone. A label on a built-in object is refused as a comment is. A provided aggregate is written as `ROUTINE`. A label follows the renames of the diff (core pairs it across them): a renamed object keeps an unchanged label, and a removed label is written `IS NULL` on the new name.
 
 ## Concurrent index steps
 
@@ -843,6 +949,9 @@ statements, giving what the document declares and needs for `orderSchemaDocument
   names and are read from their fields.
 - A `CREATE TYPE … AS RANGE` also declares the `type` key of its multirange type, because replay
   finds a range by it (`rangeOfMultirange`); the name comes from `multirangeIdentity`.
+- A `CREATE SCHEMA` declares its schema and, through `schemaPlan`, the relations of its elements
+  and their needs (PGO-03-8), under the statement's index. `ALTER SCHEMA … RENAME TO` needs the
+  old schema and declares the new one.
 - A need on a key an earlier statement of the same document declares is left out.
 - Invariant 12 of the roadmap: a task that adds or changes a statement that declares or needs one
   of these key kinds updates `schemaDependencies` in the same task.
@@ -853,7 +962,8 @@ Tests: `tests/schema-dependencies.test.ts`.
 
 `src/model/extensions/` holds the closed catalog of
 [ADR 0026, Decision 3](../../docs/adr/0026-postgresql-extensions.md): `entry.ts` (types),
-`contrib.ts` (the ten contrib extensions, generated), `vector.ts` (pgvector) and `catalog.ts`
+`contrib.ts` (the sixteen contrib extensions, generated: the ten of ADR 0026 plus `file_fdw`, `postgres_fdw`, `dblink`, `dict_int`, `dict_xsyn` and `unaccent`), `languages.ts` (the five procedural languages,
+generated, with `schema: 'pg_catalog'`), `vector.ts` (pgvector) and `catalog.ts`
 (the assembled catalog and its lookups, exported from the package). Lookups search the whole
 catalog, so a caller checks that the owning extension is declared. The declarations use names and
 `requires`, and [extension types](#extension-types) use the types.
@@ -864,8 +974,7 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
   `codecs/declare-external.ts`, dispatched under `EXTENSION` and `DECLARE_EXTENSION`. The AST has
   `quoted` on a name or version written in quotes that canonical text leaves out, and
   `versionFirst` when `VERSION` precedes `SCHEMA`.
-- `toDatabaseSchema` reports at identity `{ name, schema }`: `UnknownExtension`,
-  `BuiltinExtension`, `ExtensionRequirementMissing` (any declaration order; no catalog entry
+- `toDatabaseSchema` reports at identity `{ name, schema }`: `ExtensionRequirementMissing` (any declaration order; no catalog entry
   requires another, so only tests reach it), `UndeclaredNamespace`, `NameTooLong` and
   `IgnoredIfNotExists` for a differing repeat; core reports duplicates and
   `ExternalInManagedNamespace`.
@@ -875,6 +984,10 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 - Fixtures with extensions are left out of the native migration oracle. Language service support:
   see [Language service](#language-service).
 
+Fixed schema (ADR 0073 Decision 15.3): `plperl`, `plperlu`, `plpython3u`, `pltcl` and `pltclu` have `schema = pg_catalog` in their control files, as `plpgsql` has. Their entries record no schema, so `CREATE EXTENSION` without `SCHEMA` is generated and `SCHEMA s` naming another schema is refused with PostgreSQL's message (`IncompatibleChange`). The driver reads and checks them in `pg_catalog`. `ExtensionEntry.schema` is `pg_available_extension_versions.schema`, absent when `CREATE EXTENSION` chooses it, and `fixedExtensionSchema(name)` gives it (`pg_catalog` for `plpgsql`). With `CASCADE`, PostgreSQL ignores a `SCHEMA` that names another schema (`CreateExtensionInternal`, checked natively), so that form is recorded without schema too. `DECLARE EXTERNAL EXTENSION` may leave out `SCHEMA` for such an extension only. A call or type of the extension resolves in `pg_catalog`, unqualified or qualified.
+
+Procedural languages the server may not load (ADR 0073 Decision 15.4): the five entries take their control-file fields from `pg_available_extension_versions` and their members from the shipped `<name>--<defaultVersion>.sql`, under the generation rules: `plperl` and `plperlu` have `<name>_call_handler()` and `<name>_validator(oid)`, `plpython3u` has `plpython3_call_handler()` and `plpython3_validator(oid)`, and `pltcl` and `pltclu` have `<name>_call_handler()`, all returning `language_handler`; `plperl`, `plperlu` and `plpython3u` also list their `<name>_inline_handler(internal)` returning `void` (Decision 15.5). Native checks are skipped per extension, with `extension <name> is not available on this server` or `the library of extension <name> cannot be loaded on this server`; `UNCUTSQL_POSTGRES_URL` pointing to a server with the languages runs them all.
+
 Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower.ts`):
 
 - 2b, right after `CREATE SCHEMA`: `CREATE EXTENSION` and `ALTER EXTENSION … UPDATE TO` in one
@@ -883,21 +996,22 @@ Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower
   data decision, since no catalog extension has configuration tables.
 - No per-object dependency is tracked. A wrong order fails at the server and rolls back.
 - `UpdateExtension` has no down migration (`planDownMigration` in core). `MoveExtension` is
-  `UnsupportedExtensionChange`. External extensions produce no procedures. A managed extension
+  `SetExtensionSchema` (PGO-11-4, below). External extensions produce no procedures. A managed extension
   that becomes external is a removal in core's diff, so it is dropped.
 - Tests: `tests/extension-migrations.test.ts`. No catalog entry requires another, so the
   requirement order is tested with a replaced catalog lookup.
 
+- Every entry lists, besides types, functions, operator classes and index access methods, the kinds of ADR 0073 Decision 15.1, as empty arrays when it has none: `operators` (`left` is `null` for a prefix operator), `operatorFamilies`, `casts` (`BuiltinCast` shape), `languages`, `foreignDataWrappers` (`handler` and `validator` as `regproc` writes them) and `textSearch` (configuration, dictionary, parser, template). `accessMethods` stays the index methods: the native check asserts that no catalog extension provides a table access method. The unlisted-extension rule (Decision 15.2 (b)) is applied per kind by the kind tasks, not by the catalog. The procedural language entries list the language their script creates (`trusted` from `CREATE TRUSTED LANGUAGE`).
 - Types exclude the array types (`arrays` records them). They include index storage types
-  (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views,
-  operators, casts and operator families are not listed.
-- Functions include aggregates (`aggregate`), and leave out those with an `internal` argument or
-  result and type input/output functions.
+  (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views
+  are not listed.
+- Functions include aggregates (`aggregate`) and those with an `internal` argument or result
+  (ADR 0073 Decision 15.5); only type input/output functions are left out.
 - No catalog extension has configuration tables (`pg_extension.extconfig` is NULL), which
   ADR 0026 Decision 5 relies on. The native suite checks it.
 - **`vector` is a hypothesis**, written from pgvector's documentation and the corpus: types and
   dimension bounds (16,000 for `vector` and `halfvec`, 1,000,000,000 for `sparsevec`), documented
-  functions (no cast or operator support functions), `hnsw`, `ivfflat`, operator classes and
+  functions, operators (`<->`, `<#>`, `<=>`, `<+>`, `<~>`, `<%>`, comparison, arithmetic, `||`), casts, operator families (named as their classes) (no support functions), `hnsw`, `ivfflat`, operator classes and
   `trusted = false`. Its `comment` is that of pgvector's control file.
 
 Generation: on PostgreSQL 18.7, run `CREATE EXTENSION <name>` in a fresh database, then these
@@ -918,14 +1032,59 @@ SELECT proname, ARRAY(SELECT format_type(t, NULL) FROM unnest(proargtypes)
     WITH ORDINALITY AS u(t, i) ORDER BY i) AS arguments,
   pg_get_function_result(oid), provolatile, pronargdefaults, provariadic <> 0, prokind
 FROM pg_proc x WHERE <member of pg_proc>
-  AND NOT 'internal'::regtype = ANY(proargtypes::oid[] || COALESCE(proallargtypes, '{}') || prorettype)
   AND NOT EXISTS (SELECT FROM pg_type t WHERE x.oid IN
     (t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin, t.typmodout));
 -- operator classes
 SELECT am.amname, x.opcname, format_type(x.opcintype, NULL), x.opcdefault FROM pg_opclass x
 JOIN pg_am am ON am.oid = x.opcmethod WHERE <member of pg_opclass>;
--- index access methods
-SELECT amname FROM pg_am x WHERE <member of pg_am>;
+-- index access methods (the native check also asserts amtype = i)
+SELECT amname, amtype FROM pg_am x WHERE <member of pg_am>;
+-- operators
+SELECT oprname, CASE WHEN oprleft = 0 THEN NULL ELSE format_type(oprleft, NULL) END,
+  format_type(oprright, NULL), format_type(oprresult, NULL)
+FROM pg_operator x WHERE <member of pg_operator>;
+-- operator families
+SELECT am.amname, x.opfname FROM pg_opfamily x JOIN pg_am am ON am.oid = x.opfmethod
+WHERE <member of pg_opfamily>;
+-- casts
+SELECT format_type(castsource, NULL), format_type(casttarget, NULL), castcontext, castmethod
+FROM pg_cast x WHERE <member of pg_cast>;
+-- languages
+SELECT lanname, lanpltrusted FROM pg_language x WHERE <member of pg_language>;
+-- foreign data wrappers
+SELECT fdwname, NULLIF(fdwhandler::regproc::text, -), NULLIF(fdwvalidator::regproc::text, -)
+FROM pg_foreign_data_wrapper x WHERE <member of pg_foreign_data_wrapper>;
+-- text search objects: the same with pg_ts_config (cfgname), pg_ts_dict (dictname),
+-- pg_ts_parser (prsname) and pg_ts_template (tmplname)
+-- initial access lists (`initialAccess`, ADR 0074 Decision 5.4): members whose pg_init_privs list
+-- differs from their kind's default; the same with pg_class ('r', or 's' for a sequence), pg_type
+-- ('T'), pg_language ('l') and pg_foreign_data_wrapper ('F')
+SELECT x.proname, x.proargtypes, a.grantee, a.privilege_type, a.is_grantable
+FROM pg_proc x
+JOIN pg_init_privs p ON p.classoid = 'pg_proc'::regclass AND p.objoid = x.oid AND p.objsubid = 0
+CROSS JOIN LATERAL aclexplode(p.initprivs) a
+WHERE <member of pg_proc> AND NOT (p.initprivs @> acldefault('f', x.proowner)
+  AND acldefault('f', x.proowner) @> p.initprivs);
+-- relations (`relations`), with their column names except for sequences
+SELECT relname, relkind, ARRAY(SELECT attname FROM pg_attribute WHERE attrelid = x.oid
+    AND attnum > 0 AND NOT attisdropped ORDER BY attnum)
+FROM pg_class x WHERE <member of pg_class> AND relkind IN ('r', 'p', 'f', 'v', 'm', 'S');
+```
+
+`initialAccess` and `relations` are used for privileges only (`extensionInitialAccess`,
+`extensionRelation`). An initial list writes the owner as an empty grantee. On 18.7 `dblink`,
+`pg_stat_statements` and `pgstattuple` have initial lists, and `pg_stat_statements` alone has
+relations. The native check asserts that no member has a column initial list. The procedural
+languages have none (their scripts hold no `GRANT` or `REVOKE`), and `vector` none either.
+
+Control-file fields, without installing the extension (no library needed; ADR 0073 Decision 15.4):
+
+```sql
+-- control-file fields, without installing the extension
+SELECT a.comment, a.default_version, v.relocatable, v.schema, v.requires::text[], v.trusted
+FROM pg_available_extensions a
+JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
+WHERE a.name = $1;
 ```
 
 `tests/native.test.ts` runs the same queries and compares each entry. A contrib extension missing
@@ -1001,14 +1160,15 @@ ADR 0026 Decision 3 (functions), from PGA-05-6:
 
 ADR 0026 Decision 3 (index access methods, operator classes), from PGA-05-7:
 
-- Codec (`codecs/create-index.ts`): accepts the built-in and catalog access methods, so
-  `CreateIndex.method` is a `string`. A catalog class name parses with any one schema qualifier, a
-  built-in one only unqualified or in `pg_catalog`.
+- Codec (`codecs/create-index.ts`): accepts any identifier after `USING`, kept as written (PGC-02-5);
+  whether the method exists is for replay ("Access methods" below), so `CreateIndex.method` is a `string`. A class name parses as any optionally qualified identifier and is
+  kept as written (PGC-04-5); whether it exists is for replay ("Index checks" under "Operator classes and families").
 - Resolution (`model/extensions/indexes.ts`): an unqualified or `pg_catalog` built-in class of the
   method wins. Otherwise the catalog class of (method, name) needs its extension declared earlier,
-  in the written schema (`public` when unqualified). `UndeclaredIndexMethod` suppresses the class
+  in the written schema (`public` when unqualified); then a declared class; then, under the
+  unlisted-extension rule, a name recorded as written. `UndeclaredIndexMethod` suppresses the class
   checks of that index. A built-in class of another method stays `UnsupportedIndexMethodOption`.
-- Model term: `opclass`, plus `opclassSchema` only for a class of an extension outside `public`.
+- Model term: `opclass`, plus `opclassSchema` for a class outside `public` and `pg_catalog`.
   `canonicalTerm` keeps both.
 - Defaults (`model/operator-classes.ts`): `extensionColumnDefault` applies when the method has no
   built-in default for the column type; `character varying` and `citext` fall back to the `text`
@@ -1254,7 +1414,9 @@ keep every value, a closed list of exactly `cidr`→`inet`, `macaddr`→`macaddr
 `macaddr8`→`macaddr`, …) and every assignment cast may alter or reject values, so any other castable
 pair is `UnsupportedTypeChange` because no guard checks it. Automatic I/O conversion to
 text for these types is not written either. Fixtures: `types-retype` (applied up and down
-natively), `unsupported/types-retype-refused`.
+natively), `unsupported/types-retype-refused`. A declared assignment or implicit cast between the
+two types is also castable (`declaredAssignment`), and the conversion is `may_fail`-and-`may_lose`
+(`both`) with no predicate, so the fit check asks (see "Casts", Retypes).
 
 `tests/migration.test.ts` and `tests/enum-migrations.test.ts` cover classification and fallback
 validation.
@@ -1301,7 +1463,14 @@ The driver accepts these body statements, matched on their leading keywords:
 - `DROP SCHEMA`, `DROP SEQUENCE`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`,
   `DROP INDEX`, `DROP FUNCTION`;
 - `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`;
-- `CREATE TRIGGER`, `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`;
+- `ALTER MATERIALIZED VIEW` (every form, `ALL IN TABLESPACE` included) and `REFRESH MATERIALIZED
+  VIEW [CONCURRENTLY]`, in the transaction: PostgreSQL 18.7 runs `CONCURRENTLY` in a transaction
+  block (ADR 0061 Decision 5.5, PGO-05-6). Contract change: an older driver refuses scripts that
+  contain them, so dialect and driver versions move together;
+- `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER`, `ALTER TRIGGER` and `DROP TRIGGER`;
+- `CREATE [OR REPLACE] AGGREGATE`, `CREATE [OR REPLACE] RULE`, `CREATE POLICY`, `CREATE EVENT TRIGGER`,
+  `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY SEQUENCE`, and `ALTER` and `DROP` of `AGGREGATE`, `RULE`,
+  `POLICY` and `EVENT TRIGGER` (PGO-13-3; a temporary object is dropped by the migration that makes it);
 - `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE`;
 - `COMMENT ON` followed by `COLUMN`, `CONSTRAINT`, `EXTENSION`, `FUNCTION`, `INDEX`,
   `MATERIALIZED VIEW`, `SCHEMA`, `SEQUENCE`, `TABLE`, `TRIGGER`, `TYPE` or `VIEW`.
@@ -1317,7 +1486,7 @@ with `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`. The driver accepts `ALTER TYPE` 
 
 Lowering writes `CREATE [CONSTRAINT] TRIGGER` in the canonical form of `fromDatabaseSchema` and
 `DROP TRIGGER name ON schema.relation`, never with `OR REPLACE`, `IF EXISTS` or `CASCADE`. The
-driver refuses `CREATE OR REPLACE TRIGGER` and `ALTER TRIGGER`.
+driver accepts `ALTER TRIGGER` and, as a migration, `CREATE OR REPLACE TRIGGER` (PGO-13-3).
 
 Lowering also writes `CREATE EXTENSION name SCHEMA s [VERSION 'v']`, `ALTER EXTENSION name UPDATE
 TO 'v'` and `DROP EXTENSION name`, never with `IF NOT EXISTS` or `CASCADE`. The driver accepts
@@ -1658,7 +1827,7 @@ point); `SET SCHEMA` is now only "not supported yet".
 ## Static replay: sequences and functions (ADR 0036, S5-4)
 
 `codecs/alter-sequence.ts` reads the three `ALTER SEQUENCE` shapes and `codecs/drop-objects.ts`
-`DROP SEQUENCE` and `DROP FUNCTION`; `model/alterations.ts` applies the drops and the rename.
+`DROP SEQUENCE` and `DROP FUNCTION | PROCEDURE | ROUTINE` (PGO-06-6, in the Drops section); `model/alterations.ts` applies the drops and the rename.
 
 - Options (`alteredSequenceModel`): the values the model omits are made explicit before the change,
   because PostgreSQL stores them. `AS` moves a bound equal to the old type's extreme.
@@ -1667,7 +1836,7 @@ point); `SET SCHEMA` is now only "not supported yet".
   `UndeclaredTable` and `UndeclaredColumn`. A second owner stays `DuplicateSequenceOwner`:
   generated scripts write `OWNED BY NONE` first.
 - `DROP FUNCTION` refuses every dependent of `functionDependents`, more than the trigger, default
-  and check that ADR 0036 names, as PostgreSQL does.
+  and check that ADR 0036 names, as PostgreSQL does. It is read in full since PGO-06-6 (below).
 
 **Breaking changes:** `AlterSequence` (the type of `alterSequence` and `grammar.alterSequence`) is a
 union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"`),
@@ -1695,7 +1864,7 @@ rename the same way. Tests: `tests/identity-position.test.ts`, `tests/identity-o
   migration, both names must be a declared or identity sequence (`UndeclaredSequence`), it changes
   no structure, is reported as a `query` data statement that reads the owning tables and writes
   nothing, and lowers to a `StructureFlow` without steps. After `COMMIT` it is
-  `DataStatementAfterCommit`. Outside a migration, the replay reads it as the ordinary query it is
+  `StatementAfterCommit`. Outside a migration, the replay reads it as the ordinary query it is
   (`positionCopyQuery`).
 
 **Breaking changes:** `Statement` gains `SequencePositionCopy`, `PostgresqlStatementMembers`
@@ -1709,7 +1878,7 @@ them.
 
 - `DROP SCHEMA`: externals declared so far count as contents, so a drop cannot turn an external of a
   managed schema (`ExternalInManagedNamespace`) into a valid one. A schema that only externals name
-  is `UndeclaredNamespace`. `public` is `IncompatibleChange`: the model always holds it.
+  is `UndeclaredNamespace`. `public` drops like any schema (see DROP SCHEMA, PGO-03-3, below).
 - An `ALTER` or `DROP EXTENSION` of an external extension is `UndeclaredExtension`, as `DROP TYPE`
   of an external type is `UndeclaredType`.
 - `DROP EXTENSION` dependents: requiring extensions, types (columns, casts, signatures), calls that
@@ -1736,10 +1905,9 @@ be empty), `ValuesBody` (columns `column1`, …), `TableBody` (`SELECT * FROM na
 to one) and compounds. A query is a data statement of kind `query` without target: it writes and
 overwrites nothing, except as below (a query that calls a declared function that may write writes
 every table; see Data flow lowering), changes no structure in any document, and without `ONLY` a table reads its inheritance descendants too (see Inheritance).
-Its refusals are reported on the missing relation. After `COMMIT` it is `DataStatementAfterCommit`.
-A data statement calling `set_config` (unqualified or `pg_catalog`) with the setting `search_path`,
-or with a non-literal setting name, is `NotModelledYet` (ADR 0053 Decision 4.3); other settings are
-accepted. A data statement may read an identity sequence. In an `INSERT`, a bare `VALUES` list is `values`;
+Its refusals are reported on the missing relation. After `COMMIT` it is `StatementAfterCommit`.
+The `set_config` calls of a data statement are read as `SET` or `SET LOCAL`, or refused
+([Lifetimes and set_config](#lifetimes-and-set_config-pgs-03-4)). A data statement may read an identity sequence. In an `INSERT`, a bare `VALUES` list is `values`;
 with clauses or set operators it is a `query`. Tests: `tests/top-level-query.test.ts`.
 
 **Breaking changes:** `Statement` gains `QueryStatement`; `QueryBody` gains `TableBody` and
@@ -1797,10 +1965,20 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
 - Not modeled: writes by triggers and by foreign-key actions, the writes of inheritance
   (`ONLY` is ignored by writes until PGT-07-5 and PGT-07-6) and partitions.
 - DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
-  and `DELETE` (`visitDataEnumLiterals` in `model/enum-literals.ts`), and `DataStatementAfterCommit` every
+  and `DELETE` (`visitDataEnumLiterals` in `model/enum-literals.ts`), and `StatementAfterCommit` every
   data form.
 
 Tests: `tests/data-statement-use.test.ts`.
+
+### Replay after a setup (ADR 0061 Decision 16, PGO-02-3)
+
+`dialect.replayAfter` (`replayAfter` in `src/database.ts`) gives what `toDatabaseSchema(combineDocuments([setup, probe]), "after", { onDataStatement: () => {} })` then `toDataFlow` give, with the setup walked once per `replayAfter(setup)` call. There is one walk, `replayWalk`: `replay` walks then runs `finish` (the whole-document checks); `replayAfter` walks the setup alone as `combineDocuments([setup, []])` (so its locations carry document 0), keeps `copy()` of its state, and for each probe starts a walk over the combined document at the probe's first statement from a fresh copy, then runs `finish`. One walk per probe collects the flows and tells the data statements; a lowering that throws is a defect only when `finish` succeeds, as `toDataFlow` runs only after `toDatabaseSchema` succeeds.
+
+- **What is copied.** `ReplayCopy` holds every mutable variable of `replayWalk`: the object maps and lists, `diagnostics`, `failed`, `adopting`, `origin`, `dataFacts`, `unresolved` comments, temporaries, `addedLabels`, the enum scope's `removed`, the external lists and the extensions a `DROP EXTENSION` took out of the scan. Values are immutable model objects, so containers are copied (and `tableIndexes` lists). New replay state must join `ReplayCopy` and the initialisation from `from`; otherwise the equivalence tests fail.
+- **Scans.** The scans made before the walk (`declaredRelations`, `declaredFunctions`, `extensionPositions`, `enumScope`, `transactionEnvelopes`) are recomputed over the combined document. The setup's walk records each entry it consults (`relation:`, `function:`, `extension:`, `type:`, `namespace:`, `types:*`, including the later-statement scans of `DROP EXTENSION` and `CREATE TRIGGER`); `scanEntries(probe)` lists what the probe contributes in the same form.
+- **Fallback.** The combined document is replayed instead when the setup's walk reports a diagnostic or throws, when the probe contributes an entry the setup consulted (a call of a function the probe declares, a serial sequence name the probe declares), or when the probe has a `DECLARE EXTERNAL` statement. `replayAfter` is never called with externals, so the seed and external uses are inert.
+
+Tests: `tests/replay-after.test.ts` (the listed cases, the walks made); `apps/syntax-coverage/tests/replay-after.test.ts` compares `replayProbesAfter` with `replayProbe` for every parsed probe of both catalogs.
 
 ### INSERT, UPDATE and DELETE clauses (ADR 0054 Decisions 5.1 and 7, PGQ-05-1)
 
@@ -1839,19 +2017,10 @@ Tests: `tests/data-statement-clauses.test.ts`, `tests/native/arbiters.ts`.
 Tests: `tests/data-statement-clauses.test.ts`, `tests/data-statement-print.test.ts`,
 `tests/native/returning.ts`.
 
-**Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
-that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement (tests:
-`tests/transaction-rules.test.ts`):
-
-- `ConcurrentlyInTransaction`: `CREATE [UNIQUE] INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY`
-  between `BEGIN` and `COMMIT` (the engine refuses it in a transaction block). The ADR 0030 steps
-  after `COMMIT` stay valid.
-- `DataStatementAfterCommit`: `INSERT` or `LOCK TABLE` after `COMMIT` (the driver refuses it).
-- `NewEnumValueUsed`: an `INSERT` that reads an enum label added by `ALTER TYPE … ADD VALUE` earlier
-  in the transaction (casts, comparisons and a bare literal at an enum target column;
-  `visitInsertEnumLiterals`). The message names the type rebuild (ADR 0047) and two migrations.
-
-Documents without an envelope are unaffected; generated history never triggers a rule.
+**Statements that cannot run in the transaction.** See Block rules (PGS-02-5). `NewEnumValueUsed`
+(DMG-02-3): an `INSERT` that reads an enum label added by `ALTER TYPE … ADD VALUE` earlier in the
+transaction (casts, comparisons and a bare literal at an enum target column;
+`visitInsertEnumLiterals`). The message names the type rebuild (ADR 0047) and two migrations.
 
 **H9, confirmed** (the list of fixtures not replayable yet is empty): `model/normal-form.ts` folds
 column and table forms of `CHECK`, `PRIMARY KEY`, `UNIQUE` and foreign keys into named table
@@ -1864,21 +2033,40 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 `CreateTemporaryTable`; `dialect` gains `normalizeSchema`. New codes: `InvalidTemporaryTable`,
 `UnsupportedTemporaryTable`, `UnsupportedStatement`.
 
-### Writes through views (ADR 0054 Decision 5.2, PGQ-05-3)
+### Writes through views (ADR 0054 Decision 5.2, PGQ-05-3; ADR 0061 Decision 4, PGO-04-3)
 
 `model/view-writes.ts` follows PostgreSQL, one view at a time, for `INSERT`, `UPDATE`, `DELETE` and
-the actions of `MERGE`:
+the actions of `MERGE`, in PostgreSQL's order (documented at the top of the file):
 
+0. `INSTEAD` rules come first (PGO-09, "Rule rewrite in data flows").
 1. An `INSTEAD OF` trigger for the operation writes. The flow has no `target` and
    `sideWrites: "every table"`; the sets write every table.
 2. An automatically updatable view (one table or updatable view in `FROM`; no `DISTINCT`,
    `GROUP BY`, `HAVING`, set operation, `WITH`, `LIMIT`, `OFFSET`, `FETCH`, `TABLESAMPLE`,
-   aggregate or set-returning function) writes its base table. Columns map to base columns, omitted
-   ones take the base defaults, each view's `WHERE` joins the rows condition, and the base table's
-   triggers and foreign-key actions fire. `ON CONFLICT` infers on the base table.
+   aggregate or set-returning function) writes its base table. Columns map to base columns, each
+   view's `WHERE` joins the rows condition, and the base table's triggers and foreign-key actions
+   fire. `ON CONFLICT` infers on the base table.
 3. Anything else is `IncompatibleChange` in PostgreSQL's words, as is writing a view column that is
    not a column of its base relation. `ON CONSTRAINT` on a view is `UndeclaredConstraint`.
    `TRUNCATE` of a view and any write to a materialized view are `WrongObjectKind`.
+
+View column defaults (Decision 4.3). An `INSERT` (or a `MERGE` insert action) fills each column it
+omits, and each `DEFAULT` it writes, with the default of the highest view on the path that outputs
+the column, else the base column's default, as `rewriteTargetListIU` does at each view. The filled
+value is lowered as a table default (`defaultContent`); like table defaults, its calls are not
+followed by the volatile-call rule. A filled column is written by the view, so an omitted column
+whose view default is on an expression output is refused (0A000, `cannot insert into column … of
+view …`), also when the default is on a view under the written one. The resolution keeps the
+defaults by base column (`ViewWrite.defaults`). An `UPDATE … SET c = DEFAULT` through a view stays
+`Opaque`.
+
+Check options (Decision 4.2). A level is `checked` when its view has `postgresql:checkOption`, or a
+view above it has a `cascaded` one, and the statement inserts or updates (`rewriteTargetView`: a
+`DELETE` checks nothing). The checked `WHERE`s are recorded on the resolution as `ViewWrite.checks`
+(base view first, each with its view, alias and scope). The language service sees no table `CHECK`
+for a write, so it reads none of them either: they are on the resolution only. They are not fit
+questions and nothing is refused statically; a failing row aborts at run time (44000), and every
+write flow keeps `mayAbort: true`. A write that ends at an `INSTEAD OF` trigger records no check.
 
 A base view's outputs are named as PostgreSQL does (`viewNames`): the `CREATE VIEW` column list, then
 the item's label, then the column it is, then the function name, else `?column?`; an unlabelled
@@ -1888,9 +2076,10 @@ A `MERGE` needs an `INSTEAD OF` trigger for each of its actions, or none: trigge
 refuse an updatable view, and a view that is not updatable is refused for its first action without
 one. `DO NOTHING` needs nothing.
 
-- `WITH CHECK OPTION` cannot be declared: `CREATE VIEW` refuses it. Every write flow already has
-  `mayAbort: true`.
-- The model keeps no view column default.
+- Native checks (`tests/native/view-writes.ts`, PostgreSQL 18.7): the refusals and accepted writes
+  of `tests/fixtures/view-write-cases.ts`; the rows stored by inserts through views with defaults
+  hold the values the flows assign; a write through a check-option view aborts (44000, naming a
+  recorded view) exactly when a recorded condition fails on its row.
 - Aggregates of extensions are not recognized, and window functions do not parse yet.
 - A condition naming a renamed view column is not checked for a new enum label.
 
@@ -2023,8 +2212,8 @@ or read them as typed (`extension-language-service`, `enum-literals`, `create-ta
   query's (its refusals stop the statement); the columns come from `queryResultTypes` over the
   structure at the statement, temporary tables included, renamed by the column list, nullable, with
   no default or constraint. `DuplicateColumn`, `IncompatibleChange` (`too many column names were
-  specified`), `NotModelledYet` (`AS EXECUTE`; a column of an untyped type, with the cast hint; columns
-  the helper cannot know), `InvalidTemporaryTable` (`ON COMMIT` on a table that is not temporary; a
+  specified`), `NotModelledYet` (a column of an untyped type, with the cast hint; columns the helper
+  cannot know; `AS EXECUTE` is [PGS-04-3](#prepared-statements-pgs-04-3)), `InvalidTemporaryTable` (`ON COMMIT` on a table that is not temporary; a
   temporary table in another schema). `ON COMMIT DROP` is as for `CREATE TEMPORARY TABLE`;
   `DELETE ROWS` and `PRESERVE ROWS` have no structural effect. `UNLOGGED`, `USING`, `WITH (…)` and
   `TABLESPACE` are table properties as for `CREATE TABLE` (ADR 0056 Decision 2.6; section "Table
@@ -2420,6 +2609,21 @@ Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables co
 - `TriggersFire`: the declared triggers behind `sideWrites`, also on tables reached through
   foreign-key actions; `TRUNCATE` fires only truncate triggers.
 
+### Calls a statement runs (ADR 0061 Decision 8.2, PGO-07-4)
+
+`runCalls` (`model/data-resolution.ts`) is the one helper that collects every call a data statement runs; `DataResolution.calls` carries them and `callsVolatileDeclared` reads them (`dataFlow` and `refreshFlows` in `model/data-flow.ts`). They are:
+
+- the statement as written, and the queries of the plain views it reads (recursively) or writes through; a materialized view's query is not run by a read;
+- the column defaults an `INSERT`, a `MERGE … INSERT`, `ON CONFLICT DO UPDATE` and `DEFAULT` in a `SET` fill: the columns the statement omits or sets to `DEFAULT` (without a column list, those past the first `VALUES` row, all of them for a query source). A view column default (Decision 4.3) replaces the table's; a domain default fills when the column has none;
+- for `INSERT`, `UPDATE` and `MERGE`, on each written table (descendants and the base table of a view included): table and column `CHECK` constraints, generated column expressions, and the `CHECK` constraints of the domains of the column types. PostgreSQL refuses a generated column that calls a non-`IMMUTABLE` function, so no test can show a volatile one;
+- for a call of a declared aggregate, its support functions (`SFUNC`, `FINALFUNC`, `COMBINEFUNC`, `SERIALFUNC`, `DESERIALFUNC`, `MSFUNC`, `MINVFUNC`, `MFINALFUNC`), not the aggregate's own volatility: a declared one by its volatility, a built-in one by the built-in catalog, one found in neither as volatile;
+- foreign-key actions (PGO-07-7): `foreignKeyActions` (`model/partition-foreign-keys.ts`, shared with `sideWrites`) walks the child writes of an `UPDATE`, `DELETE` or `MERGE`, recursively; on each rewritten child (`ON UPDATE` actions, `ON DELETE SET NULL` and `SET DEFAULT`) the table, column and domain `CHECK` constraints and generated columns count, and `SET DEFAULT` adds the defaults of the set columns. A deleted child adds none but is walked on.
+- `REFRESH MATERIALIZED VIEW`: the stored query, unless `WITH NO DATA`.
+
+A volatile call among them gives `sideWrites`, the told `writes` and `overwrites` "every table". `callsDeclared`, which makes `reads` "every table", stays on the statement as written (and the views written through), so a `STABLE` or `IMMUTABLE` call reached another way keeps today's flows. PGO-09 (rule actions) and PGO-10 (policies) extend `runCalls`. Tests: `tests/data-flow.test.ts`.
+
+**Breaking changes.** More flows become "may write anything": a statement whose view, default, `CHECK`, domain `CHECK` or aggregate support function is volatile. A call of a declared aggregate no longer counts as volatile by itself: its support functions decide, so one with `STABLE` or built-in immutable supports now gives no side writes.
+
 ## Collations (ADR 0048 D5)
 
 `tests/native/collations.ts`, PostgreSQL 18.7.
@@ -2548,22 +2752,22 @@ spaces, so `varchar(255)` into `varchar(50)` is `NoGuardPossible`.
 `__uncutsql_old_c`, `ADD COLUMN c … GENERATED ALWAYS AS (__uncutsql_old_c) STORED`,
 `DROP EXPRESSION`.
 
-| Probe                                                                | Result                                   |
-| -------------------------------------------------------------------- | ---------------------------------------- |
-| Copy of scalar, collated, `jsonb`, array, enum and domain columns    | values identical, no type refused        |
-| `UPDATE` and `UPDATE OF` triggers during the copy                    | none fires                               |
-| `ADD GENERATED … AS IDENTITY` on a nullable copy                     | `55000`                                  |
-| `setval` of the new identity sequence from the old one               | next value continues                     |
-| Name of the new identity sequence                                    | `t_c_seq1`; `t_c_seq` if old renamed     |
-| `NOT NULL` or primary key on the copy, old `NOT NULL` still there    | constraint named `t_c_not_null1`         |
-| The same after `DROP NOT NULL` on the temporary column               | `t_c_not_null`                           |
-| Incoming foreign keys re-created on a copied primary key or `UNIQUE` | validated and enforced                   |
-| Introspected column order after the tail re-creation                 | the parent's                             |
-| Column numbers after dropping the temporary columns, then a rebuild  | holes, then contiguous from 1            |
-| Drop of a temporary column an `UPDATE OF` trigger or a view names    | `2BP01` until dropped or replaced        |
-| Drop of a temporary column a generated column reads                  | `2BP01` until `SET EXPRESSION`           |
-| Drop of a temporary column a policy names                            | `2BP01`; the transaction rolls back      |
-| Column grant                                                         | stays on the old column, dropped with it |
+| Probe                                                                | Result                                                              |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Copy of scalar, collated, `jsonb`, array, enum and domain columns    | values identical, no type refused                                   |
+| `UPDATE` and `UPDATE OF` triggers during the copy                    | none fires                                                          |
+| `ADD GENERATED … AS IDENTITY` on a nullable copy                     | `55000`                                                             |
+| `setval` of the new identity sequence from the old one               | next value continues                                                |
+| Name of the new identity sequence                                    | `t_c_seq1`; `t_c_seq` if old renamed                                |
+| `NOT NULL` or primary key on the copy, old `NOT NULL` still there    | constraint named `t_c_not_null1`                                    |
+| The same after `DROP NOT NULL` on the temporary column               | `t_c_not_null`                                                      |
+| Incoming foreign keys re-created on a copied primary key or `UNIQUE` | validated and enforced                                              |
+| Introspected column order after the tail re-creation                 | the parent's                                                        |
+| Column numbers after dropping the temporary columns, then a rebuild  | holes, then contiguous from 1                                       |
+| Drop of a temporary column an `UPDATE OF` trigger or a view names    | `2BP01` until dropped or replaced                                   |
+| Drop of a temporary column a generated column reads                  | `2BP01` until `SET EXPRESSION`                                      |
+| Drop of a temporary column a policy names                            | `2BP01`; the transaction rolls back                                 |
+| Column grant                                                         | stays on the old column, dropped with it; phase 12e grants it again |
 
 ## Folded fit guard probes (ADR 0049 Decision 5)
 
@@ -2792,6 +2996,16 @@ applies (`columnForeignKeys`, `constraintForeignKeys`, `foreignKeysNeeding`). Di
 **Breaking changes:** `DropIndex.name`/`schema` are replaced by `indexes`; `DropIndex` and `DropTable` gain `ifExists`.
 `DropTable`, `DropIndex`, `DropColumn` and `DropConstraint` gain `cascade`.
 
+**`DROP FUNCTION | PROCEDURE | ROUTINE` (PGO-06-6, ADR 0061 Decisions 2.6, 7.1 and 7.7).** One codec (`dropFunctionRule`) under `DROP_FUNCTION`, `DROP_PROCEDURE` and `DROP_ROUTINE`; `DropFunction` is `{ kind, functions, ifExists?, cascade? }` with `kind` the written word (`FUNCTION`, `PROCEDURE`, `ROUTINE`) and each item `{ name, schema?, arguments? }` read by the reader of `ALTER FUNCTION` (`routineReferenceCodec`: modes, names and types; `arguments` absent without a list). `RESTRICT` is read and not kept; the encoder writes no `RESTRICT`. Replay resolves each item with `resolveRoutine` (kind checks, `OUT` left out, a name without a list must be unique: 42725), all or none; with `IF EXISTS` a name that finds no routine (or a missing schema or built-in type) is skipped, a routine of another kind or an ambiguous name still refuses. **Known limit:** `IF EXISTS` with an undeclared user type (enum, domain, composite) in the list is still `UndeclaredType`, where PostgreSQL skips it. `dropFunctions(state, targets, cascade)` applies the drop: without `CASCADE` the first dependent is `DependentObject`; with it the callers go (the row below).
+
+| Dropped           | Dependent                                                                                             | Goes with it                                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| function, routine | view or materialized view, trigger, default (default only), check constraint, generated column, index | as `removeCaller` does for each; a function whose `BEGIN ATOMIC` or `RETURN` body calls it is dropped, recursively |
+
+A domain constraint or default that calls the function still refuses with `DependentObject`, also with `CASCADE`. Checked natively (`tests/native/drop-cascade.ts`: defaults, checks, generated columns, indexes, triggers, views and their readers, `BEGIN ATOMIC` bodies, a list with `IF EXISTS`, `DROP ROUTINE`; the `RETURN`-body and domain refusals were already native). Tests: `tests/sequence-function-changes.test.ts`, `tests/conformance.test.ts`. `generate` writes its own `DROP FUNCTION … RESTRICT` (`DropFunctions` operation), unchanged.
+
+**Breaking changes (PGO-06-6):** `DropFunction` gains `kind`, `ifExists` and `cascade`; its items are `RoutineReference` (`arguments` optional, with modes and names) instead of `{ arguments: { type }[] }`; the encoder no longer writes `RESTRICT`; `PostgresqlStatementMembers` gains `DROP_PROCEDURE` and `DROP_ROUTINE`; `DROP FUNCTION` without a list, with `IF EXISTS`, `CASCADE`, argument names or modes is accepted instead of refused with "is not supported yet"; its replay messages are those of `resolveRoutine` (`function f(integer) does not exist, or no earlier statement declares it`) instead of "is not declared by an earlier statement"; `routineReferenceCodec` is new.
+
 ## Table properties (ADR 0056 Decisions 2 and 3, PGT-03)
 
 | Key                           | Value                                                                                                                     | Absent when                                                       | Set by                                               |
@@ -2813,7 +3027,7 @@ exactly when written; the codec reads them after the element list in PostgreSQL'
 a sign). `ON COMMIT` stays refused (`INHERITS` is read since PGT-07-2, `PARTITION BY` since PGT-08-2), and the temporary form takes none of
 the new clauses until PGT-03-3. Replay builds `options` with `tableOptionsOf` (`model/table-options.ts`;
 `CREATE TABLE`, `CREATE TABLE … AS`, `SELECT … INTO`); `IF NOT EXISTS` compares options. The access
-method and tablespace names are recorded, not checked against a server. `fromDatabaseSchema` writes the
+tablespace names are checked since PGP-02-4 (`UndeclaredTablespace`) and access method names since PGC-02-5. `fromDatabaseSchema` writes the
 clauses, and `canonicalDatabaseSchema` keeps the known keys; any other table option key is refused when
 writing SQL. `migration/lower.ts` lowers them (PGT-03-7, below).
 
@@ -2837,7 +3051,7 @@ Tests: `tests/create-table-properties.test.ts`, `tests/native/table-properties.t
 longer kept for formatting only; `CREATE UNLOGGED TABLE`, `USING`, `WITH`, `WITHOUT OIDS` and `TABLESPACE`
 of `CREATE TABLE` are accepted instead of refused.
 
-**Row security and rules (PGT-04-5).** `SetRowSecurity { enabled }` and `SetForceRowSecurity { forced }` are `AlterTablePropertyAction` tags; the two keys are independent, as `relrowsecurity` and `relforcerowsecurity` are, and absent when off (`unsupportedOptionKeys` accepts only `true`). They sit in pass 11 (`AT_PASS_MISC`, `ATPrepCmd`) and take ACCESS EXCLUSIVE (`AlterTableGetLockLevel`), so costs report the lock and no rewrite; they have no row flow. `propertyActionsOf` writes them after the replica identity for a new table (phase 12); `propertyChanges` writes a change in the storage slot, `ENABLE`/`DISABLE` then `FORCE`/`NO FORCE`. The native catalog snapshot `tables` rows gain `rowSecurity` and `forceRowSecurity` (null when off). `ENABLE [REPLICA | ALWAYS] RULE name` and `DISABLE RULE name` parse to `AlterTableSetRule { mode, name }` (not a property action); replay refuses the whole `ALTER TABLE` with `NotModelledYet` (ADR 0056 Decision 11.2) and generate never sees it. Tests: `tests/alter-table-properties.test.ts`, fixture `migrations-driver-pending/table-row-security` (the driver does not fingerprint table properties yet, as for PGT-03-7).
+**Row security and rules (PGT-04-5).** `SetRowSecurity { enabled }` and `SetForceRowSecurity { forced }` are `AlterTablePropertyAction` tags; the two keys are independent, as `relrowsecurity` and `relforcerowsecurity` are, and absent when off (`unsupportedOptionKeys` accepts only `true`). They sit in pass 11 (`AT_PASS_MISC`, `ATPrepCmd`) and take ACCESS EXCLUSIVE (`AlterTableGetLockLevel`), so costs report the lock and no rewrite; they have no row flow. `propertyActionsOf` writes them after the replica identity for a new table (phase 12); `propertyChanges` writes a change in the storage slot, `ENABLE`/`DISABLE` then `FORCE`/`NO FORCE`. The native catalog snapshot `tables` rows gain `rowSecurity` and `forceRowSecurity` (null when off). `ENABLE [REPLICA | ALWAYS] RULE name` and `DISABLE RULE name` parse to `AlterTableSetRule { mode, name }` (not a property action); replay sets the `enabled` key of the rule ("Rules", PGO-09-2; before it refused the whole `ALTER TABLE` with `NotModelledYet`, ADR 0056 Decision 11.2) and generate never sees it. Tests: `tests/alter-table-properties.test.ts`, fixture `migrations-driver-pending/table-row-security` (the driver does not fingerprint table properties yet, as for PGT-03-7).
 
 **Breaking changes (PGT-04-5):** `AlterTablePropertyAction` gains `SetRowSecurity` and `SetForceRowSecurity`; `AlterTableStatementAction` gains `AlterTableSetRule`; `ENABLE | DISABLE ROW LEVEL SECURITY`, `[NO] FORCE ROW LEVEL SECURITY` and `ENABLE | DISABLE RULE` are accepted instead of rejected (the rule forms are refused at replay); the table option keys `postgresql:rowSecurity` and `postgresql:forceRowSecurity` are known; the native catalog `tables` rows gain `rowSecurity` and `forceRowSecurity`.
 
@@ -2853,9 +3067,9 @@ of `CREATE TABLE` are accepted instead of refused.
 
 **SET SCHEMA (PGT-03-6).** `AlterTableSetSchema` (`{ _tag: "SetSchema"; schema }`, `codecs/alter-table.ts`) is, like the renames, the only action of its statement: a comma before or after it is a parse error. Replay (`moveTable` in `model/alterations.ts`, reusing `carry` with `RelationChange.schema`): the table moves with its columns, constraints, indexes, triggers and comments; the sequences it owns (identity are derived from the table; `OWNED BY` ones are re-keyed by `relocateSequence`, with their `nextval` defaults, readers and comments); views, foreign keys and `nextval` defaults keep referencing it. The `origin` of the table follows. Checked on 18.7 (`tests/native/set-schema.ts`): a move to the schema the table is already in is accepted and has no effect; a relation of the name in the target (table, view, index of the table or of a constraint, identity or owned sequence) is `RelationNameCollision` with `relation "%s" already exists in schema "%s"`, a type of the table's name `DuplicateType` with `type "%s" already exists in schema "%s"`; a schema no `CREATE SCHEMA` declares is `UndeclaredNamespace` (the message is the model's, not PostgreSQL's); `IF EXISTS` on a missing table has no effect; external tables refuse as for every `ALTER TABLE`, temporary tables as the statement class does. Data flow: one `TableRenamed` step from the old identity to the same name in the new schema, none when the schema is the same; cost: ACCESS EXCLUSIVE, no rewrite. Core now pairs tables across schemas (`candidates` `schema.name`, ADR 0056 amendment). Not done: the `generate` lowering of a cross-schema `TableRenamed` (`SET SCHEMA` then `RENAME TO`; `applyRenames` and the `Renames.tables` maps carry names only; `diffSequences` does not pair owned sequences across namespaces), so `generate` still writes a moved table as a drop and an add unless the decision answers `rename`, which would then lower wrongly: PGT-03-6 follow-up. A rename of a table with an identity column, after or before the move, diverges from PostgreSQL in the name of the identity sequence, as `RENAME TO` does on its own (the engine keeps `t_id_seq`).
 
-**Owner, clustering, replica identity and `ALL IN TABLESPACE` (PGT-03-5).** `AlterTablePropertyAction` adds `OwnerTo` (`role`: a folded name, or one of `ownerWords`: `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER`; a quoted role spelled like one of those words reads as the word), `ClusterOn`, `SetWithoutCluster` and `ReplicaIdentity` (`identity`: `DEFAULT`, `FULL`, `NOTHING` or `{ index }`); `AlterTableMoveAll` (`ALTER TABLE ALL IN TABLESPACE name [OWNED BY role, …] SET TABLESPACE name [NOWAIT]`) is a statement of its own, read by the `ALTER_TABLE` member of `codecs/schema.ts` when the words after `ALTER TABLE` are `ALL IN TABLESPACE`. Replay: an owner word leaves `postgresql:owner` absent, a named role is recorded and not checked (Decision 3.1). `ClusterOn` and `ReplicaIdentity USING INDEX` check the index in `model/index-properties.ts`, in the order of `check_index_is_clusterable` (`cluster.c`) and `ATExecReplicaIdentity` (`tablecmds.c`), checked on 18.7: a missing index is `UndeclaredIndex`; a table, view or sequence of that name is `"%s" is not an index` (`index_open`, before the table check, which Decision 2's table does not list); an index of another table is `"%s" is not an index for table "%s"`; then the access method (only `btree` and `gist` cluster; `hash`, `gin`, `spgist`, `brin` and the extension methods, `hnsw` and `ivfflat` among them, do not: their handlers leave `amclusterable` false), then a partial index; for the replica identity a non-unique, deferrable, expression or partial index and a nullable key column. The index is a plain index or the index of a primary key or unique constraint. The two properties name the index: `RENAME CONSTRAINT` of its constraint renames them, `ALTER COLUMN … TYPE`, a column or table rename keep them, and `DROP INDEX`, `DROP CONSTRAINT` and `DROP COLUMN` (`CASCADE` too) remove `clusterOn` and turn a replica identity on that index into `"nothing"` (`withSettledIndexProperties`). `ALTER COLUMN … DROP NOT NULL` of a key column of the replica identity index is refused (`column "%s" is in index used as replica identity`). `ALL IN TABLESPACE` moves each structure table (not external, not temporary) of the tablespace (`pg_default` matches absent) whose owner matches `OWNED BY` (a word matches an absent owner, a name the recorded one); a move to the same tablespace and `NOWAIT` have no effect; only tables move, as in PostgreSQL. Passes: all four actions are MISC (`ATPrepCmd`), so a `DROP COLUMN` of the same statement runs before them. Costs: `OWNER TO` and `REPLICA IDENTITY` take ACCESS EXCLUSIVE, `CLUSTER ON` and `SET WITHOUT CLUSTER` SHARE UPDATE EXCLUSIVE, which no cost reports (`AlterTableGetLockLevel`, confirmed with `pg_locks`); none rewrites. `ALL IN TABLESPACE` takes ACCESS EXCLUSIVE and a `Rewrite` per moved table; no action or statement has a row flow. `fromDatabaseSchema` writes one `ALTER TABLE` with `OWNER TO`, `CLUSTER ON` and `REPLICA IDENTITY` after the table's indexes (`tablePropertyStatements`); `canonicalDatabaseSchema` keeps the three keys. The native catalog snapshot (`tests/native/catalog.ts`, `tables`) reports `owner` (null for the running role), `replicaIdentity` (`full`, `nothing`, `index <name>`; an `i` with no `indisreplident` index reads as `nothing`) and `clusterOn`. Tests: `tests/alter-table-index-properties.test.ts`, `tests/native/alter-table-index-properties.ts` (the tablespace and role forms run natively; the coverage probes of `OWNER TO` and `ALL IN TABLESPACE` stay blocked by the `CREATE ROLE cov_rel_owner` setup, which the roles roadmap owns).
+**Owner, clustering, replica identity and `ALL IN TABLESPACE` (PGT-03-5).** `AlterTablePropertyAction` adds `OwnerTo` (`role`: a folded name, or one of `ownerWords`: `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER`; a quoted role spelled like one of those words reads as the word), `ClusterOn`, `SetWithoutCluster` and `ReplicaIdentity` (`identity`: `DEFAULT`, `FULL`, `NOTHING` or `{ index }`); `AlterTableMoveAll` (`ALTER TABLE ALL IN TABLESPACE name [OWNED BY role, …] SET TABLESPACE name [NOWAIT]`) is a statement of its own, read by the `ALTER_TABLE` member of `codecs/schema.ts` when the words after `ALTER TABLE` are `ALL IN TABLESPACE`. Replay: an owner word leaves `postgresql:owner` absent, a named role is recorded and checked since PGP-02-3 (`UndeclaredRole`; Decision 3.1). `ClusterOn` and `ReplicaIdentity USING INDEX` check the index in `model/index-properties.ts`, in the order of `check_index_is_clusterable` (`cluster.c`) and `ATExecReplicaIdentity` (`tablecmds.c`), checked on 18.7: a missing index is `UndeclaredIndex`; a table, view or sequence of that name is `"%s" is not an index` (`index_open`, before the table check, which Decision 2's table does not list); an index of another table is `"%s" is not an index for table "%s"`; then the access method (only `btree` and `gist` cluster; `hash`, `gin`, `spgist`, `brin` and the extension methods, `hnsw` and `ivfflat` among them, do not: their handlers leave `amclusterable` false), then a partial index; for the replica identity a non-unique, deferrable, expression or partial index and a nullable key column. The index is a plain index or the index of a primary key or unique constraint. The two properties name the index: `RENAME CONSTRAINT` of its constraint renames them, `ALTER COLUMN … TYPE`, a column or table rename keep them, and `DROP INDEX`, `DROP CONSTRAINT` and `DROP COLUMN` (`CASCADE` too) remove `clusterOn` and turn a replica identity on that index into `"nothing"` (`withSettledIndexProperties`). `ALTER COLUMN … DROP NOT NULL` of a key column of the replica identity index is refused (`column "%s" is in index used as replica identity`). `ALL IN TABLESPACE` moves each structure table (not external, not temporary) of the tablespace (`pg_default` matches absent) whose owner matches `OWNED BY` (a word matches an absent owner, a name the recorded one); a move to the same tablespace and `NOWAIT` have no effect; only tables move, as in PostgreSQL. Passes: all four actions are MISC (`ATPrepCmd`), so a `DROP COLUMN` of the same statement runs before them. Costs: `OWNER TO` and `REPLICA IDENTITY` take ACCESS EXCLUSIVE, `CLUSTER ON` and `SET WITHOUT CLUSTER` SHARE UPDATE EXCLUSIVE, which no cost reports (`AlterTableGetLockLevel`, confirmed with `pg_locks`); none rewrites. `ALL IN TABLESPACE` takes ACCESS EXCLUSIVE and a `Rewrite` per moved table; no action or statement has a row flow. `fromDatabaseSchema` writes one `ALTER TABLE` with `OWNER TO`, `CLUSTER ON` and `REPLICA IDENTITY` after the table's indexes (`tablePropertyStatements`); `canonicalDatabaseSchema` keeps the three keys. The native catalog snapshot (`tests/native/catalog.ts`, `tables`) reports `owner` (null for the running role), `replicaIdentity` (`full`, `nothing`, `index <name>`; an `i` with no `indisreplident` index reads as `nothing`) and `clusterOn`. Tests: `tests/alter-table-index-properties.test.ts`, `tests/native/alter-table-index-properties.ts` (the tablespace and role forms run natively; the coverage probes of `OWNER TO` and `ALL IN TABLESPACE` are modelled since PGP-07-7).
 
-**Generate (PGT-03-7).** A new table writes `UNLOGGED`, `USING`, `WITH (…)` and `TABLESPACE` in its `CREATE TABLE` (`tableSyntax`) and `OWNER TO`, `CLUSTER ON` and `REPLICA IDENTITY` as `ALTER TABLE` operations after its indexes (phase 12, `propertyActionsOf`). `TableOptionsChanged` lowers key by key in `migration/table-properties.ts` (`propertyChanges`), to the `AlterTablePropertyAction` nodes of the `ALTER TABLE` codec, which `AlterTableAction` now includes and `encode.ts` writes through `grammar.alterTable`. Slots: _released_ (before phase 4's index drops) holds a replica identity or clustering change whose old index the migration drops or that no longer names an index; _persistence_ and _storage_ (phase 9d, after the column work) hold the other keys; _indexed_ (after phase 12's index creation) holds `CLUSTER ON` and `REPLICA IDENTITY USING INDEX`. A property naming an index the migration drops and creates again is written again, since dropping the index forgets it. A property naming an index built after `COMMIT` (`CONCURRENTLY`) is `UnsatisfiableOrder`. Persistence order (`lower.ts`, "Phase 9d"): over the kept foreign keys between tables that change in the same direction, referencing tables first for `SET UNLOGGED`, referenced first for `SET LOGGED`; self-references are ignored; the foreign keys among tables left in a cycle are dropped (phase 5) and added again (phase 11). Foreign keys that are new, dropped or retyped need no order. `UnsupportedTableOption` now means an option key that is not one of the seven properties, or a value of another shape (`unsupportedOptionKeys`); its message names the key. Tests: `tests/migration.test.ts` (statements, order, the refusal), fixtures `table-properties-{create,add,remove,index-swap}` in `tests/fixtures/migrations`, and `table-properties-change`, `table-persistence-{linked,cycle}`, `table-unlogged-{create,change}` in `tests/fixtures/migrations-driver-pending` (read by `tests/native/migrations.ts` only: the driver refuses `CREATE UNLOGGED TABLE` and does not fingerprint table properties yet; move them when it does). Not done: an access method or tablespace is not checked, so `SET ACCESS METHOD` and `SET TABLESPACE` with a name the server lacks fail when applied; `owner` and the non-default tablespace and access method are tested by the statements of `tests/migration.test.ts` only, not natively.
+**Generate (PGT-03-7).** A new table writes `UNLOGGED`, `USING`, `WITH (…)` and `TABLESPACE` in its `CREATE TABLE` (`tableSyntax`) and `OWNER TO`, `CLUSTER ON` and `REPLICA IDENTITY` as `ALTER TABLE` operations after its indexes (phase 12, `propertyActionsOf`). `TableOptionsChanged` lowers key by key in `migration/table-properties.ts` (`propertyChanges`), to the `AlterTablePropertyAction` nodes of the `ALTER TABLE` codec, which `AlterTableAction` now includes and `encode.ts` writes through `grammar.alterTable`. Slots: _released_ (before phase 4's index drops) holds a replica identity or clustering change whose old index the migration drops or that no longer names an index; _persistence_ and _storage_ (phase 9d, after the column work) hold the other keys; _indexed_ (after phase 12's index creation) holds `CLUSTER ON` and `REPLICA IDENTITY USING INDEX`. A property naming an index the migration drops and creates again is written again, since dropping the index forgets it. A property naming an index built after `COMMIT` (`CONCURRENTLY`) is `UnsatisfiableOrder`. Persistence order (`lower.ts`, "Phase 9d"): over the kept foreign keys between tables that change in the same direction, referencing tables first for `SET UNLOGGED`, referenced first for `SET LOGGED`; self-references are ignored; the foreign keys among tables left in a cycle are dropped (phase 5) and added again (phase 11). Foreign keys that are new, dropped or retyped need no order. `UnsupportedTableOption` now means an option key that is not one of the seven properties, or a value of another shape (`unsupportedOptionKeys`); its message names the key. Tests: `tests/migration.test.ts` (statements, order, the refusal), fixtures `table-properties-{create,add,remove,index-swap}` in `tests/fixtures/migrations`, and `table-properties-change`, `table-persistence-{linked,cycle}`, `table-unlogged-{create,change}` in `tests/fixtures/migrations-driver-pending` (read by `tests/native/migrations.ts` only: the driver refuses `CREATE UNLOGGED TABLE` and does not fingerprint table properties yet; move them when it does). Tablespace names are checked since PGP-02-4 (`UndeclaredTablespace`), and the driver's preflight checks a declared external tablespace (PGP-02-5); access methods are checked since PGC-02-5, "Access methods"; `owner` and the non-default tablespace and access method are tested by the statements of `tests/migration.test.ts` only, not natively.
 
 **Breaking changes (PGT-03-7):** `UnsupportedTableOption` is raised for an unknown option key or value shape only, with the key in its message (`CreateTable` options and `TableOptionsChanged` of known keys lower instead of being refused); `AlterTableAction` of the migration plan includes `AlterTablePropertyAction`.
 
@@ -3076,7 +3290,7 @@ PGT-04-6. `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name | ALL | USER`: parse
 
 **Write back** (`stateStatements`, `model/triggers.ts`). After the triggers, per table in model order: `ALTER TABLE t DISABLE TRIGGER ALL` when its internal states (check sides of its foreign keys, action sides of those that reference it, recheck triggers) are all `disabled`; then, for the user triggers whose state differs from what `ALL` left, one `… TRIGGER USER` when they all share one state that `USER` can set, else `… TRIGGER name` in name order. Internal states in more than one mode, or one that `ALL` cannot give (`replica`, `always`), are an `EncodeError` with the message of `unreproducibleStatesMessage`, which names the table and its constraints; PGT-04-7 reuses it for the diff refusal. The written text is replayed and compared with the model, so a state on a constraint that has no such trigger is refused too.
 
-**Data flow** (`model/data-flow.ts`). `firedTriggers` skips `disabled` and `replica` triggers (replay runs in the origin role), so `TriggersFire` lists only the triggers that fire and `sideWrites` does not count them. A foreign key's action is dropped from the side writes when its `actionTriggers` is `disabled` or `replica` (`ForeignKeyReference.actionTriggers`). No other check reads a foreign key: the fit checks assume none holds (`uniqueKeys` already ignores deferrable keys, whose recheck trigger decides), so `checkTriggers` and `recheckTrigger` change no flow today.
+**Data flow** (`model/data-flow.ts`). `firedTriggers` skips the triggers that do not fire in the role at the statement (`firesIn`, [PGS-03-7](#session_replication_role-and-row_security-pgs-03-7)), so `TriggersFire` lists only the triggers that fire and `sideWrites` does not count them. A foreign key's action is dropped from the side writes when its action triggers (`ForeignKeyReference.actionTriggers`) do not fire in that role. No other check reads a foreign key: the fit checks assume none holds (`uniqueKeys` already ignores deferrable keys, whose recheck trigger decides), so `checkTriggers` and `recheckTrigger` change no flow today.
 
 **Generate** (`migration/trigger-states.ts`, called by `lowerMigration` after the tail statements, so after every statement that creates a trigger). A state never rebuilds anything: `sameDefinition` ignores `checkTriggers`, `actionTriggers` and `recheckTrigger`, and phase 2c compares triggers without `enabled`. The migration then computes, per slot, the state the statements leave and the state the after model wants. Left: `origin` for a trigger the migration creates (phase 12a), a constraint it adds or adds again (`createdConstraints`, a created table), and a deferrable key whose column an `ALTER COLUMN … TYPE` rewrites; the before state otherwise (`keptConstraints`, the before triggers by after key). A table whose slots differ gets `ENABLE | DISABLE TRIGGER ALL`, which also gives its user triggers that state; then the user triggers that differ are written as one `… TRIGGER USER` when all of them differ to the same `origin` or `disabled`, else by name in name order. A slot that differs on a table whose wanted internal states are in more than one mode, or `replica` or `always`, is `UnreproducibleTriggerState` (`MigrationPlanError`, message of `unreproducibleStatesMessage`); the same states left as they are, or a model that only holds them, are not refused. `fromDatabaseSchema` of the lowering validation drops those tables' internal states first (`withoutUnreproducibleStates`), so the refusal is the diagnostic and not an `EncodeError`. Down migrations lower the reversed models with the same rules. Output for models without states is unchanged. Fixtures `trigger-state-user`, `trigger-state-all` and `trigger-state-rebuilt-fk` are in `fixtures/migrations-driver-pending/`: the driver does not read a disabled trigger or the internal triggers yet (`Unsupported live schema object disabled trigger`). They run natively up and down against `pg_trigger.tgenabled`; `tests/trigger-migrations.test.ts` covers the rules and the refusal.
 
@@ -3124,7 +3338,7 @@ Parameters of an extension access method (`hnsw`, `ivfflat`) are recorded as wri
 
 **Generate.** `indexSyntax` writes the clauses of a new index (values as strings, which PostgreSQL reads for every type); `canonical` keeps the keys; a changed property is `ALTER INDEX` (PGT-06-4, below). `extract` takes the two options from the parsed `pg_get_indexdef`.
 
-**Native checks** (`tests/native/index-properties.ts`, PostgreSQL 18.7): each method's parameters, every clause together, operator class parameters and a real tablespace, replayed, written back and compared by `catalogSnapshot` (now with `reloptions`, tablespace and `attoptions` per index); 20 bound and name refusals compared with PostgreSQL's message; operator class parameters PostgreSQL refuses are recorded. Fixture `migrations-driver-pending/index-properties-create`: the driver refuses indexes with storage parameters, a tablespace or operator class parameters (`Unsupported live schema object index`); move it to `migrations` when it reads them.
+**Native checks** (`tests/native/index-properties.ts`, PostgreSQL 18.7): each method's parameters, every clause together, operator class parameters and a real tablespace, replayed, written back and compared by `catalogSnapshot` (now with `reloptions`, tablespace and `attoptions` per index); 20 bound and name refusals compared with PostgreSQL's message; operator class parameters PostgreSQL refuses are recorded. Fixture `migrations-driver-pending/index-properties-create`: the driver refuses indexes with storage parameters or operator class parameters (`Unsupported live schema object index`); move it to `migrations` when it reads them.
 
 **Breaking changes:** `CreateIndex` gains `parameters` and `tablespace`, `IndexTerm` gains `opclassParameters`; the index options `postgresql:parameters` and `postgresql:tablespace` and the term key `opclassParameters`; `defaultTablespace` of `model/table-options.ts` is exported.
 
@@ -3142,7 +3356,7 @@ Parameters of an extension access method (`hnsw`, `ivfflat`) are recorded as wri
 
 **Write back.** `indexPropertyStatements` (`model/tables.ts`) writes one `ALTER INDEX … SET STATISTICS` per index and one `DEPENDS ON EXTENSION` per extension, for plain and key indexes, after the table's indexes and property statements; `tableStatements` leaves the two options out of `CREATE INDEX`, `tableConstraintSyntax` leaves `dependsOn` out of the constraint. `indexSyntax` refuses them, so callers pass `withoutAlterOptions(index)` and write them as `ALTER INDEX` (PGT-06-4, below). `canonical` keeps the keys. `extract` puts the statements in the part of their table. The native catalog snapshot reports `statistics` (`attstattarget` per index column) and `dependsOn` (`pg_depend` type `x`) per index.
 
-**Native checks** (`tests/native/alter-index.ts`, PostgreSQL 18.7): 33 forms replayed, written back and compared by `catalogSnapshot`; 33 refusals with PostgreSQL's SQLSTATE and message; `DROP EXTENSION` of a dependent index and of a key's; the locks of nine forms against the cost items; `ALL IN TABLESPACE` with a real tablespace and a role. `tests/alter-index.test.ts` covers parse, print, replay, costs and write-back without a server. The coverage report shows the `ALL IN TABLESPACE` probes blocked by the role setup, as for `ALTER TABLE`.
+**Native checks** (`tests/native/alter-index.ts`, PostgreSQL 18.7): 33 forms replayed, written back and compared by `catalogSnapshot`; 33 refusals with PostgreSQL's SQLSTATE and message; `DROP EXTENSION` of a dependent index and of a key's; the locks of nine forms against the cost items; `ALL IN TABLESPACE` with a real tablespace and a role. `tests/alter-index.test.ts` covers parse, print, replay, costs and write-back without a server. The `ALL IN TABLESPACE` probes are modelled since PGP-07-7, as for `ALTER TABLE`.
 
 **Breaking changes:** the statements `AlterIndex`, `AlterIndexRename`, `AlterIndexDependsOn` and `AlterIndexMoveAll` (type `AlterIndexStatement`); the index options `postgresql:statistics` and `postgresql:dependsOn` and the constraint property `dependsOn`; the catalog snapshot rows of indexes gain `statistics` and `dependsOn`; `decodeMoveAll`, `encodeMoveAll`, `holderOfName`, `setIndexes`, `moveComments`, `slot`, `parameterKey` and `withoutAlterOptions` are exported.
 
@@ -3412,11 +3626,11 @@ A list keeps the first of equal values. Overlap is checked among the literals it
 
 Effect of `ATTACH`: `postgresql:partitionOf` is set (`{ name, schema, bound }`); every column is `Inherited` with `count` 1 and no `local`; the parent's `CHECK` and `NOT NULL` get `inherited: 1` and no `local`, the table's own constraints stay as they are; the table keeps its column order, its constraint names (a `NOT NULL` keeps the table's own name, unlike `PARTITION OF`, which takes the parent's) and its defaults. Effect of `DETACH`: the link is removed; `detachedFromParent` (the `NO INHERIT` of inheritance) makes the columns and constraints local. `PARTITION OF` written back from an attached table is not the same table (column order, constraint names, defaults), which the write-back refuses with its usual "values that PostgreSQL does not represent as given" when it would differ; `generate` waits for PGT-08-10.
 
-`CONCURRENTLY` and `FINALIZE` leave a `CHECK` on the table, which PostgreSQL adds in the step that completes the detach (`DetachAddConstraintIfNeeded`, checked natively): the partition constraint, from the bound of the partition after the bounds of its ancestors (`partitionQual`). Name: the derived name of a `CHECK` (`<table>_<column>_check`, `<table>_check` over several columns), with a number when taken (`c_a_check1`); none when the table already has the same expression. A list gives `key IS NOT NULL AND key = v` (`= ANY (v::type[])` for several, `key IS NULL OR …` with `NULL`, `key` and `NOT key` for a boolean), a range gives `IS NOT NULL` of every key column, the equal leading datums, then the lower and upper arms as PostgreSQL builds them (`>=` after the last or before `MINVALUE`, `<=` before `MAXVALUE`); a hash partition gets none. `FINALIZE` detaches an attached partition, as ADR 0056 Decision 5.6 says (PostgreSQL refuses it without a pending detach, which replay does not hold), and gives the same `CHECK`. Known limits: a constant of a type the model does not coerce (anything but `smallint`, `integer`, `bigint`, `text`, `character varying`, `boolean`) is the stored bound text cast to the column's type, where PostgreSQL prints its computed constant (`1.50::numeric(5,2)`, a `timestamptz` in the session's zone); a `character varying` key is not cast to `text` as PostgreSQL does; a table whose constraints merely imply the partition constraint gets the `CHECK` here and not in PostgreSQL; the constraint is not copied to the partitions of a partitioned table that is detached (PGT-08-5).
+`CONCURRENTLY` and `FINALIZE` leave a `CHECK` on the table, which PostgreSQL adds in the step that completes the detach (`DetachAddConstraintIfNeeded`, checked natively): the partition constraint, from the bound of the partition after the bounds of its ancestors (`partitionQual`). Name: the derived name of a `CHECK` (`<table>_<column>_check`, `<table>_check` over several columns), with a number when taken (`c_a_check1`); none when the table already has the same expression. A list gives `key IS NOT NULL AND key = v` (`= ANY (v::type[])` for several, `key IS NULL OR …` with `NULL`, `key` and `NOT key` for a boolean), a range gives `IS NOT NULL` of every key column, the equal leading datums, then the lower and upper arms as PostgreSQL builds them (`>=` after the last or before `MINVALUE`, `<=` before `MAXVALUE`); a hash partition gets none. `FINALIZE` detaches an attached partition, as ADR 0056 Decision 5.6 says (PostgreSQL refuses it without a pending detach, which replay does not hold), and gives the same `CHECK`. Known limits: a constant of a type the model does not coerce (anything but `smallint`, `integer`, `bigint`, `text`, `character varying`, `boolean`) is the stored bound text cast to the column's type, where PostgreSQL prints its computed constant (`1.50::numeric(5,2)`, a `timestamptz` in the session's zone); a `character varying` key is not cast to `text` as PostgreSQL does; a table whose constraints merely imply the partition constraint gets the `CHECK` here and not in PostgreSQL. The partitions of a partitioned table that is detached take the constraint too, under its name (PGS-09-4).
 
 **Not checked** (cannot be known statically): that the rows of the attached table fit the bound (`partition constraint of relation "c" is violated by some row`), and the rows that move out of a `DEFAULT` partition. They are what the `Scan` below stands for.
 
-**Data flow.** `ATTACH` costs a `Scan` with reason `check` on the table and on the parent's `DEFAULT` partition when it has one (ADR 0056 Decision 5.11), and ACCESS EXCLUSIVE locks on both (`pg_locks`, PostgreSQL 18.7: the table, the default partition; the parent takes SHARE UPDATE EXCLUSIVE, below what a cost reports). `DETACH` scans nothing and locks the parent, the partition and the default partition ACCESS EXCLUSIVE; `CONCURRENTLY` takes SHARE UPDATE EXCLUSIVE on the parent (not reported) and ACCESS EXCLUSIVE on the partition when it completes (a second session holding ACCESS SHARE on the partition blocks it, checked natively), so it reports that lock only. No structure step: the tables keep their columns. The driver refuses `CONCURRENTLY` and `FINALIZE` in PGT-08-9, not here.
+**Data flow.** `ATTACH` costs a `Scan` with reason `check` on the table and on the parent's `DEFAULT` partition when it has one (ADR 0056 Decision 5.11), and ACCESS EXCLUSIVE locks on both (`pg_locks`, PostgreSQL 18.7: the table, the default partition; the parent takes SHARE UPDATE EXCLUSIVE, below what a cost reports). `DETACH` scans nothing and locks the parent, the partition and the default partition ACCESS EXCLUSIVE; `CONCURRENTLY` takes SHARE UPDATE EXCLUSIVE on the parent (not reported) and ACCESS EXCLUSIVE on the partition when it completes (a second session holding ACCESS SHARE on the partition blocks it, checked natively), so it reports that lock only. No structure step: the tables keep their columns. The driver runs `CONCURRENTLY` as a step after `COMMIT` and refuses `FINALIZE` (PGS-09-4).
 
 The foreign keys and row triggers of the parent are cloned at `ATTACH` and dropped or made the table's own at `DETACH` (see "Partitions: foreign keys and triggers").
 
@@ -3516,13 +3730,13 @@ ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, W
 
 ### Domains and collations: driver (PGE-11-2-b)
 
-`canonicalDatabaseSchema` holds `collations` (identity, name and comment, an empty `definition`) and `domains` (no `postgresql:owner`, `postgresql:default` as `true`, `postgresql:checks` as `{ name, notValid? }` sorted by name, a `postgresql:collationSchema` of `public` or `pg_catalog` dropped); both lists are omitted when empty. `ExtractDefinitions` gains `domainChecks` (`pg_get_constraintdef`, by domain and constraint), `domainDefaults` (`pg_get_expr(typdefaultbin, 0)`) and `collations` (`CollationProperties`); `restoreDefinitions` puts the parsed expressions and the collation properties into the model, refusing a domain whose text is missing or unreadable.
+`canonicalDatabaseSchema` holds `collations` (identity, name and comment, and a `definition` that holds `owner` when recorded) and `domains` (`postgresql:owner` when recorded, `postgresql:default` as `true`, `postgresql:checks` as `{ name, notValid? }` sorted by name, a `postgresql:collationSchema` of `public` or `pg_catalog` dropped); both lists are omitted when empty. `ExtractDefinitions` gains `domainChecks` (`pg_get_constraintdef`, by domain and constraint), `domainDefaults` (`pg_get_expr(typdefaultbin, 0)`) and `collations` (`CollationProperties`); `restoreDefinitions` puts the parsed expressions and the collation properties into the model, refusing a domain whose text is missing or unreadable.
 
 **Breaking changes:** `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations`; the canonical model gains `collations` and `domains`.
 
 ### Types and typed tables: driver (PGE-11-2-c)
 
-`canonicalDatabaseSchema` drops `postgresql:owner` from `types`; the rest of their `definition` (attributes, range options, shell) is kept as replay holds it. The package exports `multirangeIdentity`, which the driver uses to tell a named multirange type from the derived one.
+`canonicalDatabaseSchema` keeps `postgresql:owner` of `types`; the rest of their `definition` (attributes, range options, shell) is kept as replay holds it. The package exports `multirangeIdentity`, which the driver uses to tell a named multirange type from the derived one.
 
 **Breaking changes:** canonical `types` have no `postgresql:owner`.
 
@@ -3561,7 +3775,7 @@ PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-table
 
 **Parse.** `TableLike` (`_tag: "Like"`) is a `TableElement`: `source` is `{ name, schema? }` and `options` the ordered list of `{ include, kind }`, printed `LIKE s INCLUDING ALL EXCLUDING COMMENTS`. The language service resolves and completes `source` as a table use (`TableLike` node).
 
-**Replay** (`model/like.ts`, `likeCopy` and `tableModel` in `database.ts`). `likeFlags` applies the options in order (`ALL` sets all; `STATISTICS` changes nothing the model holds). The columns are copied where the element stands, so a constraint of the new table may name them; a column name that appears twice is `DuplicateColumn`, `column "x" specified more than once`. Checked natively (`tests/native/create-table-like.ts`, PostgreSQL 18.7), and ADR 0056 Decision 10.1 corrected where it differed:
+**Replay** (`model/like.ts`, `likeCopy` and `tableModel` in `database.ts`). `likeFlags` applies the options in order (`ALL` sets all). The columns are copied where the element stands, so a constraint of the new table may name them; a column name that appears twice is `DuplicateColumn`, `column "x" specified more than once`. Checked natively (`tests/native/create-table-like.ts`, PostgreSQL 18.7), and ADR 0056 Decision 10.1 corrected where it differed:
 
 | Copied                                               | When                     | Detail                                                                                                                                                                                                                                                                  |
 | ---------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3574,12 +3788,13 @@ PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-table
 | `PRIMARY KEY`, `UNIQUE`, `EXCLUDE`, indexes          | `INDEXES`                | named as PostgreSQL derives them for the new table (`likeIndexes`), after the table's own keys, with its counters (`t_pkey1`); `dependsOn`, index statistics, the `CONCURRENTLY` opt-in and trigger states are not copied; a second primary key is `IncompatibleChange` |
 | `STORAGE`, `COMPRESSION`                             | `STORAGE`, `COMPRESSION` |                                                                                                                                                                                                                                                                         |
 | comments of columns, `CHECK` constraints and indexes | `COMMENTS`               | copied from the comment map as it is at the statement (`copyComments`); the comment of a key constraint is not copied by PostgreSQL                                                                                                                                     |
+| extended statistics                                  | `STATISTICS`             | each object of the source on the new table (`likeStatistics`), after the table: named as `CREATE STATISTICS` derives it for the table (`derivedStatisticsName`), with its columns, expressions and kinds; the statistics target and owner are not copied, natively      |
 
 Never copied: foreign keys, triggers, table properties, column statistics targets and attribute options (no option copies them, natively). The copy holds no `Inherited` entry and no `inherited` / `local` key, also from an inheritance child; with `INHERITS` the copied columns merge with the parents as local columns. A copied name equal to another explicit constraint name of the table is `IncompatibleChange` (`constraint "x" for relation "t" already exists`).
 
 **Sources.** A table, an external table, a temporary table (`pg_temp` first for an unqualified name) and a view or materialized view, whose columns are its result columns (`resultTypes`, as `CREATE TABLE … AS` types them: nullable, no collation, an untyped column is `NotModelledYet`). A name that is an index, sequence, constraint index or identity sequence is `WrongObjectKind` (`relation "i" is invalid in LIKE clause`); a missing one `UndeclaredTable` (`relation "x" does not exist`). A partitioned table is a source as a table is: its columns, `NOT NULL`, defaults, checks, keys and indexes copy by option, and the copy is a plain table with no `PARTITION BY` (checked natively, `tests/native/partitioned-tables.ts`); with its own `PARTITION BY` the copied keys must hold the key rule of Partitions. PostgreSQL also accepts a composite type and a foreign table, which the model does not hold yet (they are `UndeclaredTable` here until the objects exist).
 
-**Engine details left out of the model.** The sequence of an identity that `LIKE` creates is typed `bigint` with the source's limits as explicit `MINVALUE` / `MAXVALUE`; the model has no sequence type, so the native test compares the catalogs without `identitySequences.type`. `INCLUDING STATISTICS` copies extended statistics, which `CREATE STATISTICS` (not parsed) would create; the native test checks that fact without replay. PostgreSQL picks `t_a_seq1` when `t_a_seq` exists, and the replay refuses the collision as for any identity (`identityNameProblem`). Comments on `NOT NULL` constraints are not supported by the model, so none are copied.
+**Engine details left out of the model.** The sequence of an identity that `LIKE` creates is typed `bigint` with the source's limits as explicit `MINVALUE` / `MAXVALUE`; the model has no sequence type, so the native test compares the catalogs without `identitySequences.type`. `INCLUDING STATISTICS` copies extended statistics with the replay's model (`likeStatistics`); the native test (`statistics: LIKE …`) compares them with the catalog after the written-back replay. PostgreSQL picks `t_a_seq1` when `t_a_seq` exists, and the replay refuses the collision as for any identity (`identityNameProblem`). Comments on `NOT NULL` constraints are not supported by the model, so none are copied.
 
 **Data flow.** `TableCreated` lists the copied columns with their defaults (the table after the statement). **Write-back** writes a plain table: the copied `NOT NULL` names, checks, keys, indexes and comments, with no `LIKE`.
 
@@ -3687,11 +3902,11 @@ The driver reads a column collation only when it differs from the type's (`name`
 
 **Model.** `types` holds `kind: "base"`; the definition has `postgresql:input`, `output`, `receive`, `send`, `typmod-in`, `typmod-out`, `analyze`, `subscript` (`{ name, schema }`, `pg_catalog` for a built-in) and, only when not PostgreSQL's default (variable length, not passed by value, `int4` alignment, `plain` storage, category `U`, not preferred, delimiter `,`, not collatable, no default), `internallength`, `passedbyvalue`, `alignment`, `storage`, `category`, `preferred`, `default`, `delimiter`, `collatable`, plus `like` and `element` (model types). With `LIKE` the defaults of length, passing, alignment and storage are the other type's, so a property written then is kept even when it equals the plain default. Category and delimiter keep their first character (`'ab'` is `a`; `DELIMITER = ''` is kept as the empty string). The value domain is `anything`.
 
-**Replay** (`baseModel`, checked natively, `tests/native/base-types.ts`). The statement completes the shell type of its name; without one it is `UndeclaredType` (`type "t" does not exist`) and a name that something else holds is `DuplicateType`. The checks follow `DefineType` and stop at the first: missing `INPUT`/`OUTPUT`, `TYPMOD_OUT` without `TYPMOD_IN`, category, alignment and storage words, `LIKE` and `ELEMENT` types (a shell type is `type "t" is only a shell`), then each function in order. A function is found by name and signature among the built-ins and the declared and external functions: `INPUT` `(cstring)` or `(cstring, oid, integer)` returning the type, `OUTPUT` `(type)` returning `cstring`, `RECEIVE` `(internal)` or `(internal, oid, integer)` returning the type, `SEND` `(type)` returning `bytea`, `TYPMOD_IN` `(cstring[])` returning `integer`, `TYPMOD_OUT` `(integer)` returning `cstring`, `ANALYZE` `(internal)` returning `boolean`, `SUBSCRIPT` `(internal)` returning `internal`; none found is `UndeclaredFunction` (42883), a wrong result `IncompatibleChange` (42P17), and `array_subscript_handler` is refused for a user type. Then the size rules (`invalid type internal size`, passed-by-value sizes 1, 2, 4, 8 with their alignments `c`, `s`, `i`, `d`, variable-length alignment `i` or `d`, `-2` with `c`, `fixed-size types must have storage PLAIN`) and `ELEMENT` without `SUBSCRIPT` (`element type cannot be specified without a subscripting function`, 22023). With `LIKE`, a rule that needs a value that is not written is not checked (the model holds no `typlen`, `typalign` or `typstorage` of built-in types), and the length of an `ELEMENT` type is not checked. `DECLARE EXTERNAL FUNCTION` accepts pseudo-types in arguments and results (`cstring`, `internal`, `cstring[]`, …; `CREATE FUNCTION` still refuses them) and its signature may name a shell type; a shell type used elsewhere stays `only a shell`. The functions live in a schema the document does not manage (`ExternalInManagedNamespace` otherwise).
+**Replay** (`baseModel`, checked natively, `tests/native/base-types.ts`). The statement completes the shell type of its name; without one it is `UndeclaredType` (`type "t" does not exist`) and a name that something else holds is `DuplicateType`. The checks follow `DefineType` and stop at the first: missing `INPUT`/`OUTPUT`, `TYPMOD_OUT` without `TYPMOD_IN`, category, alignment and storage words, `LIKE` and `ELEMENT` types (a shell type is `type "t" is only a shell`), then each function in order. A function is found by name and signature among the built-ins and the declared and external functions: `INPUT` `(cstring)` or `(cstring, oid, integer)` returning the type, `OUTPUT` `(type)` returning `cstring`, `RECEIVE` `(internal)` or `(internal, oid, integer)` returning the type, `SEND` `(type)` returning `bytea`, `TYPMOD_IN` `(cstring[])` returning `integer`, `TYPMOD_OUT` `(integer)` returning `cstring`, `ANALYZE` `(internal)` returning `boolean`, `SUBSCRIPT` `(internal)` returning `internal`; none found is `UndeclaredFunction` (42883), a wrong result `IncompatibleChange` (42P17), and `array_subscript_handler` is refused for a user type. Then the size rules (`invalid type internal size`, passed-by-value sizes 1, 2, 4, 8 with their alignments `c`, `s`, `i`, `d`, variable-length alignment `i` or `d`, `-2` with `c`, `fixed-size types must have storage PLAIN`) and `ELEMENT` without `SUBSCRIPT` (`element type cannot be specified without a subscripting function`, 22023). With `LIKE`, a rule that needs a value that is not written is not checked (the model holds no `typlen`, `typalign` or `typstorage` of built-in types), and the length of an `ELEMENT` type is not checked. `DECLARE EXTERNAL FUNCTION` and `CREATE FUNCTION` accept pseudo-types in arguments and results (`cstring`, `internal`, `cstring[]`, …; PGO-06-2) and their signatures may name a shell type (`CREATE FUNCTION` only in a language other than SQL); a shell type used elsewhere stays `only a shell`. The functions live in a schema the document does not manage (`ExternalInManagedNamespace` otherwise).
 
 **Generate.** `createTypeStatements` writes a base type as its `CreateShellType` and its `CreateBaseType`. The schema document puts the shell with the other types, then the external declarations, then the completions and the types that use a base type (`firstLate` in `fromDatabaseSchema`); a migration creates the shell then the type, and drops the type once. A change to an existing base type, or a shell completed by a later model, is `UnsupportedTypeChange` naming the property (`CATEGORY`, `INTERNALLENGTH`, …) unless `ALTER TYPE … SET` or the shell completion writes it (ALTER TYPE in diff and generate). The native snapshot's `types` rows carry a `base` record (length, passing, alignment, category, delimiter, element, the seven functions, the array type) for base types outside extensions. Migration fixtures cannot carry the external functions (a fixture's `before.sql` is run as written), so the native checks compare `pg_type` after the written document instead.
 
-**Left to later tasks.** The probes stay blocked by setup (`LANGUAGE internal` functions) until the schema objects roadmap. `ALTER TYPE … SET (…)` and the diff of a changed base type are in ALTER TYPE and DROP TYPE.
+**Left to later tasks.** The probes were blocked by setup (`LANGUAGE internal` functions) until the schema objects roadmap, which accepts them (PGO-06). `ALTER TYPE … SET (…)` and the diff of a changed base type are in ALTER TYPE and DROP TYPE.
 
 **Breaking changes:** `Statement` and `CreateType` gain `CreateBaseType`; `DatabaseSchema.types` gains kind `base`; a `CREATE TYPE name (…)` no longer fails to parse; `DECLARE EXTERNAL FUNCTION` accepts pseudo-types.
 
@@ -3723,7 +3938,7 @@ Enum changes keep `migration/enum-changes.ts`.
 
 **Refusals.** `UnsupportedTypeChange` ("Type X changes its P, which PostgreSQL cannot change in place for K types; …", no new code) names the type and the property for: the kind (but shell to base), a range's subtype and options, the name or schema of a range type (its multirange type and constructors keep their names), a base type's other properties (I/O functions, `CATEGORY`, `INTERNALLENGTH`, `PASSEDBYVALUE`, …), a storage back to `PLAIN`, an attribute order other than the kept ones then the new ones, the type or collation of an attribute while a column holds the type, and the comment of a type (no `COMMENT ON TYPE` diff in core yet). Enum label removal and reordering keep `UnsupportedEnumValueRemoval` and `UnsupportedEnumValueOrder`.
 
-**Tests.** `tests/type-alterations.test.ts`: every form and every refusal as statements, and type and attribute renames, the loss question and its `guard` refusal. `SET SCHEMA` with a hand-built `RenameType`. Native, up and down, in `migrations-driver-pending`: `types-attributes`, `types-attributes-typed` (add, drop, retype with `CASCADE`), `types-attribute-retype`, `types-owner` (`pg_database_owner`, the fixture runner cannot create roles), `types-rename`, `types-attribute-rename`, `types-attribute-rename-typed` and `types-attribute-drop` (with `decisions.json`). `tests/native/base-type-alterations.ts` runs `SET` on a base type against `pg_type` (a fixture cannot carry the external functions; `STORAGE` is up only). `SET SCHEMA` has no native run: no decision produces it. The refusals of a composite are in `fixtures/migrations/unsupported/unsupported-composite-change`.
+**Tests.** `tests/type-alterations.test.ts`: every form and every refusal as statements, and type and attribute renames, the loss question and its `guard` refusal. `SET SCHEMA` with a hand-built `RenameType`. Native, up and down, in `migrations-driver-pending`: `types-attributes`, `types-attributes-typed` (add, drop, retype with `CASCADE`), `types-attribute-retype`, `types-rename`, `types-attribute-rename`, `types-attribute-rename-typed` and `types-attribute-drop` (with `decisions.json`); `types-owner` is in `migrations` (`pg_database_owner`, the fixture runner cannot create roles). `tests/native/base-type-alterations.ts` runs `SET` on a base type against `pg_type` (a fixture cannot carry the external functions; `STORAGE` is up only). `SET SCHEMA` has no native run: no decision produces it. The refusals of a composite are in `fixtures/migrations/unsupported/unsupported-composite-change`.
 
 **Renames and the loss question** (ADR 0057 Decisions 6.2 and 6.3; core's `TypeMigrationDecision`):
 
@@ -3738,7 +3953,7 @@ Enum changes keep `migration/enum-changes.ts`.
 
 ## SQL-standard function bodies and VARIADIC (ADR 0057 settled question 1, PGE-03-5)
 
-**Parse.** `CREATE FUNCTION … RETURN expression` (`FunctionOption` `Return`, the expression read by `bodyExpression`, which may hold subqueries) and `VARIADIC` as an argument mode. `LANGUAGE sql` may be left out with `RETURN`; another language, or a second body (`AS` and `RETURN`), is a 42P13 refusal; `BEGIN ATOMIC` stays refused by name (schema objects roadmap).
+**Parse.** `CREATE FUNCTION … RETURN expression` (`FunctionOption` `Return`, the expression read by `bodyExpression`, which may hold subqueries) and `VARIADIC` as an argument mode. `LANGUAGE sql` may be left out with `RETURN`; another language, or a second body (`AS` and `RETURN`), is a 42P13 refusal; `BEGIN ATOMIC` is read too, see [BEGIN ATOMIC bodies](#begin-atomic-bodies-adr-0061-decision-76-pgo-06-4).
 
 **Model.** The definition holds `returnBody` (the parsed expression) and, when `queryResultTypes` types it, `returnBodyType`, instead of `body`; an argument `mode` may be `variadic`. A name in the body that is not a parameter (bare or qualified by the function name) is `UndeclaredColumn` (42703); the functions, tables and types it reads are resolved at the statement. The body is not checked against `RETURNS` (PGE-05). A `VARIADIC` parameter that is not the last input or not an array is `IncompatibleChange` with PostgreSQL's message (42P13).
 
@@ -3889,6 +4104,188 @@ and ADR 0057 already expected it to do more work. The fixture parse sum is noise
 
 All budgeted measures are within budget.
 
+## Parser speed budget (PostgreSQL schema objects roadmap, ADR 0061)
+
+Baseline of the [PostgreSQL schema objects roadmap](../../docs/roadmaps/postgresql-schema-objects.md), from
+`pnpm bench:dialects` (default parameters), at PGO-01 (2026-12-16):
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 998ed3a9 (PGO-01 baseline; only documentation and one catalog change after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 55.425   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 83.826   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 17.494   |
+| Sum of `parse` over the 33 fixtures                       | 52.869   |
+
+The fixtures are the 33 files of `tests/fixtures/schema/valid`, which stand for the demo files. Only
+a comparison of two commits in one session is meaningful (the machine was at load 3 during this run).
+
+Budget: at PGO-13, run `pnpm bench:dialects` with default parameters on the PGO-01 commit and on the
+final commit, on the same machine, in the same session, on an idle machine. The PostgreSQL synthetic
+(25 tables) `parse`, `languageService.analyze` and `toDatabaseSchema` medians may each be at most 25%
+higher on the final commit (ratio at most 1.25). The sum of the fixtures' `parse` medians is for
+reference only, not pass/fail: PGE-11 measured it as noise (ratios 0.70 to 1.28). Above budget,
+PGO-13 does not close until the parser is brought back within it.
+
+### Budget check at PGO-13 (2026-12-18)
+
+- method: 3 alternating runs of `node scripts/bench/dialect-baseline.ts --synthetic-runs 10` on 998ed3a9 (PGO-01 baseline, a temporary worktree, removed afterwards) and 26e30f40 (HEAD), one session; median of the three per-run PostgreSQL synthetic (25 tables) medians. Load was not idle at the start (1 min 10.4, 5 min 38.8; `fseventsd` and `mds` were busy) and 2.5 to 5.7 (1 min) before each run.
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median of 3 runs)                            | 998ed3a9          | 26e30f40          | Ratio | Budget |
+| --------------------------------------------------------- | ----------------- | ----------------- | ----- | ------ |
+| PostgreSQL synthetic (25 tables), parse                   | 56.029            | 56.597            | 1.01  | 1.25   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 83.181            | 83.629            | 1.01  | 1.25   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 18.178            | 18.685            | 1.03  | 1.25   |
+| Sum of `parse` over the PostgreSQL fixtures (reference)   | 53.912 (33 files) | 55.358 (36 files) | n/a   | none   |
+
+Per-run medians (ms, runs 1 to 3): parse 54.475, 56.029, 56.813 (998ed3a9) and 56.597, 55.172, 57.067 (26e30f40); analyze 83.181, 83.433, 81.889 and 84.686, 83.629, 82.653; toDatabaseSchema 18.239, 17.775, 18.178 and 18.335, 18.685, 19.177. The fixture sum is not comparable: the set grew from 33 to 36 files.
+
+All budgeted ratios are within 1.25.
+
+## Parser speed budget (PostgreSQL catalog objects roadmap, ADR 0073)
+
+Baseline of the [PostgreSQL catalog objects roadmap](../../docs/roadmaps/postgresql-catalog-objects.md), from
+`pnpm bench:dialects` (default parameters), at PGC-01 (2026-12-19):
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 0c34851d (PGC-01 baseline; documentation only after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+- load: 1 min 2.1 before the run, 1.8 after (`uptime`)
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 55.921   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 87.212   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 18.613   |
+| Sum of `parse` over the 36 fixtures                       | 56.770   |
+
+The fixtures are the 36 files of `tests/fixtures/schema/valid`. Only a comparison of two commits in one
+session is meaningful.
+
+Budget: at PGC-10, run `pnpm bench:dialects` with default parameters on the PGC-01 commit and on the
+final commit, on the same machine, in the same session, on an idle machine. The PostgreSQL synthetic
+(25 tables) `parse`, `languageService.analyze` and `toDatabaseSchema` medians may each be at most 25%
+higher on the final commit (ratio at most 1.25). The sum of the fixtures' `parse` medians is for
+reference only, not pass/fail, as PGO-13 settled. Above budget, PGC-10 does not close until the parser is
+brought back within it.
+
+### Budget check at PGC-10 (2026-12-21)
+
+- method: 3 alternating runs of `node scripts/bench/dialect-baseline.ts --synthetic-runs 10` on 0c34851d (PGC-01 baseline, a temporary worktree, removed afterwards) and cee34b4a (HEAD), one session; median of the three per-run PostgreSQL synthetic (25 tables) medians. Load was not idle: 1 min 2.8 to 4.2 before the six runs, 5 min 9.3 to 13.4 (earlier work on the machine).
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median of 3 runs)                            | 0c34851d | cee34b4a | Ratio | Budget |
+| --------------------------------------------------------- | -------- | -------- | ----- | ------ |
+| PostgreSQL synthetic (25 tables), parse                   | 55.916   | 57.937   | 1.04  | 1.25   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 84.675   | 84.292   | 1.00  | 1.25   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 18.712   | 18.941   | 1.01  | 1.25   |
+
+Per-run medians (ms, runs 1 to 3): parse 55.679, 56.057, 55.916 (0c34851d) and 55.807, 59.385, 57.937 (cee34b4a); analyze 84.195, 84.675, 85.409 and 84.035, 89.406, 84.292; toDatabaseSchema 18.345, 18.779, 18.712 and 18.692, 18.993, 18.941.
+
+Uptime before each run (1 min load): 4.22, 2.86, 2.80, 3.38, 3.37, 3.99 for runs 1 to 6 in the order baseline, HEAD, baseline, HEAD, baseline, HEAD.
+
+Verdict: within budget. All three ratios are at most 1.25 (the largest is 1.04).
+
+## Parser speed budget (PostgreSQL roles and privileges roadmap, ADR 0074)
+
+Baseline of the [PostgreSQL roles and privileges roadmap](../../docs/roadmaps/postgresql-roles-privileges.md), from
+`pnpm bench:dialects` (default parameters), at PGP-01 (2026-12-21):
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 7fbc8a8d (PGP-01 baseline; documentation only after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+- load: 1 min 4.5 before the run, 5.7 after (`uptime`); not idle, so the medians are higher than the catalog objects baseline
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 64.062   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 96.581   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 20.593   |
+| Sum of `parse` over the 36 fixtures                       | 63.747   |
+
+The fixtures are the 36 files of `tests/fixtures/schema/valid`. Only a comparison of two commits in one
+session is meaningful.
+
+Budget: at PGP-09, run `pnpm bench:dialects` with default parameters on the PGP-01 commit and on the
+final commit, on the same machine, in the same session, on an idle machine. The PostgreSQL synthetic
+(25 tables) `parse`, `languageService.analyze` and `toDatabaseSchema` medians may each be at most 25%
+higher on the final commit (ratio at most 1.25). The sum of the fixtures' `parse` medians is for
+reference only, not pass/fail, as PGO-13 settled. Above budget, PGP-09 does not close until the parser is
+brought back within it.
+
+### Budget check at PGP-09 (2026-12-24)
+
+- method: 3 alternating runs of `node scripts/bench/dialect-baseline.ts --synthetic-runs 10` on 7fbc8a8d (PGP-01 baseline, a temporary worktree, removed afterwards) and d7a4da34 (HEAD), one session; median of the three per-run PostgreSQL synthetic (25 tables) medians.
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median of 3 runs)                            | 7fbc8a8d | d7a4da34 | Ratio | Budget |
+| --------------------------------------------------------- | -------- | -------- | ----- | ------ |
+| PostgreSQL synthetic (25 tables), parse                   | 57.573   | 56.911   | 0.99  | 1.25   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 84.242   | 84.376   | 1.00  | 1.25   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 18.800   | 19.119   | 1.02  | 1.25   |
+
+Per-run medians (ms, runs 1 to 3 of each commit): parse 57.573, 58.107, 57.374 (7fbc8a8d) and 56.911, 57.785, 56.434 (d7a4da34); analyze 84.242, 83.048, 84.402 and 84.376, 85.682, 83.587; toDatabaseSchema 18.800, 19.032, 18.646 and 19.119, 19.374, 18.752.
+
+Uptime 1 min load before each run, in the order 7fbc8a8d, d7a4da34, alternating: 2.69, 2.96, 2.18, 2.91, 2.66, 2.73 (after the runs: 3.04, 3.39, 2.91, 3.57, 2.95, 4.00). The 5 min load was 3.2 to 3.9 during the runs (earlier work on the machine). The fixtures' `parse` sum was not recorded (reference only).
+
+Verdict: within budget. All three ratios are at most 1.25 (the largest is 1.02).
+
+## Parser speed budget (PostgreSQL operational roadmap, ADR 0075)
+
+Baseline of the [PostgreSQL operational roadmap](../../docs/roadmaps/postgresql-operational.md), from
+`pnpm bench:dialects` (default parameters), at PGS-01 (2026-12-24):
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: c9140a81 (PGS-01 baseline; documentation only after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+- load: 1 min 1.9 before the run, 2.7 after (`uptime`); the 15 min load was 22 to 24 from earlier work
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 54.758   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 83.954   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 18.920   |
+| Sum of `parse` over the 36 fixtures                       | 54.515   |
+
+The fixtures are the 36 files of `tests/fixtures/schema/valid`. Only a comparison of two commits in one
+session is meaningful.
+
+Budget: at PGS-10, run `pnpm bench:dialects` with default parameters on the PGS-01 commit and on the
+final commit, on the same machine, in the same session, on an idle machine. The PostgreSQL synthetic
+(25 tables) `parse`, `languageService.analyze` and `toDatabaseSchema` medians may each be at most 25%
+higher on the final commit (ratio at most 1.25). The sum of the fixtures' `parse` medians is for
+reference only, not pass/fail. Above budget, PGS-10 does not close until the parser is brought back
+within it.
+
+### Budget check at PGS-10 (2026-12-26)
+
+- method: 3 alternating runs of `node scripts/bench/dialect-baseline.ts --synthetic-runs 10` on c9140a81 (PGS-01 baseline, a temporary worktree, removed afterwards) and 28384499 (HEAD), one session, one run at a time; median of the three per-run PostgreSQL synthetic (25 tables) medians.
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median of 3 runs)                            | c9140a81 | 28384499 | Ratio | Budget |
+| --------------------------------------------------------- | -------- | -------- | ----- | ------ |
+| PostgreSQL synthetic (25 tables), parse                   | 75.085   | 73.500   | 0.98  | 1.25   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 103.766  | 108.497  | 1.05  | 1.25   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 21.662   | 22.402   | 1.03  | 1.25   |
+
+Per-run medians (ms, runs 1 to 3 of each commit): parse 73.367, 75.085, 81.280 (c9140a81) and 71.508, 74.451, 73.500 (28384499); analyze 103.766, 109.658, 100.408 and 109.813, 102.027, 108.497; toDatabaseSchema 21.432, 21.866, 21.662 and 23.023, 22.402, 22.107.
+
+Uptime 1 min load before each run, in the order c9140a81, 28384499, alternating: 4.00 (run 1), 5.55, 6.97, 5.21, 5.55, 5.79. The load had been above 4 for about 15 minutes before the series (sustained macOS daemon activity, `fseventsd` and Spotlight, plus another user's process), so the series was not run at load below 4. The ratios are small enough that the verdict does not depend on it, but the figures are not idle-machine figures.
+
+Verdict: within budget. All three ratios are at most 1.25 (the largest is 1.05).
+
 ## Built-in catalog (ADR 0057 Decision 2.3, PGE-05-1)
 
 `model/builtin-catalog-data.ts` is generated from PostgreSQL 18.7's `pg_catalog`; `model/builtin-catalog.ts` decodes it on first use (`builtinFunctions()`, `builtinOperators()`, `builtinCasts()`, `builtinTypes()`, `builtinFunctionNames()`, `builtinAggregateNames()`), so loading the dialect and `toDatabaseSchema` pay nothing for the 266 KB of rows. It holds, with `pg_type.typname` type names:
@@ -3896,12 +4293,43 @@ All budgeted measures are within budget.
 - functions, aggregates, window functions and procedures (`pg_proc`, `pg_catalog` only): name, kind, input and all argument types, argument modes and names, variadic element type, number of defaults, result, set-returning, volatility;
 - operators: name, left, right, result;
 - casts: source, target, context (`implicit`, `assignment`, `explicit`), method;
-- types: name, category, preferred, element, array type, `typtype`, collatable (`typcollation <> 0`).
+- types: name, category, preferred, element, array type, `typtype`, collatable (`typcollation <> 0`), `typlen`, `typbyval`, `typalign` (the physical properties `CREATE CAST … WITHOUT FUNCTION` compares; PGC-03-5).
+- languages (`pg_language` without an `e` dependency, so `internal`, `c` and `sql`): name, trusted (`builtinLanguages()`);
+- access methods (`pg_am`): name, `index` or `table`, handler (`builtinAccessMethods()`);
+- conversions (`pg_conversion`): name, namespace, source and target encoding, function, default (`builtinConversions()`);
+- operator families (`pg_opfamily` of `pg_catalog`): name, access method (`builtinOperatorFamilies()`; the built-in classes stay in `model/operator-classes.ts`, PGC-04-3);
+- encodings: the canonical names `pg_encoding_to_char(i)` for `i` in 0..63 (`builtinEncodings()`).
+- predefined roles (`pg_authid` rows named `pg_…`, 16 in 18.7): the names (`builtinRoles()`; ADR 0074 Decision 3.2, PGP-02-3).
+- text search objects of `pg_catalog` (ADR 0073 Decision 7.4, PGC-05-2), each decoded lazily:
+  - parsers (`pg_ts_parser`): name and the `START`, `GETTOKEN`, `END`, `LEXTYPES` and `HEADLINE` functions (`builtinTextSearchParsers()`);
+  - templates (`pg_ts_template`): name, `INIT` (absent when none) and `LEXIZE` (`builtinTextSearchTemplates()`);
+  - dictionaries (`pg_ts_dict`): name, template name, and `dictinitoption` as stored (`builtinTextSearchDictionaries()`);
+  - configurations (`pg_ts_config`): name and parser name; their mappings (`pg_ts_config_map`), as the rows `textSearchMappingsRows` (configuration, token alias of `ts_token_type(parser)`, `mapseqno`, dictionary), are decoded into `mappings`, sorted by token alias then sequence number (`builtinTextSearchConfigurations()`);
+  - token types of `ts_token_type('default')`: `tokid` and alias, in `tokid` order (`builtinTextSearchTokenTypes()`).
+
+`encodingName(written)` mirrors `pg_char_to_encoding` (ADR 0073 Decision 14.1): it cleans the name as
+`clean_encoding_name` does (ASCII letters and digits, lowercase), rejects names of 64 bytes or more, and reads
+`encodingNameTable`, the `pg_encname_tbl` of PostgreSQL 18.7 (81 names: the canonical ones and the aliases such
+as `unicode`, `latin1`, `win1251`, `sjis`). The table is not generated: the 18.7 source is not in the repository, so
+it was taken from the 18.7 binary's strings and checked natively, name by name (`tests/native/builtin-catalog.ts`).
 
 `model/builtin-functions.ts` no longer lists names; it keeps `builtinResultColumns`, the set-returning and trigger lists, and re-exports the name sets from the catalog. `migration/casts.ts` is a view of the catalog since PGE-05-3.
 
+- settings: the rows of `pg_settings` without a dot: name, `context`, `vartype`, `unit`, `min_val`, `max_val`, `enumvals` and `boot_val` (`builtinSettings()`, PGO-06-1; `builtinSettingContexts()`, PGP-03-5; `builtinSettingParameters()`, PGS-03-3). A `boot_val` that depends on the platform or build (compiled values, `lc_*`, paths and the names listed in the query) is left out, as are the `enumvals` of the parameters whose list depends on the platform.
+
+- initial access lists (ADR 0074 Decision 5.4, planner decision F6; PGP-05-4): the `pg_catalog` routines and types and the languages whose list on a fresh server differs from `acldefault` (`builtinInitialAccess(kind, name, argumentTypes)`). 18.7 has 66 routines and no type or language. A row is kind, name, argument types and `grantee=PRIVILEGE` items; the empty grantee is the owner (the bootstrap superuser, never named), and every item is granted by it. The query:
+
+  ```sql
+  -- for pg_proc (code 'f'), pg_type ('T') and pg_language ('l')
+  SELECT proname, proargtypes, (SELECT … FROM aclexplode(proacl))
+  FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND proacl IS NOT NULL
+    AND NOT (proacl @> acldefault('f', proowner) AND acldefault('f', proowner) @> proacl);
+  ```
+
+**Default access lists** (`model/access-lists.ts`): one row per kind, from native check 1 of ADR 0074; a column's default is empty, for the owner too. `publicSchemaInitialList` is the list of `public`. `objectDefaultAccess(kind, owner, initial?)` is the default of a resolved object: the initial list of the built-in or extension catalog with `owner` put in, else `acldefault`. The native suite compares `acldefault` with every row and the routine lists and `public` with a fresh server.
+
 **Regenerate** (embedded server; rows come from `scripts/builtin-catalog-query.ts`):
-`UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_type`); `tests/builtin-catalog.test.ts` checks the decoder. Rows are sorted by code point, so the file is deterministic.
+`UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_settings`, `pg_type`, `pg_language`, `pg_am`, `pg_conversion` and the encoding names) and that every encoding alias reads as its canonical name; `tests/builtin-catalog.test.ts` checks the decoders and `encodingName`. Rows are sorted by code point, so the file is deterministic.
 
 **Speed (PGE-05-1).** `pnpm bench:dialects`, PostgreSQL synthetic (25 tables), `toDatabaseSchema` median 4.737 ms against the PGE-01 baseline of 4.506 ms (ratio 1.05, budget 1.25); the other runs differ by noise.
 
@@ -3966,7 +4394,7 @@ Every form below is read where PostgreSQL reads it and decodes to its value. Not
 
 **Parameters.** `$n` is the token `parameterValue` (`./tokens`, node kind `Parameter`) and the primary `ParameterReference` (`index`); a number past int4 is `parameter number too large`, a word right after it `trailing junk after parameter`; `$0` parses. Replay gives it a value only in a SQL-standard function body (the n-th input argument, named or not, `OUT` excluded) and in `PREPARE`; elsewhere, or past the last parameter, it is `IncompatibleChange` with `there is no parameter $n` (42P02, checked natively). A `$n` in a function's argument default is refused too.
 
-**`PREPARE name [(type, …)] AS statement`** is the statement `Prepare` (`statement` is a `Preparable`: query, `VALUES`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`). Replay checks the statement's names as at its run and does nothing else: no structure change, no prepared-name registry, no data flow (`dataFacts` is not fed; the flow is an empty `StructureFlow`). `$n` is typed by the declared types and is untyped past them. `EXECUTE` and `DEALLOCATE` belong to the operational roadmap; `CREATE TABLE … AS EXECUTE` now replays to `NotModelledYet`. The PostgreSQL driver still refuses `PREPARE`.
+**`PREPARE name [(type, …)] AS statement`** is the statement `Prepare` (`statement` is a `Preparable`: query, `VALUES`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`). Replay checks the statement's names as at its run and does nothing else (the registry came with PGS-04-3): no structure change, no prepared-name registry, no data flow (`dataFacts` is not fed; the flow is an empty `StructureFlow`). `$n` is typed by the declared types and is untyped past them. Replay of `EXECUTE`, `DEALLOCATE` and the prepared names: [Prepared statements (PGS-04-3)](#prepared-statements-pgs-04-3). The PostgreSQL driver still refuses `PREPARE` (ended by PGS-08-3).
 
 **Subscripts and field selection.** `SubscriptExpression` (`subscripts`: `{ kind: "index" }` or `{ kind: "slice", lower?, upper? }`, one node per run of `[…]`) and `FieldSelection` (`field`) are read after a column, a parameter or a parenthesized expression, as `opt_indirection` of `gram.y` has it: `f(x)[1]` and `ARRAY[1][1]` are not read. One slice makes the whole run slices, and a plain `[n]` in it reads as `[1:n]`, as PostgreSQL reads it (`a[1:2][3]` prints `a[1:2][1:3]`). The printer writes a column in parentheses before `.field` (`(a).f`; `a.f` is a column of table `a`) and a slice run in parentheses before another (`(a[1:2])[3]`). `(expr).*` and a subscript or field after a subquery `(SELECT …)[1]` are not read yet (PGE-06). `queryResultTypes` types an array element as its element type and a slice as the array, a `point` element as `double precision`, a field by the composite type's attribute, `$n` by its parameter; the result column is named as `FigureColname` does (`ia[1]` is `ia`, `(p).x` is `x`). `analyseQuery` returns the refusals found while typing, reported where a query is typed (`CREATE TABLE … AS`, a function body, `PREPARE`): a subscript of a built-in type or a user type that has none is `IncompatibleChange` with `cannot subscript type T because it does not support subscripting` (42804, checked natively), a field the composite type lacks is `UndeclaredColumn` with `column "f" not found in data type T` (42703). A field of a non-composite type, other types' subscripts (`jsonb`, `int2vector`, `box`…) and `ROW(…)::composite` fields over an unresolved cast type stay untyped (PGE-06). In data flows these values are `Opaque` over their reads, and never a key value.
 
@@ -4008,7 +4436,7 @@ Every form below is read where PostgreSQL reads it and decodes to its value. Not
 
 **Parse** (`codecs/expression/postgresql-members.ts`, `lexer/operators.ts`, `precedence.ts`). Any operator token is read as PostgreSQL's scanner defines it; `operatorOf` and the "operator … is not supported" refusal are gone. `BinaryExpression.operator` and `UnaryExpression.operator` are strings (`!=` reads as `<>`); `binaryBinding` gives `+ -`, `* / %`, `^` and the comparisons their levels and every other operator the `other` level, and a prefix operator reads its operand above that level. `isPrefixOperator` refuses the tokens `gram.y` does not take as a prefix (`* / % ^ < > = <= >= <>`). `OPERATOR([schema.]op)` is `explicit: true` with the optional `schema` on both nodes; it binds at the `other` level whatever the operator is and prints as written (`3 OPERATOR(pg_catalog.+) 4`). `UnaryExpression` is tried before the function call, which would read `OPERATOR(` as a call. New forms: `SIMILAR TO [ESCAPE]` is `PatternExpression` with `operator: "SIMILAR TO"`; `BETWEEN SYMMETRIC` is `BetweenExpression.symmetric` (`ASYMMETRIC`, the default, is not kept); `IS [NOT] UNKNOWN` is an `IsExpression` test; `ISNULL` and `NOTNULL` read as `IS NULL` and `IS NOT NULL`; `IS [NOT] [NFC|NFD|NFKC|NFKD] NORMALIZED` is `NormalizedExpression` and `NORMALIZE(x [, form])` is `NormalizeCall` (the form is a key word, as in PostgreSQL: `normalize(x, 'NFC')` is a syntax error).
 
-**Typing.** `operatorResult` resolves every operator against the generated catalog (`pg_operator`); a call with no match is `UndeclaredFunction` (also an operator name the catalog does not hold) and an ambiguous one `AmbiguousFunctionCall`, unless an extension is declared, whose operators the model does not list. `OPERATOR(schema.op)` resolves in `pg_catalog`; an operator of another schema is untyped and never refused (so a view column of it is `NotModelledYet`). The fixed-length types with an element type (`box`, `line`, `lseg`, besides `name` and `point`) are not arrays when resolving polymorphic operators (`box + point` is `box`). `NormalizeCall` is typed as `normalize(text, text)` and its column is named `normalize`.
+**Typing.** `operatorResult` resolves every operator against the generated catalog (`pg_operator`); a call with no match is `UndeclaredFunction` (also an operator name the catalog does not hold) and an ambiguous one `AmbiguousFunctionCall`, unless an extension the catalog does not list is declared (PGC-03-3: the operators of catalog extensions and the declared ones are candidates, see "Operators (ADR 0073 …; PGC-03-2)"). `OPERATOR(schema.op)` resolves among the operators of that schema; a call that matches nothing there is refused like any other (PostgreSQL's "schema does not exist" is not told apart: the message is `operator does not exist: integer other.+ text`). The fixed-length types with an element type (`box`, `line`, `lseg`, besides `name` and `point`) are not arrays when resolving polymorphic operators (`box + point` is `box`). `NormalizeCall` is typed as `normalize(text, text)` and its column is named `normalize`.
 
 **Data flow.** The new predicates (`SIMILAR TO`, regex, `^@`, `@@`, `<@`, `IS UNKNOWN`, `IS NORMALIZED`, `BETWEEN SYMMETRIC`, …) are `OpaqueCondition` over their reads and their values `Opaque`; `ISNULL`/`NOTNULL` lower as `IsNull` and `<>`/`!=` as `Compare`. An `explicit` operator is never lowered as the plain one (its schema may differ) and `comparesAsKey` accepts only the operators of the old table (`binaryPrecedence`).
 
@@ -4107,7 +4535,7 @@ Collation users (`collationUsers`) include domains (their `COLLATE`, also inside
 
 **Language service.** A collation is in the outline (kind `type`, detail `collation`) and declares no type name; the script diagnostics count it among the names a document declares.
 
-**Tests.** `tests/collations.test.ts` (syntax, model, resolver cases, refusals), the language service case of `tests/language-service-types.test.ts`, `tests/native/collations.ts` (refusals with PostgreSQL's messages, a catalog round trip of every form). The coverage report shows `COLLATION` covered, and modelled except the two `OWNER TO` probes the role setup blocks.
+**Tests.** `tests/collations.test.ts` (syntax, model, resolver cases, refusals), the language service case of `tests/language-service-types.test.ts`, `tests/native/collations.ts` (refusals with PostgreSQL's messages, a catalog round trip of every form). The coverage report shows `COLLATION` covered, and modelled, its two `OWNER TO` probes since PGP-07-7 (the role setup).
 
 **Breaking changes:** `ColumnDefinition`, `AlterColumnType`, `CompositeAttribute`, `IndexTerm` and `PartitionKeyElement` gain `collationSchema` (a `COLLATE s.c` no longer fails to parse, and an index term's "unqualified collation" refusal is gone); the `Collate` column entry, composite attributes and index terms gain `collationSchema`; `COLLATE` resolves: a managed-schema name that is not declared is `UndeclaredCollation` and a type with no collation is `InvalidDataType`; `Statement` gains `CreateCollation`, `CreateCollationFrom`, `AlterCollation{Owner,RefreshVersion,Rename,SetSchema}` and `DropCollation`; `DatabaseSchema.collations` is filled; `NamespaceStructure` gains `collations`; the codes `UndeclaredCollation`, `DuplicateCollation` and `UnsupportedCollationChange` are new.
 
@@ -4123,23 +4551,1645 @@ Collation users (`collationUsers`) include domains (their `COLLATE`, also inside
 
 **Fit checks and cost preview** (PGE-09-2, `model/data-flow.ts` `valueDomains`, `domainFit` in `model/data-flow-values.ts`, `domainScans` in `model/data-flow-costs.ts`). A column of a domain type holds its base type's value domain (`enumSchema` now carries the domains; `assignedValue` types a literal through them). On targets only, the domain chain (a domain over a domain adds up; arrays of a domain are skipped) makes the target not nullable under a `NOT NULL`, and sets `ColumnDomain.checks`: each `CHECK`, valid or `NOT VALID` (PostgreSQL checks new rows against both), lowered by `loweredCondition` over the column `writtenValue`. Lowering is exact only for base types `smallint`, `integer`, `bigint`, `numeric`, `text` and `character varying`; any other base type (`character` pads, floats have `NaN`, extension types) and any form `loweredCondition` does not read is an `OpaqueCondition`, hence `MayNotFit`. A domain with a collation lowers under it (only the deterministic ones compare). Reads keep `null: maybe` and ignore the constraints: existing rows may break a `NOT VALID` check. Table `CHECK` constraints are untouched. Costs: `ADD CHECK`, `ADD NOT NULL`/`SET NOT NULL` and `VALIDATE CONSTRAINT` of a `NOT VALID` check take SHARE and scan (`check`, `not null`) every table with a column of the domain, an array, a domain over it, a composite attribute or a range subtype of it (`get_rels_with_domain`, PostgreSQL 18.7 `domaincmds.c`); `NOT VALID`, a `NOT NULL` already set and a valid constraint scan nothing. Native: `tests/native/fit-differential.ts` family `domain checks`; unit: `tests/data-flow-domains.test.ts`, `tests/data-flow-costs.test.ts`. The SHARE lock mode is from the source; the `pg_locks` check is left to the runner's validation.
 
-**Open limits.** A `DEFAULT` that PostgreSQL refuses for its type (`DEFAULT 'x'` on an integer, 22P02) is not typed; a `nextval` call in a domain default is `UnsupportedSequenceFunction`; `DROP TYPE` and `ALTER TYPE` name a domain as a wrong kind or a missing type; `COMMENT ON DOMAIN` is not replayed; a column `COLLATE` over a domain is not checked.
+**Open limits.** A `DEFAULT` that PostgreSQL refuses for its type (`DEFAULT 'x'` on an integer, 22P02) is not typed; a `nextval` call in a domain default is `UnsupportedSequenceFunction`; `DROP TYPE` and `ALTER TYPE` name a domain as a wrong kind or a missing type; a column `COLLATE` over a domain is not checked.
 
 **Write-back.** `fromDatabaseSchema` writes each domain with every constraint named (`CONSTRAINT d_check CHECK …`), up to its first `NOT VALID` check, then `ALTER DOMAIN … ADD CONSTRAINT … NOT VALID` for the rest and `OWNER TO`. Types and domains are written in dependency order (`dependencyOrder`): a domain follows the types it uses and precedes the composite types that use it; a domain that reads a base type follows the base type. `sameModel` compares domains by key; the snapshot of `tests/native/catalog.ts` has a `domains` query (base type, collation, default, `NOT NULL`, each constraint with its validity).
 
-**Diff and generate** (PGE-09-3, `migration/domain-changes.ts`, ADR 0057 Decision 7.4). `domainOperations` turns the `CreateDomain`, `DropDomain`, `AlterDomain` and `RenameDomain` procedures into operations (`CreateDomain`, `AlterDomain`, `DropDomain`). Creation: each domain is written as `domainStatements` writes it (every constraint named, the `NOT VALID` ones and the owner by `ALTER DOMAIN`) and placed among the created types by `dependencyOrder`, so it follows the types it reads and precedes the composite types and domains that read it (phase 2d); without a created domain the order of the types is unchanged. Drops: after the tables (phase 9c), in the reverse order of the same dependency order. A rename and a move (`RENAME TO`, `SET SCHEMA`) run before the creations, and `enumRenames` carries them into every reference. A kept domain changes in place, in this order: `DROP CONSTRAINT` (a removed check, one whose expression changed, one that goes back to `NOT VALID`), `DROP NOT NULL`, `SET`/`DROP DEFAULT`, `ADD CONSTRAINT … NOT NULL` (always named) or `RENAME CONSTRAINT`, `ADD CONSTRAINT … CHECK` (`NOT VALID` when the model says so), `VALIDATE CONSTRAINT` for a `NOT VALID` check that is now valid, then `OWNER TO` (`CURRENT_USER` when the owner is no longer recorded). Checks are paired by name; a rename of a constraint is a drop and an add, but for the `NOT NULL`. Refused with `UnsupportedTypeChange`, naming the domain and the property: the base type, the comment (`COMMENT ON DOMAIN` is not replayed), and the collation when a column, domain, type, view or function of the original model uses the domain; an unused domain with a new collation is dropped and created. No decision produces a domain rename yet (`ObjectRenames.domains` is empty), so `RENAME TO` and `SET SCHEMA` are tested with a hand-built `RenameDomain`. Tests: `tests/domain-changes.test.ts`; native, up and down, in `fixtures/migrations-driver-pending/domains-create`, `domains-drop`, `domains-defaults`, `domains-checks`, `domains-collation`; refusals in `fixtures/migrations/unsupported/unsupported-domain-*`. Not guarded: a `SET NOT NULL` or `ADD CHECK` that existing rows break fails in PostgreSQL; the cost preview reports its scan (PGE-09-2).
+**Diff and generate** (PGE-09-3, `migration/domain-changes.ts`, ADR 0057 Decision 7.4). `domainOperations` turns the `CreateDomain`, `DropDomain`, `AlterDomain` and `RenameDomain` procedures into operations (`CreateDomain`, `AlterDomain`, `DropDomain`). Creation: each domain is written as `domainStatements` writes it (every constraint named, the `NOT VALID` ones and the owner by `ALTER DOMAIN`) and placed among the created types by `dependencyOrder`, so it follows the types it reads and precedes the composite types and domains that read it (phase 2d); without a created domain the order of the types is unchanged. Drops: after the tables (phase 9c), in the reverse order of the same dependency order. A rename and a move (`RENAME TO`, `SET SCHEMA`) run before the creations, and `enumRenames` carries them into every reference. A kept domain changes in place, in this order: `DROP CONSTRAINT` (a removed check, one whose expression changed, one that goes back to `NOT VALID`), `DROP NOT NULL`, `SET`/`DROP DEFAULT`, `ADD CONSTRAINT … NOT NULL` (always named) or `RENAME CONSTRAINT`, `ADD CONSTRAINT … CHECK` (`NOT VALID` when the model says so), `VALIDATE CONSTRAINT` for a `NOT VALID` check that is now valid, then `OWNER TO` (`CURRENT_USER` when the owner is no longer recorded). Checks are paired by name; a rename of a constraint is a drop and an add, but for the `NOT NULL`. Refused with `UnsupportedTypeChange`, naming the domain and the property: the base type, the comment (replayed since PGO-12-5, written by `generate` in PGO-12-6), and the collation when a column, domain, type, view or function of the original model uses the domain; an unused domain with a new collation is dropped and created. No decision produces a domain rename yet (`ObjectRenames.domains` is empty), so `RENAME TO` and `SET SCHEMA` are tested with a hand-built `RenameDomain`. Tests: `tests/domain-changes.test.ts`; native, up and down, in `fixtures/migrations-driver-pending/domains-create`, `domains-drop`, `domains-defaults`, `domains-checks`, `domains-collation`; refusals in `fixtures/migrations/unsupported/unsupported-domain-*`. Not guarded: a `SET NOT NULL` or `ADD CHECK` that existing rows break fails in PostgreSQL; the cost preview reports its scan (PGE-09-2).
 
 **Codegen.** `resolveColumnType` types a domain column through `throughDomains`, so the semantic schema and every generator (Kysely, Effect, Zod) give the base type's column; `CHECK` and `NOT NULL` of the domain are not translated (a later roadmap). A domain column used to resolve opaque, because the canonical data type read it as an enum; `canonicalDataType` now keeps the kind of a type of the schema. Tests: `apps/demo/tests/codegen-domain.test.ts`, `tests/semantic-column-type.test.ts`.
 
 **Language service.** A domain is in the outline (kind `type`, detail `domain`) and declares a type name; the script diagnostics count it among the names a document declares.
 
-**Tests.** `tests/domains.test.ts` (syntax, model, names, refusals, write-back), `tests/native/domains.ts` (refusals with PostgreSQL's messages, derived names, a catalog round trip of every form, the column default over the domain default). The coverage report shows `Domains` covered, and modelled except the four `OWNER TO` probes the role setup blocks.
+**Tests.** `tests/domains.test.ts` (syntax, model, names, refusals, write-back), `tests/native/domains.ts` (refusals with PostgreSQL's messages, derived names, a catalog round trip of every form, the column default over the domain default). The coverage report shows `Domains` covered, and modelled, its four `OWNER TO` probes since PGP-07-7 (the role setup).
 
 **Function calls in domain expressions.** A domain's `CHECK` and `DEFAULT` may call functions. The replay, the dependents and the generate ordering follow ADR 0057 Decision 7.6; PGE-09-6 implements generate ordering (below). Replay: `DomainScope.calls` passes each CHECK (`CREATE DOMAIN`, `ADD CONSTRAINT`) and DEFAULT (`CREATE DOMAIN`, `SET DEFAULT`) through the table `calls` closure, which reports `UndeclaredFunction` and `AmbiguousFunctionCall` with the places `the default of domain <schema>.<name>` and `check constraint <name> of domain <schema>.<name>`; the definition stores the resolved expression. `qualifyBuiltinCalls` covers `model.domains` when `public` declares a function. Dependents: `functionDependents` lists the kinds `domain constraint` (with `constraint`) and `domain default`, and `DROP FUNCTION` of a called function is `DependentObject` (`check constraint <name> of domain <label>`, `the default of domain <label>`); `lower.ts` orders them as below.
 
 Generate placement (`placeDomains`, `deferCalls` in `migration/domain-changes.ts`; placed in `lower.ts`). `deferCalls` takes the `CHECK` and `DEFAULT` that call a function the migration writes (added, recreated, or replaced in place with changing results) out of `CREATE DOMAIN` and `ALTER DOMAIN`: they become `ADD CONSTRAINT` (name and `NOT VALID` kept) and `SET DEFAULT`, written right after the `CREATE FUNCTION` of the last function they call, in the list of that function (`early`, `operations`, or after `lateCreates`; the latest list wins). A check that follows a deferred one of the same domain waits too, so constraints keep their order. A part of the before model that stays and calls a function phase 7c or 9b drops, or one replaced in place with changing results, is released in phase 6a (`DROP CONSTRAINT`, `DROP DEFAULT`), added again after the function and listed in `FunctionDependentsRebuilt` (`check constraint <name> of domain <label>`, `the default of domain <label>`). Parts that the migration changes or removes are dropped in phase 2d as before; a dropped domain releases its parts that call a dropped function in 6a and is dropped in 9c. `fromDatabaseSchema` writes a schema the same way (deferred parts after the functions, after the late functions when they call one). Fixtures: `migrations-driver-pending/domains-functions*`.
 
 **Breaking changes:** `Statement` gains `CreateDomain`, `AlterDomain{AddConstraint,DropConstraint,DropDefault,DropNotNull,Owner,Rename,RenameConstraint,SetDefault,SetNotNull,SetSchema,ValidateConstraint}` and `DropDomain`, and `PostgresqlStatementMembers` gains `DOMAIN`, `ALTER_DOMAIN` and `DROP_DOMAIN`; `DataType` and `UserTypeName.kind` gain `domain`; `resolveColumnType` takes the domains as a third argument; `DatabaseSchema.domains` is filled; `EnumScope` gains `domains` and `TypeStructure` gains `domains`; `DomainScope` gains `calls`, `FunctionDependentKind` gains `domain constraint` and `domain default`, and `Structure` gains an optional `domains`.
+
+## CREATE SCHEMA (ADR 0061 Decision 6.1, PGO-03-2)
+
+`CREATE SCHEMA [IF NOT EXISTS] [name] [AUTHORIZATION role_spec] [element …]` keeps its elements (`CREATE TABLE`, `VIEW`, `INDEX`, `SEQUENCE`, `TRIGGER`, and `GRANT`, a `GrantPrivileges` from `codecs/grant.ts`) in written order. `IF NOT EXISTS` with elements is a parse error: PostgreSQL 18.7 answers 0A000 `CREATE SCHEMA IF NOT EXISTS cannot include schema elements`, not 42601.
+
+Replay expands a statement with elements before the walk (`expandSchemaElements` in `database.ts`, `schemaPlan` in `model/schema-elements.ts`): the schema without elements, then the elements by kind (sequences, tables, views, indexes, triggers), each with its schema written. A relation that an element creates and another names bare, as a relation or a type, is qualified by the new schema, as `search_path` puts it first, with the walker of [search_path](#search_path-pgs-03-5). Expanded statements keep the location of the `CREATE SCHEMA` (`expandStatements` in `documents.ts`). An element naming another schema (`public` included) is refused as a whole with `IncompatibleChange` and PostgreSQL's 42P15 message, on the element. `GRANT` elements run last, as written ([PGP-05-6](#expansions-owners-and-roles-pgp-05-6)). An unnamed `AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` is `NotModelledYet`, and applies nothing. The owner is `postgresql:owner` in the namespace `options` (`ownerOption`), a role word leaves it absent; `CREATE SCHEMA IF NOT EXISTS` over a schema with other options reports `IgnoredIfNotExists`.
+
+Tests: `tests/create-schema.test.ts`; `tests/native/create-schema.ts` (creation order, 42P15, 0A000).
+
+**Breaking changes:** `CreateSchema.name` is optional, and it gains `authorization` and `elements`; `SchemaElement` and `Grant` are new; `createSchemaRule` takes the element codecs, not the names; `namespaceModel` takes an optional owner; `AUTHORIZATION` and schema elements no longer fail to parse.
+
+## DROP SCHEMA (ADR 0061 Decisions 2.6 and 6.2, PGO-03-3)
+
+`DROP SCHEMA [IF EXISTS] name [, …] [CASCADE | RESTRICT]` reads as `schemas`, `ifExists?` and `cascade?` (`RESTRICT` is read, not kept). `dropNamespaces` (`model/namespace-changes.ts`) checks the list together: a missing name is `UndeclaredNamespace` unless `IF EXISTS` skips it; without `CASCADE`, or with an external resident, the first resident is `DependentObject`. `CASCADE` runs the helper of each kind's own `DROP … CASCADE`, in this order, and restores the structure if one refuses (`saved`): `dropTables` (views, foreign keys, owned sequences, descendants), views, sequences (`releaseSequence`), `dropFunctions` with `cascade`, `dropTypes` (enums, composites, domains: dependent columns, typed tables, functions), collations, `dropExtension`. `dropFunctions(…, cascade)` drops the callers outside the dropped functions: views, triggers, column defaults, check constraints, generated columns (with their dependents) and indexes. A domain constraint or default that calls a dropped function, and a collation that a remaining column uses, still refuse with `DependentObject`: `CASCADE` does not drop them in this model.
+
+`public` is an ordinary schema here: dropping it leaves `namespaces` without it, `CREATE SCHEMA public` adds `namespaceModel("public")` back, and an unqualified `CREATE` of any kind (table, view, sequence, function, type, domain, collation, `CREATE TABLE AS`, extension) while it is absent is `UndeclaredNamespace` with PostgreSQL's 3F000 message, `no schema has been selected to create in` (`missingSchema` in `database.ts`). Data flow: `schemaDropTables` replays the drop on a copy and gives one `TableDropped` per table that goes, those of dependents included.
+
+Tests: `tests/drop-schema.test.ts`; `tests/native/drop-cascade.ts` (one case per dependent kind, `DROP SCHEMA public` with and without `CASCADE`, 3F000 per kind).
+
+**Breaking changes:** `DropSchema.name` becomes `schemas`, and it gains `ifExists` and `cascade`; `dropNamespace` is `dropNamespaces`; `dropFunctions` with `cascade` drops callers; the `IncompatibleChange` for `DROP SCHEMA public` is gone.
+
+**Changed messages:** an unqualified `CREATE` while `public` is dropped says `no schema has been selected to create in`.
+
+## ALTER SCHEMA (ADR 0061 Decision 6.2, PGO-03-4)
+
+`ALTER SCHEMA name RENAME TO new_name` reads as `AlterSchemaRename` (`name`, `target`) and `ALTER SCHEMA name OWNER TO role_spec` as `AlterSchemaOwner` (`name`, `role`), in `codecs/alter-schema.ts`. `OWNER TO` sets `postgresql:owner` in the namespace's `options` (`ownedNamespace`); a role word removes it, as for `AUTHORIZATION` (Decision 2.3).
+
+`renameNamespace` (`model/namespace-changes.ts`) checks in `RenameSchema`'s order (`schemacmds.c`, REL_18_7): a missing schema is `UndeclaredNamespace` (`schema "x" does not exist`), a taken name `DuplicateNamespace` (42P06, `schema "x" already exists`); `database.ts` then reports a `pg_` name with CREATE SCHEMA's `ReservedNamespaceName` (PostgreSQL: 42939 `unacceptable schema name`) and a long one with `NameTooLong`. The move runs the existing helpers first: `moveTable` per table (foreign keys, views, indexes, attached indexes, triggers, owned sequences, inheritance and partition parents, comments), `relocateSequence` per other sequence (`nextval` defaults, views), `relocateType` per enum, composite, range and domain (columns, signatures, typed tables). What has no move of its own (views, functions and every call to them, trigger functions, collations, extensions and their types and functions) is requalified: every `schema`, `collationSchema` and `postgresql:collationSchema` equal to the old name takes the new one, the maps are rekeyed by identity and `functionKey`, and comment slots follow (`qualifiedKeyMover`). The keys are the whole qualification: a schema rename keeps every name, as PostgreSQL holds references by OID. Renaming `public` qualifies its unqualified collation uses (`qualifyPublicCollations`, the forms `collationUsers` reads); the new entry has no `postgresql:predefined` and `public` is absent. `database.ts` rekeys `origin`, `anyEncoding` and the removed type keys. Data flow: one `TableRenamed` per table of the schema, as `ALTER TABLE … SET SCHEMA` gives; no cost item, as PostgreSQL only updates `pg_namespace`.
+
+Not done here: the driver allowlist and its refusal of `ALTER SCHEMA public RENAME TO` (Decision 6.2 (c)), and `generate` writing `ALTER SCHEMA … RENAME`.
+
+Tests: `tests/alter-schema.test.ts`; `tests/native/alter-schema.ts` (catalog after a rename of a schema holding each kind, read from `public` too; 42P06, 3F000 and 42939 messages; `public` renamed; `OWNER TO` a role and `CURRENT_USER`).
+
+**Breaking changes:** `ALTER SCHEMA … RENAME TO` and `OWNER TO` parse (they failed before); `AlterSchema`, `AlterSchemaRename`, `AlterSchemaOwner` and the `alterSchema` codec are new; `relocateSequence`, `namespaceIdentity` are exported.
+
+## Sequences (ADR 0061 Decision 6.3, PGO-03-5)
+
+`CREATE SEQUENCE` gains `persistence?: "TEMPORARY" | "UNLOGGED"` (`TEMP`, `LOCAL TEMP` and `GLOBAL TEMP` are `TEMPORARY`; PostgreSQL's `OptTemp` allows one word). `ALTER SEQUENCE` is `AlterSequenceOptions` (`ifExists`, `options`), in any order as `SeqOptList` reads them: `As`, the identity options, `OwnedBy` and `Restart` (`value?`), each group once; `AlterSequenceOwner` (`role`, a folded name or a role word), and `ifExists` on `AlterSequenceRename`, `AlterSequenceSetPersistence` and `AlterSequenceSetSchema`. The former `AlterSequence` node (`OWNED BY` alone) is the one-option `AlterSequenceOptions`; `AlterSequence` is the union. `DropSequence` has `ifExists?` and `cascade?`, as `DropType` has, and `RESTRICT` is not kept.
+
+Replay: `UNLOGGED` sets the `unlogged` key of the definition that `SET UNLOGGED` sets. A temporary sequence is in `TemporarySequences` (`model/temporary-tables.ts`), outside the structure and in the name space of the temporary tables: `pg_temp` is searched first by `DROP SEQUENCE`, it goes with the temporary table that owns it (`OWNED BY` accepts a temporary table only: `SequenceOwnerSchema` for a permanent one), it is carried in the replay checkpoint, and `ALTER SEQUENCE` on it is `UnsupportedTemporaryTable`. A `nextval` default that names it is not resolved (`UndeclaredSequence`). The options apply together in `alteredSequenceModel`; `RESTART WITH n` changes nothing but is checked against the new bounds (`RESTART value (n) cannot be less than MINVALUE (m)`, 22023, `InvalidSequenceOptions`). `OWNER TO` sets or, for a role word, removes `postgresql:owner` in the definition, which options keep; it is `IncompatibleChange` for a sequence a column owns (`cannot change owner of sequence`, 0A000, `ATExecChangeOwner`). `IF EXISTS` on a missing sequence is skipped. `dropSequences(state, names, ifExists, cascade)` is all or none; `IF EXISTS` skips a name no relation, no identity sequence has; `CASCADE` runs `releaseSequence` (defaults using it, views reading it, recursively). `generate` does not write `postgresql:owner` of a sequence yet (`sequenceSyntax` refuses the key; the `diff` and `generate` item of PGO-03).
+
+Tests: `tests/alter-sequence.test.ts`, `tests/sequences.test.ts`, `tests/sequence-function-changes.test.ts`, `tests/fixtures/schema/valid/sequence-forms.sql`; native: `tests/native/sequences.ts` (persistence, `pg_temp`, restart bounds, owner, IF EXISTS) and `tests/native/drop-cascade.ts` (`DROP SEQUENCE … CASCADE`).
+
+**Breaking changes:** `AlterSequence` (`OWNED BY` alone) is `AlterSequenceOptions` with an `OwnedBy` option; `AlterSequenceOptions` gains `ifExists` and the options `Restart` and `OwnedBy`; `AlterSequenceOwner` and `SequenceRestart` are new; `AlterSequenceRename` gains `ifExists`; `DropSequence` encodes without `RESTRICT` and gains `ifExists`, `cascade`; `CreateSequence` gains `persistence`; `alterSequenceSyntax` returns `{ owner, statement }`; `dropSequences` takes `ifExists` and `cascade`.
+
+**Changed messages:** `ALTER SEQUENCE … RESTART`, `OWNER TO`, `IF EXISTS` and several actions are no longer "not supported yet"; `CREATE TEMP | UNLOGGED SEQUENCE` and `DROP SEQUENCE` without `RESTRICT` parse.
+
+**Generate (PGO-03-6).** A new schema writes `CREATE SCHEMA` then `ALTER SCHEMA … OWNER TO role` (phase 2); a changed `postgresql:owner` writes `OWNER TO role`, or `OWNER TO CURRENT_USER` when the model drops it (`AlterNamespace` lowers only an owner change; other option changes stay `UnsupportedNamespaceChange`). `fromDatabaseSchema` writes the owner of `public` as `ALTER SCHEMA public OWNER TO`. A new sequence writes `CREATE SEQUENCE`, `SET UNLOGGED` (PGT-04, unchanged: not `UNLOGGED` in `CREATE SEQUENCE`, to keep generated migrations byte-identical) and `ALTER SEQUENCE … OWNER TO`; a kept sequence writes `SET LOGGED | UNLOGGED` and `OWNER TO` in phase 9e, and the model's `postgresql:owner` key of the definition is the role (`sequenceRole`, `sequenceRoleSyntax`; `sequenceSyntax` accepts the key with persistence). New operations `OwnSchema`, `RenameSchema` and the sequence action `OwnerTo`. `canonicalDatabaseSchema` keeps both owners, a sequence that a column owns excepted: the driver reads ownership, and the verification compares canonical models with the catalog. The native snapshot reports `owner` for schemas and `role` and `persistence` for sequences.
+
+`ALTER SCHEMA old RENAME TO new` follows ADR 0061 Decision 6.2 in `migration/schema-renames.ts` (`schemaRename`): when the three conditions hold, `lowerMigration` lowers the migration as if the schema had been renamed first. The rename is the first operation, the before model and the procedures read `new` for `old` (every `schema` key), the `CreateNamespace`/`DropNamespace` pair, the `Drop*`/`Create*` of equal objects and the procedures whose two sides are then equal are removed, `RenameTable` becomes `AlterTable`, and a differing owner or comment of the schema is written as usual (`OWNER TO`, `COMMENT ON SCHEMA`). A schema that holds no object is not paired. Otherwise the lowering is unchanged. A sequence paired across schemas by core always has its owner table in the pair, whose `SET SCHEMA` carries it (`ALTER SEQUENCE … SET SCHEMA` would fail: it is already there), so no sequence `SET SCHEMA` is written; a standalone sequence is not paired and is dropped and created. `PredefinedNamespace` reads `Namespace public holds the migration history table and cannot be dropped; keep public in the schema`. Tests: `tests/migration.test.ts`; fixtures `schema-rename-kept`, `sequence-moved-schema`, `schema-rename`, `schema-owner-{create,add,change}` and `sequence-owner-{create,add,change}` in `tests/fixtures/migrations` (the driver fingerprints owners). Not done: the driver refusal of `DROP SCHEMA public` (PGO-03-7).
+
+## Views (ADR 0061 Decisions 3 and 4, PGO-04-1)
+
+`CREATE [OR REPLACE] [TEMP | TEMPORARY] [RECURSIVE] VIEW … [WITH (…)] AS query [WITH [CASCADED | LOCAL] CHECK OPTION]` parses to `CreateView` (`orReplace`, `temporary`, `recursive`, `options`, `checkOption`, each as written; `GLOBAL` and `LOCAL` before `TEMP` are read and not kept). `CREATE RECURSIVE VIEW` needs a column list. Replay is `createView` in `database.ts`; the key and refusal helpers are in `model/views.ts`, the option checks in `model/storage-parameters.ts` (`viewParameters`), the check-option test in `model/view-writes.ts` (`checkOptionRefusal`).
+
+| Key (view `options`)         | Value                   | From                                                               |
+| ---------------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `postgresql:checkOption`     | `"local"`, `"cascaded"` | `WITH (check_option = …)`, `WITH [CASCADED \| LOCAL] CHECK OPTION` |
+| `postgresql:securityBarrier` | `true`, absent when off | `WITH (security_barrier [= bool])`                                 |
+| `postgresql:securityInvoker` | `true`, absent when off | `WITH (security_invoker [= bool])`                                 |
+
+- Options are checked as `transformRelOptions` and `view_reloptions` do, in written order: unknown name and bad value are `IncompatibleChange` with 22023's message, a repeat too (`WITH (check_option = …)` and a trailing check option repeat `check_option`). `toast.` items are dropped unchecked, as PostgreSQL 18.7 does. Booleans use `parse_bool`.
+- `WITH CHECK OPTION` on a query that is not automatically updatable, or has no updatable column, is `IncompatibleChange` with 0A000's message and its hint in parentheses. Only the query itself is tested, not the views under it.
+- `OR REPLACE` keeps the old columns in order, with names and types, and may append columns (`IncompatibleChange`, 42P16); over a table, sequence or materialized view it is `WrongObjectKind` (42809). Options are replaced (the owner and comments stay). Column defaults and comments of the view stay, as in PostgreSQL. Collations are not compared.
+- A temporary view, or a view that reads a temporary relation, is kept with the temporary tables (`Temporaries`, `view: true`); in a named non-temporary schema it is refused (42P16), as a materialized view that reads one (0A000). A write through a temporary view is `NotModelledYet`.
+- A recursive view is stored as `WITH RECURSIVE v (cols) AS (q) SELECT cols FROM v`.
+- `fromDatabaseSchema` writes `security_barrier` and `security_invoker` as `WITH (…)` and the check option as `WITH [LOCAL | CASCADED] CHECK OPTION` after the query. Lowering a change of options is in [Diff and generate for views](#diff-and-generate-for-views-pgo-04-4).
+- Tests: `create-view.test.ts` (codec), `create-view-forms.test.ts` (replay), `native/view-forms.ts` (messages and stored options on PostgreSQL 18.7), fixture `valid/view-forms.sql`.
+
+### Diff and generate for views (PGO-04-4)
+
+A view that both models hold and that differs (columns, query or options, as core compares them) is classified by `viewInPlace` (`migration/view-changes.ts`); `lower.ts` phase 3 keeps it out of the dropped views when PostgreSQL changes it in place:
+
+| Change                                                                                                                                      | Written                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Options only                                                                                                                                | `ALTER VIEW … SET (…)` for the options set or changed, `RESET (…)` for the removed ones (the check option included) |
+| Query within the column rules of Decision 3.2 (same leading names and types, columns only appended; both queries typed, `queryResultTypes`) | `CREATE OR REPLACE VIEW` with the whole new definition and options, readers untouched                               |
+| Column default                                                                                                                              | `ALTER VIEW … ALTER … SET DEFAULT`, `DROP DEFAULT`                                                                  |
+| Owner                                                                                                                                       | `ALTER VIEW … OWNER TO role`, `CURRENT_USER` when removed                                                           |
+| Anything else: a materialized view whose query or columns change, a column that cannot be typed, a changed name or type, a dropped column   | drop and create, with the readers, as before                                                                        |
+
+The in-place statements come in the view phase (dependencies first), after tables and indexes are final. A view that something else drops (a table or column it reads, a recreated function) is recreated whole: `CREATE VIEW … WITH (…) … CHECK OPTION`, then `OWNER TO` and the defaults (`AlterView` operations, `migration/plan.ts`), then its comments. A new view is written the same way. The canonical form of a view keeps its options, its owner and the presence of each column default. `CREATE OR REPLACE` does not compare column collations, as replay does not.
+
+A column the typer cannot type (`untyped`) among the kept leading columns of either query means drop and create, because the replace rule cannot be checked on it.
+
+Tests: `tests/migration.test.ts` ("views: …", "canonical: a view …"; the untyped-column case edits a replayed model with one cast rewritten to `regclass`, because replay refuses untyped view columns; it checks `viewInPlace` and that lowering fails with an `EncodeError`, since the reparse of the emitted view in `fromDatabaseSchema` refuses the column, so the guard in `viewInPlace` is a second guard behind that refusal); fixtures `view-options-add`, `view-options-change`, `view-options-remove`, `view-column-defaults`, `view-replace-append`, `view-recreate-dependents`, applied up and down natively (the catalog snapshot compares `reloptions`). **Changed output.** `replace-view/expected.sql`: a view that appends a column is `CREATE OR REPLACE VIEW`, not dropped and created with its readers.
+
+### ALTER VIEW and DROP VIEW (PGO-04-2)
+
+`ALTER VIEW [IF EXISTS] name action` parses to `AlterView` (`codecs/alter-view.ts`), one action per statement; a list of actions is a committed error. The actions reuse the shapes and tags of `ALTER TABLE`: `SetDefault`, `DropDefault`, `RenameColumn`, `RenameTable`, `SetSchema`, `OwnerTo`, `SetParameters`, `ResetParameters`. `DROP [MATERIALIZED] VIEW [IF EXISTS] name [, …] [CASCADE | RESTRICT]` parses to `DropView` with `views`, `ifExists`, `cascade`, as `DropType`; materialized lists share the rule and `dropViews`.
+
+Replay is `alterView` in `database.ts`; the changes are `renameView`, `moveView`, `renameViewColumn` and `dropViews` in `model/alterations.ts`, the option change `alteredViewOptions` in `model/views.ts`.
+
+| Key (view `options`)        | Value                                                                     | From                                        |
+| --------------------------- | ------------------------------------------------------------------------- | ------------------------------------------- |
+| `postgresql:columnDefaults` | object: output column name to a `Default` constraint, as a table column's | `ALTER VIEW … ALTER [COLUMN] c SET DEFAULT` |
+| `postgresql:owner`          | role name; absent for `CURRENT_USER` and the like                         | `ALTER VIEW … OWNER TO`                     |
+
+- A default is typed and resolved as a table column default (`calls`, `resolveDefault`); a column the view does not output is `UndeclaredColumn` (42703). `DROP DEFAULT` of a column without one is no error. The key is absent when no column has a default, `CREATE OR REPLACE VIEW` keeps it.
+- `RENAME COLUMN` writes the full output column list to `columns` (the query itself is unchanged), re-keys defaults, column comments and trigger columns, and rewrites the uses in views, function bodies and trigger conditions that read the view. `RENAME TO` and `SET SCHEMA` move the view with its triggers and comments; readers keep reading it. A taken name is `RelationNameCollision` (42P07), with PostgreSQL's message; a move to the schema the view is in has no effect.
+- `SET (…)` replaces by name and checks the whole list as `CREATE VIEW` does; `RESET (…)` removes by name. A `check_option` on a view that is not automatically updatable is `IncompatibleChange` (0A000). `RESET` with a value is a syntax error in PostgreSQL (42601); replay reports `IncompatibleChange` with its message, as for tables.
+- `ALTER VIEW` of a table or materialized view and `DROP VIEW` of a table are `WrongObjectKind` (42809); `IF EXISTS` skips a missing name only. `ALTER VIEW` of a temporary view is `UnsupportedTemporaryTable` for now.
+- Temporary views live in the `pg_temp` entries (`temporaries`, `view: true`). `DROP VIEW` drops them (also with `IF EXISTS`); `DROP TABLE` and `DROP MATERIALIZED VIEW` refuse them, and `DROP VIEW` refuses a temporary table, all `WrongObjectKind` (42809, `"tv" is not a table` / `a materialized view` / `a view`), the statement dropping nothing.
+- `DROP VIEW` lists are all or none; a view read by one outside the list (or by a function body) is `DependentObject` unless `CASCADE`, which drops the readers recursively with their triggers and comments (`removeViews`).
+- `fromDatabaseSchema` writes `postgresql:owner` as `ALTER VIEW … OWNER TO` and `postgresql:columnDefaults` as one `ALTER VIEW … ALTER COLUMN … SET DEFAULT` per column in name order, after the `CREATE VIEW` and before its comments (`viewDefaultStatements`).
+- Tests: `alter-view.test.ts` (replay), `conformance.test.ts` (codec fixtures), `native/view-alter-forms.ts` (messages, SQLSTATEs, catalog after each form, `CASCADE`, all or none on PostgreSQL 18.7). The `ALTER VIEW … OWNER TO` probes of the coverage catalog are modelled since PGP-07-7 (the role setup).
+
+**Breaking changes.** The `CREATE VIEW` modifier, `WITH (…)` and check-option rejections are gone, and the `rejected/out-of-scope/view-*` fixtures for them became `valid/view-forms.sql`; `viewModel` takes the options as a third argument and `viewSyntax` accepts the three option keys. `DropView` has `views` (a list), `ifExists` and `cascade` instead of `name` and `schema`; `ALTER VIEW` is parsed, where it was an unsupported statement.
+
+### Diff and generate for materialized views (PGO-05-5)
+
+`viewInPlace` keeps a materialized view that both models hold when its `query` and `columns` are equal and only the keys of ADR 0061 Decision 5 differ (`postgresql:` properties, column properties, extensions, owner, `postgresql:indexes`). `lower.ts` places the work in the phases of the tables:
+
+| Change                                                     | Written                                                                                                                                                                                                               | Phase                                              |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Access method, `WITH (…)`, tablespace, owner, extensions   | `ALTER MATERIALIZED VIEW … SET ACCESS METHOD`, `SET (…)`, `RESET (…)`, `SET TABLESPACE`, `OWNER TO` (`CURRENT_USER` when removed), `[NO] DEPENDS ON EXTENSION`; `propertyChanges` of tables, one statement per action | with the table storage changes                     |
+| Column storage, compression, statistics, options           | `ALTER MATERIALIZED VIEW … ALTER COLUMN …` (`columnPropertyChanges`; a removed one is written as its default)                                                                                                         | with the table storage changes                     |
+| Clustering index                                           | `CLUSTER ON i` after the creation of `i`; `SET WITHOUT CLUSTER` before `i` is dropped                                                                                                                                 | as for tables (`released`, `indexed`)              |
+| Index removed, or changed beyond its properties            | `DROP INDEX`, then `CREATE INDEX` when changed                                                                                                                                                                        | `indexSteps`, as for tables (`CONCURRENTLY` rules) |
+| Index parameters, tablespace, statistics, extensions       | `ALTER INDEX`                                                                                                                                                                                                         | after the view                                     |
+| Index added                                                | `CREATE INDEX`, then its `ALTER INDEX` properties                                                                                                                                                                     | after the view, `indexSteps`                       |
+| Comment of the view or of an index                         | `COMMENT ON MATERIALIZED VIEW                                                                                                                                                                                         | INDEX`                                             | phase 12c |
+| Query or columns, or something the view reads is recreated | drop and create the view with its readers; then its indexes, `CLUSTER ON`, column properties, extensions and comments are written again from the after model (`materializedPropertyStatements`, `viewIndexes`)        | view phase, after the `CREATE`                     |
+
+Index drops and creations of a view join those of the tables (`indexDrops`, `indexCreates`), so `indexSteps` decides which run after `COMMIT`; a created index is emitted after its view, with its `ALTER INDEX` statements, then the property statements that name it (`viewWork` in `lower.ts`). A `CLUSTER ON` that names an index built after `COMMIT` is `UnsatisfiableOrder`, as for tables; so is an `ALTER INDEX` of one. `AlterMaterializedView` is a new `MigrationOperation`. A view changed in place is not recomputed, so it has no `MaterializedViewComputed` warning. The interim refusal (`UnsupportedViewOption`) of PGO-05-2 and PGO-05-3 is removed. Down migrations use the same rules on the reversed models.
+
+Tests: `tests/migration.test.ts` ("the indexes and properties of a materialized view change in place", "a materialized view that is created again gets …"); fixtures (in `migrations-driver-pending`) `matview-properties-create`, `-change`, `-remove`, `matview-indexes-add`, `-drop`, `-change` and `matview-recreate-indexes`, applied up and down natively; the native catalog snapshot (`tests/native/catalog.ts`) gains `materializedViews` (owner, clustered index, access method, parameters, tablespace, extensions). PGO-05-6 moved the fixtures to `tests/fixtures/migrations` except `matview-indexes-change` (it sets index storage parameters, which the driver does not read for any index), which stays in `migrations-driver-pending`.
+
+## Materialized views: indexes (ADR 0061 Decision 5.2, PGO-05-2)
+
+**Key.** The indexes of a materialized view are the list `options["postgresql:indexes"]` of the view (`viewIndexesOption`, `model/views.ts`), each in core's `DatabaseIndex` shape with the option keys of a table index, in creation order; absent when there is none. No change to `@uncutsql/core`. A plain view takes none: `viewSyntax` refuses the key on it, and on a value that is not a non-empty list of indexes.
+
+**Replay.** `createIndex` in `database.ts` takes a materialized view as the owner of an index as it takes a table, with the same forms, checks and messages. The terms resolve against the output columns of the view, typed as `CREATE TABLE … AS` types them (`viewOutput`); a view whose columns are not known, or an index that reads a column the helper leaves untyped, is `NotModelledYet`. PostgreSQL 18.7 refuses no form on a materialized view that it accepts on a table (checked natively, `WITH NO DATA` included).
+
+- The indexes live in the structure's `indexes` and `tableIndexes` maps under the view's key, as a table's do, and `declaredSchema` folds them into the view's options; `applyComments` puts the comment of `COMMENT ON INDEX` in the index. So the name space (`relationNameTaken`, `taken`), `ALTER INDEX` (`RENAME TO`, `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `ALTER [COLUMN] n SET STATISTICS`, `[NO] DEPENDS ON EXTENSION`, `IF EXISTS`, `ALL IN TABLESPACE`), `DROP INDEX` and `DROP EXTENSION` reach them with no second path; `indexHolder` (`model/alterations.ts`) is the table or view that holds an index key. `ATTACH PARTITION` is `WrongObjectKind`, as for any non-partitioned index.
+- `removeViews` (`DROP MATERIALIZED VIEW`, and `CASCADE` from a table, a schema or a column) drops the indexes with their comments. `CREATE TABLE … LIKE view INCLUDING INDEXES` copies them.
+- An index name that is taken, in either direction, is `RelationNameCollision`; the message of the `CREATE` statements is replay's `Relation s.n is declared twice in its schema`, that of `ALTER INDEX … RENAME TO` is PostgreSQL's.
+- Costs are those of `CREATE INDEX` on a table (`SHARE` lock, no rewrite); there is no row flow.
+- The terms keep the shape the column-rename rewrite of a table index uses, for `ALTER MATERIALIZED VIEW … RENAME COLUMN` (PGO-05-3).
+
+**Write-back and migrations.** `fromDatabaseSchema` writes each index after its `CREATE MATERIALIZED VIEW` with `indexSyntax`, then its comment and its `ALTER INDEX` properties (`model/view-indexes.ts`). `canonicalDatabaseSchema` keeps the key, each index reduced as a table's is. `generate` writes them (PGO-05-5, below); the driver does not introspect them before PGO-05-6.
+
+**Tests.** `tests/materialized-view-indexes.test.ts` (replay, write-back, the key), and `tests/native/materialized-view-indexes.ts` (PostgreSQL 18.7: `pg_index`, `pg_class`, comments and the catalog written back for each form; SQLSTATEs and the `ALTER INDEX` messages of each refusal).
+
+**Breaking changes.** `UnsupportedMaterializedViewIndex` is removed and an index on a materialized view is no longer refused; the view option key `postgresql:indexes` is new, and the diagnostic code `UnsupportedViewOption`, added for the interim refusal of `generate`, is gone again (PGO-05-5).
+
+## Materialized views: properties and ALTER MATERIALIZED VIEW (ADR 0061 Decision 5.1, PGO-05-3)
+
+**Codec.** `CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(cols)] [USING method] [WITH (…)] [TABLESPACE t] AS query [WITH [NO] DATA]` in PostgreSQL's order (`CreateView` gains `using` and `tablespace`; `options` is no longer plain-view only; `WITHOUT OIDS` is not read). `codecs/alter-materialized-view.ts` (statement key `ALTER_MATERIALIZED`, class structural) has three nodes: `AlterMaterializedView` (`actions`, a comma list in written order, with the tags and shapes of the `ALTER TABLE` actions: `SetStatistics`, `SetStorage`, `SetCompression`, `SetColumnOptions`, `ResetColumnOptions`, `ClusterOn`, `SetWithoutCluster`, `SetAccessMethod`, `SetTablespace`, `SetParameters`, `ResetParameters`, `OwnerTo`, `RenameColumn`, `RenameTable`, `SetSchema`; a rename and `SET SCHEMA` are alone in their statement, as PostgreSQL's grammar has it), `AlterMaterializedViewDependsOn` (alone, no `IF EXISTS`, as PostgreSQL's `AlterObjectDependsStmt`) and `AlterMaterializedViewMoveAll`. The actions PostgreSQL's grammar takes and refuses on a materialized view (`ADD COLUMN`, `SET NOT NULL`, `SET LOGGED`, `ENABLE ROW LEVEL SECURITY`, 42809 `ALTER action … cannot be performed on relation`) are not read, and `REPLICA IDENTITY`, which PostgreSQL 18.7 accepts, is not read yet either: both stay unsupported statements.
+
+| Key of `options`              | Value                                                                      | Set by                                              | Absent at                  |
+| ----------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------- |
+| `postgresql:accessMethod`     | method name                                                                | `USING`, `SET ACCESS METHOD`                        | `heap`                     |
+| `postgresql:parameters`       | sorted `name=value` texts                                                  | `WITH`, `SET (…)`, `RESET (…)`                      | none                       |
+| `postgresql:tablespace`       | name                                                                       | `TABLESPACE`, `SET TABLESPACE`, `ALL IN TABLESPACE` | `pg_default`               |
+| `postgresql:clusterOn`        | index name                                                                 | `CLUSTER ON`, `SET WITHOUT CLUSTER`                 | not clustered              |
+| `postgresql:owner`            | role                                                                       | `OWNER TO`                                          | running role (owner words) |
+| `postgresql:dependsOn`        | sorted extension names                                                     | `[NO] DEPENDS ON EXTENSION`                         | none                       |
+| `postgresql:columnProperties` | output column to `Storage`, `Compression`, `Statistics`, `Options` entries | column actions                                      | no column has one          |
+
+**Replay** (`database.ts` `alterMaterializedView`, `model/materialized-views.ts`). The keys are built as a table's (`tableOptionsOf`, `alteredTableOptions`); storage parameters are the table's (PostgreSQL 18.7 refuses `security_barrier` and `check_option` on a materialized view, 22023). Column actions use the checks of `model/column-properties.ts` over the type of the view column (`viewOutput`); a missing column is `UndeclaredColumn`, an untyped one `NotModelledYet`. `CLUSTER ON` uses `clusterOn` over the view's indexes; a dropped or renamed index settles `postgresql:clusterOn` (`settledView`, `withRenamedViewIndex`). `RENAME COLUMN`, `RENAME TO` and `SET SCHEMA` go through `carryView`, which now also re-keys `postgresql:columnProperties`, rewrites the terms of the view's indexes, re-keys `tableIndexes` and moves the index names and their comments with the view; an index name taken in the target schema is `RelationNameCollision`. `ALL IN TABLESPACE` moves each materialized view with `movedByAll`; `DEPENDS ON EXTENSION` needs a declared extension (`UndeclaredExtension`), and `DROP EXTENSION` drops the views that depend on it unless a view or function reads them (`DependentObject`, 2BP01). A relation that is not a materialized view is `WrongObjectKind` (42809, `"x" is not a materialized view`), also under `IF EXISTS`; `IF NOT EXISTS` compares `declarationOf` the existing view (the keys a later `ALTER` sets are left out). The messages of the storage, compression, statistics, cluster and parameter refusals are PostgreSQL's.
+
+**Costs** (`structureCosts`, checked with `pg_locks` on PostgreSQL 18.7): `SET ACCESS METHOD`, `SET TABLESPACE` (plus a rewrite when the value changes), `OWNER TO`, `SET STORAGE`, `SET COMPRESSION`, the renames, `SET SCHEMA` and `DEPENDS ON EXTENSION` take `ACCESS EXCLUSIVE`; `SET (…)` with `user_catalog_table` too; `SET (…)`, `RESET (…)`, `CLUSTER ON`, `SET STATISTICS` and the attribute options take `SHARE UPDATE EXCLUSIVE`, below what a cost reports.
+
+**Write-back.** `fromDatabaseSchema` writes `USING`, `WITH` and `TABLESPACE` in the `CREATE`, then after the indexes one `ALTER MATERIALIZED VIEW` with `OWNER TO`, `CLUSTER ON` and the column `SET STATISTICS`, `SET (…)`, `SET STORAGE`, `SET COMPRESSION` actions, then one `DEPENDS ON EXTENSION` statement per extension (`materializedPropertyStatements`). `viewSyntax` takes the keys on materialized views only. `canonicalDatabaseSchema` keeps them and their owner. `generate` writes them (PGO-05-5).
+
+**Coverage.** `Materialized views`: every probe parses; all are modelled; the six that the role setup blocked (`OWNER TO` ×4, `ALL IN TABLESPACE` ×2) are modelled since PGP-07-7.
+
+**Tests.** `tests/materialized-view-properties.test.ts` (codec, replay, write-back, canonical form, the migration refusal) and `tests/native/materialized-view-properties.ts` (PostgreSQL 18.7: `pg_class.relam`, `reloptions` including the toast table's, `reltablespace`, `indisclustered`, `pg_attribute`, `pg_depend`, the catalog written back, SQLSTATEs and messages, locks). PostgreSQL 18.7 adds an internal `pg_attver` attribute option to the columns of a materialized view, which the driver must ignore (PGO-05-6).
+
+**Breaking changes.** `CreateView` has `using` and `tablespace`, and `options` is allowed on a materialized view; the `USING`, `WITH` and `TABLESPACE` rejections of `CREATE MATERIALIZED VIEW` are gone; `ALTER MATERIALIZED VIEW` is parsed (`AlterMaterializedView`, `AlterMaterializedViewDependsOn`, `AlterMaterializedViewMoveAll`, type `AlterMaterializedViewStatement`); the option keys of the table above are new on a materialized view; `viewSyntax` accepts `postgresql:owner` on a materialized view.
+
+## REFRESH MATERIALIZED VIEW and population (ADR 0061 Decisions 5.3 to 5.5, PGO-05-4)
+
+**Codec.** `codecs/refresh-materialized-view.ts` (statement key `STATEMENT_REFRESH`): `RefreshMaterializedView` has `schema`, `name`, `concurrently` (true when written) and `withData` (`true` for `WITH DATA`, `false` for `WITH NO DATA`, absent when neither is written, as `CreateView`). `CONCURRENTLY … WITH NO DATA` is a parse error with PostgreSQL's 42601 text. The command tag is `REFRESH MATERIALIZED VIEW`, so a `BEGIN ATOMIC` body refuses it (0A000, checked natively).
+
+**Class and names.** A data statement (ADR 0053 Decision 2 amended): `data()` in `database.ts` resolves it with `resolveDataStatement` (kind `query`, so `onDataStatement` is told a statement that writes no table, overwrites nothing and has no target). A missing view is `UndeclaredView`; a relation that is not a materialized view is `WrongObjectKind`, worded as PostgreSQL words it: a table is 0A000 `"t" is not a materialized view`, a view, index or sequence 42809 `"p" is not a table or materialized view`.
+
+**Population** is replay state, not model: `Structure.unpopulated` holds the keys of the views known unpopulated, copied by `replayAfter` (`ReplayCopy.unpopulated`). `CREATE MATERIALIZED VIEW … WITH NO DATA` and `REFRESH … WITH NO DATA` add a view, `REFRESH` with data and a creation with data remove it, `removeViews` (drops, cascades) and `carryView` (renames, moves) keep the set in sync. `unpopulatedRead` (`model/population.ts`) finds the unpopulated view that a resolved query reads, directly or through plain views. A statement that runs a query reading one is `IncompatibleChange`, 55000 `materialized view "v" has not been populated. Use the REFRESH MATERIALIZED VIEW command.` (the hint follows the message): queries and data statements, `CREATE TABLE … AS` and `SELECT … INTO` with data, `CREATE MATERIALIZED VIEW` with data, `REFRESH` with data of another view. `CREATE VIEW`, and a creation `WITH NO DATA`, are not refused. A read that PostgreSQL's planner proves empty without a scan is refused all the same.
+
+**CONCURRENTLY** (`concurrentlyRefusal`): an unpopulated view is 0A000 `CONCURRENTLY cannot be used when the materialized view is not populated`; a view with no unique index on plain columns without `WHERE` is 55000 `cannot refresh materialized view "public.v" concurrently` with PostgreSQL's hint. Both are `IncompatibleChange`; the first is checked first, as PostgreSQL does. Nothing is refused before running in the migration transaction: PostgreSQL 18.7 runs it in a transaction block.
+
+**Flows** (`refreshFlows`, `model/data-flow.ts`). A `truncate` flow on the view, then, unless `WITH NO DATA`, an `insert` flow: rows `Opaque`, values `Opaque` over what the stored query reads, `reads` those columns (or "every table" when unresolved), `mayAbort: true` (a unique index may refuse the rows). The insert names no row source: core asks about rows copied from a source (`rowRisk`), and a materialized view holds no authored data. The calls of the query follow the volatile-call rule (`runCalls` in `model/data-resolution.ts`, which PGO-07-4 extends): a volatile declared function makes `sideWrites` and the told `writes` "every table". **Finalize** asks nothing, which `tests/refresh-materialized-view.test.ts` shows through `prepareStatementDecisions` and `checkDataFlows`; no change to core was needed.
+
+**Costs.** `refreshLock`: `EXCLUSIVE` with `CONCURRENTLY`, `ACCESS EXCLUSIVE` otherwise, on the truncate flow (`pg_locks` checked natively).
+
+**Coverage.** The three `REFRESH` forms of `LOCK and REFRESH MATERIALIZED VIEW` are covered and modelled.
+
+**Tests.** `tests/refresh-materialized-view.test.ts` and `tests/native/refresh-materialized-view.ts` (PostgreSQL 18.7: `relispopulated` against the replay's population over the forms, the 55000 reads, the `CONCURRENTLY` and name refusals with their SQLSTATEs and messages, the locks).
+
+**Breaking changes.** `REFRESH MATERIALIZED VIEW` is parsed (`RefreshMaterializedView`, in `Statement`) and is a data statement, no longer an operational one; a read of a materialized view that replay knows unpopulated, and `CREATE TABLE … AS` or `CREATE MATERIALIZED VIEW` over one, is refused; `DataStatement` has the new node.
+
+## CREATE FUNCTION options (ADR 0061 Decision 7.3, PGO-06-1)
+
+`WINDOW`, `[NOT] LEAKPROOF`, `SUPPORT name`, `SET parameter {TO | =} value [, …]`, `SET parameter FROM CURRENT` and `TRANSFORM FOR TYPE t [, …]` parse in any order (`codecs/create-function.ts`: `Window`, `Leakproof`, `Support`, `Set`, `SetFromCurrent`, `Transform`). A repeated `WINDOW`, `LEAKPROOF`, `SUPPORT` or `TRANSFORM` is `ConflictingFunctionOptions`; a repeated `SET` of one name replaces the earlier one in place, as PostgreSQL does. Values are a string, a signed number (an integer that fits 32 bits is printed again: `007` is `7`, `0x10` is `16`) or a name (`true`, `false` and `on` included; other reserved words are refused). `SET p TO DEFAULT` stays refused. The `SET TIME ZONE`, `SET SCHEMA`, `SET NAMES`, `SET ROLE` and `SET SESSION AUTHORIZATION` spellings are not read.
+
+**Model** (`model/functions.ts`, `model/function-settings.ts`). Keys absent at their defaults: `window: true`, `leakproof: true`, `support: { name, schema }` (resolved: a built-in is `pg_catalog`), `set: { name: text }`. The text is what `pg_proc.proconfig` stores: elements joined with `, `, quoted like identifiers for the settings with `GUC_LIST_QUOTE` (`search_path`, `temp_tablespaces`, `*_preload_libraries`, `output_plugin_libraries`), a number as printed, a name folded. A built-in setting is stored in `pg_settings`' spelling (`DateStyle`, `TimeZone`; matching ignores case; `sort_mem`, `vacuum_mem` and `ssl_ecdh_curve` are old names) and `generate` writes it in lower case. `set: { name: { fromCurrent: true } }` is `FROM CURRENT`. `TRANSFORM` has no key: the statement is `NotModelledYet` (Decision 15.2) and creates nothing. `generate` writes the options after `LANGUAGE` in pg_dump's order (`WINDOW` first, `LEAKPROOF` after `SECURITY`, `SUPPORT` and `SET` after `ROWS`), so functions without them print as before.
+
+**Refusals.** An unknown name without a dot is `IncompatibleChange` with PostgreSQL's 42704 text `unrecognized configuration parameter "x"`; an invalid custom name (`x.1b`, `x..y`) is `IncompatibleChange` with 42602 `invalid configuration parameter name "…"`; several values for a setting that takes one is `InvalidFunctionOptions` (22023 `SET x takes only one argument`). `SUPPORT` resolves to a function `(internal) RETURNS internal` (a built-in of `pg_catalog`, which comes first when the name is unqualified, or a declared one): none is `UndeclaredFunction` (42883 `function f(internal) does not exist`), another result is `InvalidFunctionResult` (42P17 `support function f must return type internal`). `OR REPLACE` that changes `WINDOW` is `InvalidFunctionReplacement` (42809 `cannot change routine kind`). `%TYPE` of a view or materialized view column is the type the view gives that column at the statement; a column the typing helper leaves untyped is `NotModelledYet`. A `SUPPORT` reference is a dependency (`function support` in `functionDependents`): `DROP FUNCTION` of the support function is `DependentObject` without `CASCADE` and drops the routine with it, and a rename or move of the support function rewrites `support` of the routines that name it (PGO-06-11; `tests/native/drop-cascade.ts`).
+
+**Settings list.** The names come from `pg_settings` (PostgreSQL 18.7, without the names of loadable modules, which have a dot) into `model/builtin-catalog-data.ts` (`settingsRows`; Built-in catalog above). Three more names are known and are not in `pg_settings`: `role`, `session_authorization` (hidden) and the old spellings. The list settings and their quoting (`listSettings`) are constants asserted natively. `tests/native/function-options.ts` checks the 42704 message, every name of the catalog, the custom name rules, the `proconfig` text of every `SET` form listed there, `SUPPORT`, the kind change and `%TYPE` of a view column against the engine.
+
+**Known limits.** (1) `FROM CURRENT` stores the session's value when PostgreSQL creates the function (`work_mem=4MB`); replay has no session, so the model records `{ fromCurrent: true }` and `generate` writes `FROM CURRENT` again, which stores the value of the session that runs the migration. A custom name needs a placeholder in the session (`SET z.q FROM CURRENT` without one is 42704) and is accepted here. (2) Values are not checked against the setting's type, range or unit (`work_mem TO 4` is refused by PostgreSQL), and the contexts that refuse a name in a function (`postmaster`, `sighup`, `internal`, `backend`, `transaction_isolation`, `is_superuser`) are not checked; only the name is. (3) A custom name that differs from an earlier one in case only is the same setting and is stored in the spelling its session saw first; the model keeps the first spelling of the function. (4) `LEAKPROOF`, `SUPPORT` and `WINDOW` need privileges or a language PostgreSQL checks (Decision 15.1); the model does not. The `TRANSFORM` probes stay blocked by their setup, which declares `internal` types (PGO-06-3).
+
+**Breaking changes.** The `configuration: { search_path: [names] }` key is `set: { search_path: "text" }` (the text `proconfig` stores). `SetSearchPath` is `Set`, with any parameter name and values of kind `identifier`, `number` or `string`; `FunctionSearchPathValue` is `FunctionSettingValue`. A repeated `SET search_path` is no longer `ConflictingFunctionOptions`. The schema-file rule of ADR 0023 Decision 3 is gone: a second `CREATE OR REPLACE FUNCTION` of the same signature replaces the first in a schema file, as in a migration, and only a plain `CREATE` of an existing signature is `DuplicateFunction`. The messages for a plain duplicate and for the rejected options changed. Functions that used none of the new forms generate the same SQL.
+
+## CREATE FUNCTION languages and pseudo-types (ADR 0061 Decisions 7.4 and 7.5, PGO-06-2)
+
+**Parse.** `LANGUAGE` takes any name (bare or a string, written as read; `FunctionOption` `Language.name` is a string). `AS 'obj_file', 'link_symbol'` is `As` with `linkSymbol`; two strings outside `LANGUAGE c` are the 42P13 `only one AS item needed for language "x"`. `functionType` has no pseudo-type refusal: every type name is read, `record`, `trigger` and `void` in any position. `RETURNS record` needs `OUT` arguments only in `sql` and `plpgsql`.
+
+**Model** (`model/functions.ts`). `language` is the name as written; a C function keeps `body` (the object file) and `linkSymbol` only when it differs from the function name (the one-string form stores the name in `prosrc`, so a link equal to the name is the default and absent); `ALTER … RENAME` leaves `prosrc` alone, so the renamed C routine gets `linkSymbol` = its old name when it had none, and loses a `linkSymbol` equal to the new name; the default `cost` is 1 for `c` and `internal`, else 100, absent at the default. `LANGUAGE internal` needs `body` to be a C name of the built-in catalog, `builtinInternalNameSet()` (`prosrc` of the `internal` language, `internalsRows` in `builtin-catalog-data.ts`: `window_row_number` is no `proname`), else `UndeclaredFunction`: `there is no built-in function named "x"`. Other languages are not checked, nor the C file and symbol.
+
+**Pseudo-type rules** (`pseudoTypeProblems`, checked natively in `tests/native/function-languages.ts`, the engine text with its detail as `message. detail`). 42P13 `InvalidFunctionResult`: `cannot determine result data type` (a polymorphic result, or an `OUT` parameter, needs an input of its family: `anyelement`, `anyarray`, `anynonarray`, `anyenum`, `anyrange`, `anymultirange`; `anycompatible*` likewise; ranges need a range or multirange) and `unsafe use of pseudo-type "internal"` (an `internal` result needs an `internal` input). `sql`: `SQL functions cannot return type x` (`InvalidFunctionResult`) and `SQL functions cannot have arguments of type x` (`InvalidFunctionArguments`) except polymorphic types, `record` and `void` as results. `plpgsql`: `PL/pgSQL functions cannot return type x` and `… cannot accept type x` (0A000, `IncompatibleChange`) except `trigger`, `event_trigger`, `void`, `record` and polymorphic types. `VARIADIC anyarray` and `anycompatiblearray` are arrays. These apply to a statement with a `LANGUAGE` or `RETURN`; `DROP`, `COMMENT` and `DECLARE EXTERNAL` names are not checked. A shell type in a signature is allowed outside SQL (`enums.ts`).
+
+**Routine languages (ADR 0073 Decisions 6.2 and 6.5).** A routine's `LANGUAGE` is checked, see "Languages" below; the name is read as PostgreSQL 18.7 reads it: a string or quoted name is not folded (`LANGUAGE 'SQL'` is `UndeclaredLanguage`, checked natively).
+
+**Known limits.** (1) A SQL function that names a shell type is `UndeclaredType: type "s" is only a shell`; PostgreSQL says `SQL function cannot accept shell type s` (42P13). (2) `LANGUAGE internal` is checked by name, not by signature, as PostgreSQL does. (3) `LANGUAGE c` is not loaded: PostgreSQL refuses a missing file or symbol (58P01, 42883).
+
+**Breaking changes.** `FunctionOption` `Language.name` is any string, not `"sql" | "plpgsql"`; `As` has `linkSymbol`; `functionType(base)` has no `position` and `pseudo` parameters; the messages `LANGUAGE x is not supported yet`, `the pseudo-type x is not supported yet`, `record as an argument type is not supported yet` and `AS 'obj_file', 'link_symbol' is not supported yet` are gone; the `UnsupportedFunction` diagnostic for another language and for `record`, `trigger` and `void` arguments is gone; `definitionKeys` has `linkSymbol`; `builtinCatalog` has `internalsRows`.
+
+## Procedures (ADR 0061 Decision 7.7, PGO-06-3)
+
+**Parse.** `CREATE [OR REPLACE] PROCEDURE` is read by the codec of `CREATE FUNCTION` (`createFunctionRule`, one argument, option and body reader); the AST is `CreateFunction` with `kind: "procedure"` (absent for a function) and no `returns`. The schema record has the keys `FUNCTION` and `PROCEDURE` on the same codec (`statementRule` accepts one codec under several keys). `RETURNS` is a syntax error. A function-only option (`WINDOW`, strictness, volatility, `PARALLEL`, `COST`, `ROWS`, `[NOT] LEAKPROOF`, `SUPPORT`) is 42P13 `InvalidFunctionDefinition: invalid attribute in procedure definition`. `BEGIN ATOMIC` is read for both kinds (PGO-06-4).
+
+**Model** (`model/functions.ts`). A procedure is a `functions` entry with `definition.kind = "procedure"` and no `returns`; the signature is the input argument types, as for a function, so `OUT` arguments do not identify it. `isProcedure`, `routineKind` (`function`, `window`, `procedure`) and `callableFunctions` are the helpers. `resultShape` compares the `OUT` arguments of a procedure as its row from the first one. Core holds no `kind` logic (`DatabaseFunction.definition` documents the key).
+
+**Replay** (`database.ts`, checked natively in `tests/native/procedures.ts` on PostgreSQL 18.7). One name space: the same signature of any kind is `DuplicateFunction` (42723). `CREATE OR REPLACE` of another routine kind (procedure, window, plain) is `WrongObjectKind` (42809 `cannot change routine kind`), checked before the result; the window case was `InvalidFunctionReplacement` before. The other replacement rules (result, input names, a lost default) apply to a procedure and stay `InvalidFunctionReplacement`. Argument rules: an `OUT` argument after an argument with a default is `InvalidFunctionArguments` (`procedure OUT parameters cannot appear after one with a default value`; `INOUT` is allowed); `VARIADIC` followed by an `OUT` argument is `IncompatibleChange` (`must be the last parameter`), followed by an input it keeps `must be the last input parameter`; a repeated argument name is `InvalidFunctionArguments` (`parameter name "a" used more than once`, for functions too; a pure input and a pure output may share a name). `TRANSFORM` is `NotModelledYet`.
+
+**Calls and drops.** A call in a query (`SELECT p(1)`, `FROM p(1)`) does not see procedures: with a procedure of that name and arity it is `WrongObjectKind` (42809 `p(integer) is a procedure`, as PostgreSQL), without one `UndeclaredFunction`. `DROP FUNCTION` of a procedure is `WrongObjectKind` (`is not a function`). Procedures are left out of the declared-function counts, `usableExtensionCalls` (codegen), the default volatility check, extension call checks and the lookups of base and range type functions. `CALL` stays `OpaqueStatement` and unparsed (operational roadmap); its probe setups replay.
+
+**`generate`.** `fromDatabaseSchema` writes `CREATE PROCEDURE` (`functionSyntax` refuses a procedure with function-only keys). Lowering refused a procedure with `UnsupportedFunction` until PGO-06-7; since then `generate` writes and drops procedures (see "Generate (PGO-06-7)").
+
+**Known limits.** (1) The editor (`language-service.ts`) lists a procedure as a function symbol. (2) The valid-schema fixture for `CREATE PROCEDURE` waited for PGO-06-7, which landed (the old `rejected/out-of-scope/function-procedure.sql` is removed). (3) The `TRANSFORM` probe (its setup needs `CREATE TRANSFORM`) stays open in the coverage report.
+
+**Breaking changes.** `CREATE PROCEDURE` is no longer rejected by name (`rejectedCreateForms` has no `procedure`); `CreateFunction` has `kind`; `definition` may hold `kind`; `replacementRefusals` of a routine kind, including a window function, is reported as `WrongObjectKind` `cannot change routine kind` by replay instead of `InvalidFunctionReplacement`; a repeated function argument name is refused; the `Expected …` list of unsupported statements names `PROCEDURE`.
+
+## BEGIN ATOMIC bodies (ADR 0061 Decision 7.6, PGO-06-4)
+
+PGO-06-4-b: query and `RETURN` statements. PGO-06-4-c: `INSERT`, `UPDATE`, `DELETE`, `MERGE` and a data-modifying `WITH`.
+
+**Parse.** `BEGIN ATOMIC stmt; … END` is PostgreSQL 18.7's `routine_body_stmt: stmt | ReturnStmt` (`createFunctionRule`, shared by `CREATE PROCEDURE`). The AST is a `FunctionOption` `{ _tag: "AtomicBody", statements }`; each statement is read by the dialect's full statement rule (`CreateFunctionRules.bodyStatement`, tied to `statement` with `lazy` in `grammar.ts`), `RETURN expression` is `{ _tag: "ReturnStatement", expression }`, bare `;` are dropped, and an empty body is `statements: []`. The body is the last clause (a clause after `END` is a syntax error, as in PostgreSQL). `LANGUAGE sql` may be left out; another language is 42P13 `inline SQL function body only valid for language SQL`, and `AS` with a body is 42P13 `duplicate function body specified`. `CALL` has no statement of its own in the dialect, so `CALL` in a body is the existing parse error of an unsupported statement, not the 0A000 refusal below.
+
+**Model.** The definition holds `atomicBody`, the list of resolved statements (FROM tables schema-qualified, calls resolved), and no `body`; a `RETURN` function keeps `returnBody`. `sqlBody(fn)` and `withSqlBody(fn, node)` (`model/functions.ts`) are the only readers and writer of the two keys: dependencies, `carry`, `SET SCHEMA`, DROP/ALTER COLUMN dependents, `CASCADE`, ordering (`lateFunctionKeys`, `orderFunctions`), `functionDependents` and the diff go through them. `functionSyntax` writes the body back canonically, as a view is written; `generate` still refuses procedures (PGO-06-7).
+
+**Replay** (`database.ts`, checked natively in `tests/native/function-bodies.ts` on PostgreSQL 18.7). Each query statement is resolved and typed with the ADR 0057 helper (`analyseQuery` with an `outer` relation holding the arguments, so a name resolves to the query's own columns first and then to an argument, bare or qualified by the routine name; `$n` is the n-th input argument); a `RETURN` goes through the existing `RETURN` path. A `SELECT` without `FROM` that names no argument is `UndeclaredColumn`; an unknown table, function or `$n` keeps the codes of a `RETURN` body (a column of a query with `FROM` is checked as for a view). Refused where the routine is created: a statement that PostgreSQL's parse analysis turns into a utility command is `IncompatibleChange` (0A000) `<command tag> is not yet supported in unquoted SQL function body` (`model/command-tags.ts`; checked natively: every DDL statement, `TRUNCATE TABLE`, `LOCK TABLE`, `COMMENT`, `COMMIT`, `CALL`, `EXPLAIN`, `PREPARE`, `SET`, `SHOW`, `COPY`; `SELECT … FOR UPDATE` is a query), and `SELECT … INTO` is `IncompatibleChange` `SELECT ... INTO is not allowed here` (42601). The result is checked against the last statement as `check_sql_fn_retval` does (42P13 → `IncompatibleChange`, `return type mismatch in function declared to return T` with PostgreSQL's detail): `void` accepts anything, an empty body only `void`, otherwise one column assignable to `T`. Not checked: a procedure, a `record`, `TABLE` or `OUT` result (their columns are not compared), and a column the dialect cannot type. A `RETURN` body keeps its own check.
+
+**Data statements** (PGO-06-4-c). A data statement in a body, or a data-modifying CTE of a query, is stored resolved: its target is qualified (`resolveWrites`, `model/views.ts`) as a FROM item is. Names resolve through `resolveDataStatement` (`model/data-resolution.ts`), the resolution of top-level data statements, whose optional last parameter is the routine's arguments (`NameReads.arguments` of `unresolvedNames`, `model/column-uses.ts`): an outermost scope level after every relation of the statement, so a column of the statement's relations wins over an argument of the same name, and an argument is read bare or as `routine.name` (checked natively, both forms; a view the statement follows does not see it). `$n` is checked as in a query. Its refusals are reported at the `CREATE` with their codes (`UndeclaredTable`, `UndeclaredColumn`, the `ON CONFLICT` refusal) as `<noun> <name>: <verb>: <reason>`. `RETURNING` is typed by the ADR 0057 helper as the query `writeOutputs` gives, so the last-statement check covers it; a data statement without `RETURNING` as the last statement of a non-`void` function is the existing "final statement must be SELECT or INSERT/UPDATE/DELETE/MERGE RETURNING" refusal (42P13). The data flow is unchanged: a body is not lowered for exact side writes, and the volatile-call rule of ADR 0061 Decision 8.1 holds. The query path of PGO-06-4-b (`analyseQuery` with `outer`) stays for plain queries.
+
+**Dependents.** The relations, columns, types and functions a body reads are dependencies as PostgreSQL records them (`pg_depend`): `DROP` of one is `DependentObject` (2BP01) without `CASCADE` and drops the routine with it; a rename of a table, column, schema or type follows into the body (a renamed column keeps its output name as a label). The function rename follows with `ALTER FUNCTION` (PGO-06-5).
+
+Written targets are dependencies too. `queryRelations` (`model/views.ts`) returns the target of each `INSERT`, `UPDATE`, `DELETE` and `MERGE` after the FROM relations, so `DROP TABLE`, `SET SCHEMA`, `lateFunctionKeys` (the routine is created after the tables) and the diff see them; a view never holds one. `rewriteRelation` (`model/column-uses.ts`) rewrites the target name and schema, the insert list, `SET` targets, `ON CONFLICT` target and assignments, `MERGE` actions and `RETURNING` (a renamed column keeps its output name as a label), with `excluded` and the old and new rows in scope. Column dependencies follow `pg_depend` on PostgreSQL 18.7 (compared natively): an insert list, or the first columns an `INSERT` without a list gives values to, and a `SET` list; every column of the table for `ON CONFLICT DO UPDATE` (the `excluded` row); not `DO NOTHING`.
+
+**Known limit.** PostgreSQL 18.7 records no dependency on a column that only a `MERGE` action writes: `DROP COLUMN` and a new type succeed, the function keeps a stored body that writes `"........pg.dropped.N........"` (or the old type) and fails at its next call (`table row type and query-specified row type do not match`). The model cannot hold that body, so `rewriteRelation` reports such a column as `mergeWritten` (not `used`) and `dropColumn` and the retype refuse it with `NotModelledYet`, naming the routine, as a limit and not a PostgreSQL refusal (ADR 0061 Decision 7.6; `mergeLimit` in `model/alterations.ts`). A column the body also reads, or an `INSERT` or `SET` list writes, is a dependency as PostgreSQL has it; renames follow.
+
+**Tests.** `tests/atomic-body.test.ts` (codec round trips for every statement kind, resolution, renames, dependents, refusals, last-statement check, write-back), `tests/native/function-bodies.ts` (refusals with PostgreSQL's codes and messages; routine definitions and `pg_depend` after a rename, `SET SCHEMA` and `CASCADE`, for a function and a procedure, and for each data statement kind with the arguments by name, qualified and by `$n`; and the `DROP COLUMN` and retype of a column only a `MERGE` writes, accepted by PostgreSQL and refused by the replay).
+
+**Breaking changes.** The rejection of `BEGIN ATOMIC` by name and the fixture `rejected/out-of-scope/function-atomic-body.sql` are removed; `FunctionOption` gains `AtomicBody` and the statement type `ReturnStatement`; `CreateFunctionRules` gains `bodyStatement`; the function `definition` may hold `atomicBody` instead of `body`; `sqlBody` and `withSqlBody` replace direct reads of `definition["returnBody"]`; `analyseQuery` takes an optional `outer` relation. PGO-06-4-c: `INSERT`, `UPDATE`, `DELETE`, `MERGE` and a data-modifying `WITH` in a body replay (the interim `NotModelledYet` is gone); `resolveDataStatement` takes an optional routine (`arguments`) and `unresolvedNames` an `arguments` read; `queryRelations` also returns written targets; `rewriteRelation` rewrites data statements and its result gains `mergeWritten`; `mergeSides` moves from `model/data-resolution.ts` to `model/column-uses.ts`; `resolveWrites` and `writingTags` are new in `model/views.ts`.
+
+## ALTER FUNCTION, PROCEDURE, ROUTINE (PGO-06-5)
+
+**Parse.** One codec (`alterFunctionRule`, `codecs/alter-function.ts`) under the keys `ALTER_FUNCTION`, `ALTER_PROCEDURE` and `ALTER_ROUTINE`; the AST keeps the written word (`routine`) and the argument list (`arguments`, absent without one, possibly empty). Nodes: `AlterFunction` (`options`, `restrict`), `AlterFunctionRename`, `AlterFunctionOwner`, `AlterFunctionSetSchema`, `AlterFunctionDependsOn`. The options are read by `commonOptionCodecs` (`create-function.ts`), the reader `CREATE` uses too; ALTER also reads `SET p TO | = DEFAULT` (`SetDefault`), `RESET p` and `RESET ALL`, which `CREATE` still refuses. A repeated option group is a parse error (42601), as in PostgreSQL; `RESTRICT` follows options only; there is no `IF EXISTS`. Arguments are `[mode] [name] type`, no default.
+
+**Lookup** (`resolveRoutine`, `model/functions.ts`; PGO-06-6 uses it for `DROP`). With a list, the input types decide: `OUT` is left out, names and the other modes are not read. A routine of another kind is `WrongObjectKind` (`p(…) is not a function`). Without a list only the wanted kind counts (`FUNCTION`: not procedures; `PROCEDURE`: procedures; `ROUTINE`: any): none is `UndeclaredFunction` (`could not find a function named …`, `procedure` for `PROCEDURE`, `function` for `ROUTINE`), several are `AmbiguousFunctionCall` (`function | procedure | routine name … is not unique`). A written schema must exist (`UndeclaredNamespace`). All checked natively.
+
+**Replay** (`alterRoutine`, `model/alter-function.ts`). Options set their `definition` key and an option at its default removes it (`COST` is compared with the default of the language, `ROWS` with 1000). `COST` or `ROWS` of 0, `ROWS` on a function that returns no set, an unknown or list-only `SET` value: `InvalidFunctionOptions`; an unknown setting name: `IncompatibleChange`; a function-only option on a procedure, through `ALTER PROCEDURE` or `ALTER ROUTINE`: `InvalidFunctionOptions` (42P13), at replay, after the lookup, as PostgreSQL does. `SET`, `RESET` and `SET … DEFAULT` edit the `set` object in order, left to right: a name already there changes in place (case-insensitive), `DEFAULT` and `RESET` remove it, `RESET ALL` clears it; the result matches `proconfig` natively. `OWNER TO` sets `postgresql:owner`, or removes it for `CURRENT_ROLE`, `CURRENT_USER` and `SESSION_USER`. `[NO] DEPENDS ON EXTENSION` keeps `postgresql:dependsOn` (sorted names, as the index option); the extension must be declared (`plpgsql` always is). `CREATE OR REPLACE` keeps both keys (`keptByReplace`). A change of volatility does not re-check uses.
+
+**Rename and move.** `RENAME TO` and `SET SCHEMA` re-key the entry in place and rewrite the resolved calls of every holder (tables, indexes, views, domains, triggers and their `WHEN`, the argument defaults and bodies of functions), the executed function of a trigger, and the comment slot. A signature taken in the target is `DuplicateFunction`; a rename to the same name is too; `SET SCHEMA` to the same schema changes nothing. **Known limit:** a call is held by name and arity, so a call that reaches the routine among other overloads of its name cannot tell which one it meant after the change; the statement is refused with `NotModelledYet`, naming the holder, and nothing changes. `generate` (PGO-06-7) does not write `ALTER FUNCTION` yet: `functionSyntax` refuses a model that holds `postgresql:owner` or `postgresql:dependsOn`.
+
+**Tests.** `tests/alter-function.test.ts` (codec, resolution, each option, `SET`/`RESET`, kinds, renames with every kind of caller, collisions, owner, extension, `CREATE OR REPLACE`); `tests/native/alter-function.ts` (`proconfig` after twelve `SET`/`RESET` scripts, stored options and defaults, refusal codes and messages, lookup, collisions, callers after a rename). The `OWNER TO` probes with `cov_obj_owner` are modelled since PGP-07-7 (the role setup).
+
+**Breaking changes.** `FunctionOption` readers `Cost`, `Leakproof`, `Parallel`, `Rows`, `Security`, `Set`, `Strictness`, `Support` and `Volatility` move to `commonOptionCodecs`; `groupLabel` is exported; `Statement` gains `AlterFunctionStatement`; `statementRule` accepts the keys `ALTER_FUNCTION`, `ALTER_PROCEDURE` and `ALTER_ROUTINE`; the message of an unsupported `ALTER` kind lists `FUNCTION`, `PROCEDURE` and `ROUTINE`; `decodeArgumentMode`, `encodeArgumentHead` (`create-function.ts`) and `settingEntry` (`model/function-settings.ts`) are shared by `CREATE` and `ALTER`; `resolveRoutine` and `callReaches` are new; the function `definition` may hold `postgresql:owner` and `postgresql:dependsOn`; `CREATE OR REPLACE` keeps them.
+
+## Generate (PGO-06-7)
+
+**Choice** (`lower.ts` phase 8c, `migration/function-changes.ts`). A changed routine whose definition differs only in `cost`, `leakproof`, `parallel`, `rows`, `security`, `set`, `strict`, `support`, `volatility` or the owner is written with `ALTER FUNCTION | PROCEDURE name(types) action …` (`alterActions`); a removed option is written as its default (`VOLATILE`, `CALLED ON NULL INPUT`, `SECURITY INVOKER`, `NOT LEAKPROOF`, `PARALLEL UNSAFE`, the language's `COST`, `ROWS 1000`), a settings change as `RESET p`, `SET p TO …` or `RESET ALL`. Anything else differing (body, arguments, result, language, `WINDOW`, a removed `SUPPORT`, which has no action) is `CREATE OR REPLACE` when `replaceableInPlace` holds, else drop and create. An altered routine keeps its place in `changesResults` and the rebuild of dependents, so warnings and rebuilds are those of a replacement; an owner-only change rebuilds nothing.
+
+**Owner.** `definition["postgresql:owner"]` is written with `ALTER … OWNER TO` after `CREATE` (also in `fromDatabaseSchema`, `functionOwner`), after a recreation, and when it changes on a kept routine (`CURRENT_USER` for a removed one); a replacement or alteration keeps the owner PostgreSQL finds. `canonicalDatabaseSchema` leaves it out, as for other kinds.
+
+**Order.** A `SUPPORT` function is created before the routine that names it (`orderFunctions`) and is dropped after it; a recreated support function recreates the routines that name it. Routines whose `BEGIN ATOMIC` body reads a relation are created after it and dropped before it (`lateFunctionKeys`). `DROP` of procedures is `DROP PROCEDURE`, and `DROP ROUTINE` when functions are in the list. A pseudo-type in a signature (`internal`) is written as it is.
+
+**Not written yet.** `DEPENDS ON EXTENSION` (`postgresql:dependsOn`) is still refused by `functionSyntax`; the native catalog snapshot (`tests/native/catalog.ts`) now reads procedures, window functions, `LEAKPROOF`, `SUPPORT` and SQL-standard bodies, and owners are left out (roles are cluster objects).
+
+**Tests.** `tests/migration.test.ts` (ALTER, OR REPLACE or recreate, settings, support, owner, procedures, atomic order) and the fixtures `function-alter-*`, `function-atomic-dependency`, `function-internal`, `function-support`, `procedure-*` of `tests/fixtures/migrations`, applied up and down natively.
+
+## Aggregates (ADR 0061 Decision 9.1, PGO-07-1)
+
+**Parse.** `codecs/create-aggregate.ts` reads `CREATE [OR REPLACE] AGGREGATE` under the schema key `AGGREGATE` (no longer in `rejectedCreateForms`). The AST is `CreateAggregate`: `signature` (`direct`, `ordered` when `ORDER BY` is written, `star` for `(*)`) in the new syntax, absent in the old one (`BASETYPE = type, …`, printed `name (BASETYPE = …)`, `BASETYPE = ANY` is no argument and prints `"any"`). Options are typed nodes in written order (`Function`, `Type`, `Size`, `Flag`, `InitialValue`, `Modify`, `Parallel`, `SortOperator`); names fold as PostgreSQL's `defname` does and print upper case; a flag prints bare when true. `SORTOP` reads the operator as `ORDER BY … USING` does (`OPERATOR(schema.op)` included). A grammar-level refusal is a parse error: an argument default, `*` with `ORDER BY`, an empty option list.
+
+**Model** (`model/aggregates.ts`). A `functions` entry with `definition.kind = "aggregate"`; `isAggregate` (next to `isProcedure`, `model/functions.ts`) tells it. Identity: schema, name and the input types as `proargtypes` has them, direct then aggregated, none for `*` and `BASETYPE = ANY`; `VARIADIC "any" ORDER BY VARIADIC "any"` is one argument. `definition` keys: `arguments` (as a function's, `mode: "variadic"`), `directArguments` (ordered-set and hypothetical only, `aggnumdirectargs`), `hypothetical`, `returns.type` (stored: `prorettype`, the final function's result as declared, else the state type; polymorphic results stay polymorphic), `sfunc`, `finalfunc`, `combinefunc`, `serialfunc`, `deserialfunc`, `msfunc`, `minvfunc`, `mfinalfunc` (`{ schema, name }`, built-ins `pg_catalog`), `stype`, `mstype`, `sspace`, `msspace` (numbers), `initcond`, `minitcond` (text), `finalfuncExtra`, `mfinalfuncExtra`, `finalfuncModify`, `mfinalfuncModify` (`read_only`, `shareable`, `read_write`), `sortop` (`{ schema, name }`, `pg_catalog` for a built-in), `parallel` (`safe`, `restricted`). Defaults are absent as `pg_aggregate` stores them: `SSPACE` and `MSSPACE` 0, `PARALLEL UNSAFE`, `FINALFUNC_MODIFY` and `MFINALFUNC_MODIFY` `read_only` (`read_write` for an ordered-set or hypothetical aggregate), flags false. The last of a repeated option wins, as in PostgreSQL. Code that treats entries as plain functions skips aggregates: `callableFunctions` (unless asked with `aggregates`), `candidates` of `FROM` calls, `resolveRoutine` for `FUNCTION` and `PROCEDURE`, `ALTER FUNCTION` (`WrongObjectKind`, `is an aggregate function`), `followCallers` and codegen (`semantic/columns.ts`, which leaves aggregates out of the usable calls). `aggregateSupports` lists the support functions with the arity each is looked up with: an aggregate depends on them (`aggregate support` in `functionDependents`; dropping one needs `CASCADE`, which drops the aggregate).
+
+**Checks** (replay, `DefineAggregate` and `AggregateCreate` of PostgreSQL 18.7, `tests/native/aggregates.ts`). Option rules (`InvalidFunctionOptions`): `stype` and `sfunc` are required, the moving-aggregate options need `MSTYPE` (and `MSTYPE` needs `MSFUNC` and `MINVFUNC`), `SERIALFUNC` and `DESERIALFUNC` go together and need an `internal` state, `HYPOTHETICAL` needs `ORDER BY` and direct arguments matching the aggregated ones, `*_MODIFY`, `PARALLEL` and `SSPACE` values. Arguments: `OUT` and `INOUT` are `IncompatibleChange` (0A000), a repeated name `InvalidFunctionArguments`, a `VARIADIC` direct argument needs one `VARIADIC` aggregated argument of the same type. Support functions are looked up as PostgreSQL does, by exact or polymorphic signature among the built-in catalog, declared functions and external functions: `SFUNC`, `MSFUNC` and `MINVFUNC` (state, aggregated arguments; the result is the state type), `FINALFUNC` and `MFINALFUNC` (state and the direct arguments, or every argument with `*_EXTRA`), `COMBINEFUNC` (state, state), `SERIALFUNC` (`internal`, returns `bytea`), `DESERIALFUNC` (`bytea`, `internal`, returns `internal`). Missing is `UndeclaredFunction` (42883), a schema that is not declared `UndeclaredNamespace`, a function PostgreSQL finds only with a coercion `InvalidFunctionArguments` (`requires run-time type coercion`), a wrong result `InvalidFunctionResult`, a `VARIADIC "any"` argument needing a `VARIADIC "any"` function `InvalidFunctionArguments`. A polymorphic or `internal` result needs matching inputs (`pseudoTypeProblems`). `INITCOND` and `MINITCOND` must be valid input of the state type (`IncompatibleChange`, 22P02, the validation of partition bounds, `coerced`); a strict declared transition function with no initial value needs a state type binary-coercible from the first argument. `SORTOP` is checked after the functions: one argument only, and a built-in operator `op(arg, arg)`; otherwise `UndeclaredFunction` (`operator does not exist`), or `NotModelledYet` when an extension is declared (extensions have no operator catalog). The name space is the functions': a taken signature is `DuplicateFunction`; `OR REPLACE` of another routine kind is `WrongObjectKind`; a change of aggregate kind or of the number of direct arguments is `InvalidFunctionReplacement`; the other replacement rules are a function's. `OR REPLACE` replaces in every document.
+
+**Writing.** `fromDatabaseSchema` writes `CREATE AGGREGATE` (`aggregateSyntax`, always the new syntax, qualified names), and `generate` writes aggregates since [PGO-07-5](#generate-pgo-07-5). `ALTER AGGREGATE` and `DROP AGGREGATE` are [PGO-07-3](#alter-aggregate-and-drop-aggregate-pgo-07-3).
+
+**Known limits.** (1) An unknown option name, which PostgreSQL accepts with a warning and ignores, an old-style synonym (`SFUNC1`, `STYPE1`, `INITCOND1`) and a value that is not a name, a type, a signed number or a string (an `INITCOND` or `SSPACE` given as a string where a number is read, `INITCOND = NULL`) are parse errors; PostgreSQL's replay-time refusal of such a value is not reproduced. (2) The built-in catalog holds no strictness: the refusals about a strict transition function (omitted `INITCOND`, strict final function with extra arguments, strictness of `MSFUNC` and `MINVFUNC`) are checked for declared functions only. (3) An `INITCOND` of a type the dialect cannot validate (an enum, a composite, a domain, a range) is recorded unchecked. (4) `SORTOP` naming an extension's operator is `NotModelledYet`. (5) Support functions are stored as `{ schema, name }`; two overloads of one name that both fit are told apart by the lookup at creation only.
+
+**Breaking changes.** `CREATE AGGREGATE` is no longer rejected by name (`rejectedCreateForms` has no `aggregate`); `Statement` gains `CreateAggregate`; `routineKind` gains `aggregate` and `routineKindText`; `callableFunctions` leaves aggregates out; `FunctionDependentKind` gains `aggregate support`; `registerRoutine` in `database.ts` is the one place a function, procedure or aggregate enters the name space.
+
+### Calls (PGO-07-2)
+
+A call of a declared aggregate goes through the paths of built-in and extension aggregates; there is no second one. **Resolution** (`model/function-calls.ts`): `callableFunctions(…, true)` and `candidates(…, "call")` take aggregates; the arity is the call's arguments plus the `WITHIN GROUP` terms (`argumentCount`), `f(*)` reaches an aggregate with no arguments, and `declaredCandidate` marks it `aggregate`, so `InvalidTrigger` applies in a trigger `WHEN`. A call nobody takes is `UndeclaredFunction`. Resolved calls reach `calledFunctionKeys` and `functionDependents` like function calls. **Placement** (`callPlacementProblem(node, declared)`): a declared aggregate is an aggregate for `WHERE`, `GROUP BY`, nesting and the other places; an ordered-set one without `WITHIN GROUP` is refused with `WITHIN GROUP is required for ordered-set aggregate …`, a plain one with it (when its arity fits) with `… is not an ordered-set aggregate, so it cannot have WITHIN GROUP`, `OVER` on an ordered-set one as the built-in ones (all `IncompatibleChange`, engine messages, 42809 or 42803). **Typing** (`query-result-types.ts`): the aggregate joins the declared candidates of `functionResult`; its result is the stored `returns.type` (FINALFUNC result, else STYPE), and a polymorphic one is resolved from the arguments as PostgreSQL does (only for aggregates: a declared function with a polymorphic result stays untyped). `FROM agg()` still reaches no aggregate. Natively checked: `calls of declared aggregates` in `tests/fixtures/query-result-cases.ts` (against `pg_attribute`: plain, `*`, `DISTINCT`, `FILTER`, `OVER`, `ORDER BY`, polymorphic, ordered-set, hypothetical) and `tests/native/aggregates.ts` (refusals).
+
+**Known limits.** The "must appear in the GROUP BY clause" rule is not checked (as for built-in aggregates); a plain aggregate called with `WITHIN GROUP` whose arity does not fit is the engine's unresolved call (42883), reported as `UndeclaredFunction`.
+
+**Breaking changes.** A call of a declared aggregate is no longer `NotModelledYet`; `callableFunctions` takes `aggregates`, `candidates` a kind, `callPlacementProblem` the declared aggregates; `CreateAggregate` counts in `CallScope.declared`.
+
+### ALTER AGGREGATE and DROP AGGREGATE (PGO-07-3)
+
+ADR 0061 Decisions 9.3 and 2.6. Native checks: `tests/native/aggregate-changes.ts`; replay: `tests/aggregate-changes.test.ts`.
+
+**Parse.** `alterFunctionRule` and `dropFunctionRule` gain the word `AGGREGATE` under the keys `ALTER_AGGREGATE` and `DROP_AGGREGATE`; the nodes are the ones of `ALTER FUNCTION` (`AlterFunctionRename`, `AlterFunctionOwner`, `AlterFunctionSetSchema`) and `DropFunction`, with `routine` / `kind` `AGGREGATE`. An aggregate is written with a `signature` (`AggregateSignature`: `*`, the arguments, or `[direct] ORDER BY aggregated`; read by `aggregateSignatureCodec`, which `CREATE AGGREGATE` uses too) instead of `arguments`, and the list is required. `ALTER AGGREGATE` takes `RENAME TO`, `OWNER TO` and `SET SCHEMA` only.
+
+**Lookup** (`resolveRoutine`, `want: "AGGREGATE"`). The input types decide, as in PostgreSQL: the direct then the aggregated arguments (`aggregateInputs`; a `VARIADIC` direct argument stands for the one `VARIADIC` aggregated argument of the same type, else 42P13), so `a(x ORDER BY y)` and `a(x, y)` name the same aggregate; names and modes are not read; `OUT` is `IncompatibleChange` (0A000 in PostgreSQL). A missing aggregate is `UndeclaredFunction` (`aggregate a(*) does not exist`); a routine that is not an aggregate is `WrongObjectKind` (`function f(integer) is not an aggregate`). **Engine facts (18.7):** `FUNCTION` and `ROUTINE` find an aggregate; `ALTER FUNCTION | ROUTINE` `RENAME TO`, `OWNER TO` and `SET SCHEMA` of an aggregate run (the lookup does not refuse it), the other `ALTER FUNCTION` options refuse with `"a" is an aggregate function` (42809); `DROP FUNCTION` of an aggregate, with or without `IF EXISTS` or a list, refuses with the same text and the hint `Use DROP AGGREGATE to drop aggregate functions.` (appended to the reason in parentheses: refusals carry no hint field); `DROP ROUTINE` reaches it; `PROCEDURE` says `a(integer) is not a procedure`. A name without a list counts aggregates among the functions it must be unique among (42725).
+
+**Replay.** `alterRoutine` and `dropFunction` are the ones of functions. A rename or move re-keys the entry and rewrites the resolved calls of every holder, now including calls of aggregates (`followCallers` takes `callableFunctions(…, true)`). `OWNER TO` is Decision 2.3's, as for functions. `DROP AGGREGATE` takes lists (all or none) and `IF EXISTS`; with `CASCADE` its views, defaults, checks, bodies and triggers go, otherwise they are `DependentObject`.
+
+**Dependencies.** An aggregate depends on every support function it names (`functionDependents`, kind `aggregate support`, since PGO-07-1): `DROP FUNCTION` of one is `DependentObject` without `CASCADE`, and with it the aggregate goes with its dependents. A rename or move of a support function rewrites the aggregate's `sfunc`, `finalfunc`, … reference by name, schema and the arity the aggregate looks it up with (`followCallers`, `aggregateSupports`). The state and argument types are found in the entry's signature and definition (`typeUsers`): `DROP TYPE` is `DependentObject`, and `DROP TYPE … CASCADE` drops the aggregate with its dependents (`dropFunctions(…, true)`).
+
+**Known limits.** `SORTOP` names a built-in or extension operator, which the model cannot drop, so no dependency is kept for it. `ALTER AGGREGATE … OWNER TO` is parsed and replayed; its two probes are modelled since PGP-07-7 (the role setup).
+
+**Breaking changes.** `RoutineWord` and `RoutineWant` gain `AGGREGATE`; `RoutineReference` and `RoutineName` gain `signature`; `routineReferenceCodec.decode` takes `isAggregate`; `routineWords` is exported by `codecs/alter-function.ts`; `aggregateSignatureCodec` is new (`createAggregateRule` uses it); `PostgresqlStatementMembers` gains `ALTER_AGGREGATE` and `DROP_AGGREGATE`; `resolveRoutine` finds an aggregate for `FUNCTION` (so `ALTER FUNCTION | ROUTINE a RENAME TO` of an aggregate runs, as in PostgreSQL) and refuses `ALTER FUNCTION` options and `DROP FUNCTION` of it with `"a" is an aggregate function` instead of `WrongObjectKind … is not a function`; `aggregateSupports` entries gain `key`; `DROP TYPE … CASCADE` drops the dependents of a function it drops; the message of an unsupported `ALTER` or `DROP` kind lists `AGGREGATE`.
+
+### Generate (PGO-07-5)
+
+Aggregates are `functions` entries, so phase 8c of `migration/lower.ts` handles them with the functions it already orders; the differences are these. **Order.** `orderFunctions` places an aggregate after every support function it names (`aggregateSupportKeys`, by name, any overload); a drop is the reverse, with `DROP AGGREGATE name(signature) RESTRICT` in a statement of its own before the functions' (`FunctionSignature.aggregate` holds the signature, written by `aggregateSignatureCodec`; `*` and `ORDER BY` included). **Changes.** `alterActions` knows one `ALTER AGGREGATE` form, `OWNER TO` (`CURRENT_USER` when the owner is removed, as for functions); any other difference is `CREATE OR REPLACE AGGREGATE` (`routineSyntax`), unless `replacementRefusals` or `aggregateRefusals` (kind, number of direct arguments, result, argument names) apply: then the aggregate is dropped and created, with its dependents and the `FunctionDependentsRebuilt` warning, like a function. A recreated support function recreates the aggregates that name it (`aggregate support` in `functionDependents`). `functionDiagnostics` checks only an aggregate's argument types. Natively applied up and down: `tests/fixtures/migrations-driver-pending/aggregate-{create,replace,recreate,owner,ordered-set,support-recreate}` (the driver neither reads aggregates nor allows `CREATE AGGREGATE` in a migration yet; move them when it does); the catalog snapshot reads `pg_aggregate` (`aggregates` in `tests/native/catalog.ts`). Output for schemas without aggregates is unchanged.
+
+**Breaking changes.** `FunctionSignature` gains `aggregate`; the `CreateFunction` operation may hold a `CreateAggregate`; `aggregateSignatureOf` is exported by `model/aggregates.ts`. Lowering no longer refuses aggregates.
+
+## Languages (ADR 0073 Decisions 6.1, 6.2, 6.5; PGC-02-4)
+
+**Parse** (`codecs/language.ts`; tags `CreateLanguage`, `AlterLanguageOwner`, `AlterLanguageRename`, `DropLanguage`). `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE name [HANDLER h [INLINE i] [VALIDATOR v | NO VALIDATOR]]`; handler names may be qualified; `TRUSTED` and `PROCEDURAL` are kept as written (`trusted`, `procedural`), `INLINE` and `VALIDATOR` without `HANDLER` are parse errors. `ALTER [PROCEDURAL] LANGUAGE name RENAME TO n | OWNER TO role` (role words stay words). `DROP [PROCEDURAL] LANGUAGE [IF EXISTS] name [CASCADE | RESTRICT]` takes one name (PostgreSQL also takes a list, not read yet). `statementRule` reads `TRUSTED` and `PROCEDURAL` as `CREATE` modifiers and `ALTER PROCEDURAL` has its own key.
+
+**Model** (`model/languages.ts`; core `languages`, sorted by name). `postgresql:handler`, `postgresql:inline` and `postgresql:validator` are `{ schema, name }` references (built-in and catalog-extension functions are in `pg_catalog`), `postgresql:trusted` only when true, `postgresql:owner` as for other kinds. Names are unique across built-in languages (`internal`, `c`, `sql`), declared ones and those of declared catalog extensions (`plpgsql` while its extension is present). `fromDatabaseSchema` writes `CREATE LANGUAGE … HANDLER` (and `ALTER LANGUAGE … OWNER TO`) after the functions it names and before the first routine written in it (`orderFunctions` takes `languageFunctionNames(languages)`, which makes a routine follow the handler, inline handler and validator of its language); a language no routine uses follows the non-late functions.
+
+**Replay** (checked natively in `tests/native/function-languages.ts`, PostgreSQL 18.7).
+
+- Without `HANDLER` it is `CREATE EXTENSION name` (`IF NOT EXISTS` with `OR REPLACE`), with its diagnostics (`DuplicateExtension` for `plpgsql`); the AST stays `CreateLanguage`.
+- With `HANDLER`, in PostgreSQL's order: the handler (`h()`, result `language_handler`, else `IncompatibleChange` 42809), the inline handler (`i(internal)`), the validator (`v(oid)`), each missing one `UndeclaredFunction` (42883 `function h() does not exist`); then the name (`DuplicateLanguage` 42710). Functions resolve in `pg_catalog` (built-in, plpgsql's only while its extension is present, those of declared catalog extensions, `internal` arguments included), then in `public`, or in the schema written. `OR REPLACE` replaces a declared language and keeps its owner and comment; replacing a built-in or extension language (which PostgreSQL allows) is `DuplicateLanguage`.
+- `ALTER` and `DROP` of a missing language are `UndeclaredLanguage` (42704; `DROP IF EXISTS` has no effect). `RENAME` onto an existing name, its own included, is `DuplicateLanguage`, and the routines of the language follow. `DROP` of a built-in or extension language is `DependentObject` (2BP01, `cannot drop language sql because it is required by the database system`, `… plpgsql because extension plpgsql requires it`); with routines it is `DependentObject` and `CASCADE` drops them with the routine cascade. `ALTER` of a built-in or extension language is `UndeclaredLanguage` (`… is built in` or `… provided by extension x, which no schema file declares`): PostgreSQL allows it, the model has no object to change, as for comments on built-in types.
+- A routine's `LANGUAGE` resolves in the order of Decision 6.5: `sql`, `internal`, `c`; a declared language, `plpgsql` included (checked before the plpgsql rule); a language of a declared catalog extension. Otherwise `plpgsql` is `UndeclaredExtension`, any other name `UndeclaredLanguage` (42704), except when an earlier statement declares an extension the catalog does not list (`declaresUnlistedExtension`, `model/extensions/declarations.ts`): the name is then recorded as written. `DROP EXTENSION` of a catalog extension is `DependentObject` while routines are in its languages, `CASCADE` drops them. The body of a routine in a declared language is opaque text.
+- `script-diagnostics.ts` treats `UndeclaredLanguage` like `UndeclaredEventTrigger`: another document may declare the language.
+
+**Generate and driver (PGC-02-8-b).** `migration/languages.ts` (`languageOperations`) turns the `CreateLanguage`, `AlterLanguage` and `DropLanguage` procedures into the operations `CreateLanguage`, `AlterLanguage` (owner) and `DropLanguage` of `plan.ts`; the hooks are in `lower.ts` phase 8c and `dropFunctions`.
+
+- Create: `CREATE [TRUSTED] LANGUAGE name HANDLER h [INLINE i] [VALIDATOR v]`, each clause only when its `postgresql:` key is present, right before the first routine written in the language (`orderFunctions` puts the routine after the handler functions), else after the last handler function written. `generate` of the owner follows as `ALTER LANGUAGE … OWNER TO`.
+- Change: a handler, inline, validator or trusted change is `CREATE OR REPLACE [TRUSTED] LANGUAGE …`, which PostgreSQL 18 applies in place (`CreateProceduralLanguage` replaces the `pg_language` row and keeps the owner, ACL and comment; checked natively); an owner change is `ALTER LANGUAGE … OWNER TO`, `CURRENT_USER` when the owner is removed. No drop and create is used.
+- Drop: `DROP LANGUAGE name` after the routines written in it and before the functions it names (`dropFunctions` splits its batch: aggregates, routines of the dropped languages, the language, the rest); a language whose functions stay is dropped after phase 9b.
+- Refused: a kept language whose handler, inline handler or validator the migration drops to recreate it is `UnsupportedFunction` (the language cannot be dropped with its routines); change them in two migrations.
+- Fixtures (`tests/fixtures/migrations/languages-create`, `languages-alter`, `languages-drop`, applied up and down natively with the `pg_language` rows of `tests/native/catalog.ts`): the handlers are C functions of the `plpgsql` library, the way `tests/native/function-languages.ts` builds them. Unit tests: `tests/language-migrations.test.ts`.
+- Canonical model (`canonicalDatabaseSchema`) holds `languages` with their owners, as it does event triggers.
+- Driver (`libs/postgresql-driver`): the allowlist takes `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE`, `ALTER [PROCEDURAL] LANGUAGE` and `DROP [PROCEDURAL] LANGUAGE`; `inspectDatabase` reads user languages (`pg_language` rows with an OID of 16384 or more that no extension owns) as `postgresql:handler`, `postgresql:inline`, `postgresql:validator` (`{ schema, name }`) and `postgresql:trusted`; the owner and the comment are in the catalog fingerprint (`languages` entry, `comment on language`), which old history rows lack (`laterEntries`); `extract` writes the languages in the category of their handler, units and omissions follow `pg_depend`. `COMMENT ON LANGUAGE` is modelled (PGC-09-3).
+
+**Known limits.** (1) A routine in a declared language named `plpgsql` gets the plpgsql body analysis whatever the handler (the name decides, Decision 6.5). (2) Replay does not refuse dropping or replacing a handler function that a declared language names (no dependency of a language on its functions); `generate` refuses to recreate one under a kept language. A routine that leaves a dropped language while a function of that language is dropped early is not ordered. (3) `DROP LANGUAGE` takes one name. (4) The libraries of `plperl` and the like do not load on the embedded server: `CREATE LANGUAGE plperl2 HANDLER plperl_call_handler …` is covered by unit tests only.
+
+**Breaking changes.** A routine in a language that resolves nowhere is `UndeclaredLanguage` instead of recorded as written; `CREATE | ALTER | DROP LANGUAGE` parse; the `Expected …` list of unsupported statements names `LANGUAGE`.
+
+## Access methods (ADR 0073 Decisions 6.3, 6.6; PGC-02-5)
+
+**Parse** (`codecs/access-method.ts`; tags `CreateAccessMethod`, `DropAccessMethod`, under the keys `ACCESS` and `DROP_ACCESS`). `CREATE ACCESS METHOD name TYPE INDEX | TABLE HANDLER h` (`h` may be qualified); `DROP ACCESS METHOD [IF EXISTS] name [CASCADE | RESTRICT]` (`RESTRICT` is not kept). `decodeIndexMethod` (`CREATE INDEX`, `EXCLUDE USING`) accepts any identifier, kept as written; the closed list moved to replay, and the encoder quotes the name.
+
+**Model** (`model/access-methods.ts`; core `accessMethods`, sorted by name). `{ name, kind, definition: { "postgresql:handler": { schema, name } } }`. The built-in methods (`builtinAccessMethods()`) and the methods of a declared catalog extension are not in the list. `fromDatabaseSchema` writes the list (`accessMethodStatements`) and `sameModel` compares it.
+
+**Generate and driver (PGC-02-8-c).** `migration/access-methods.ts` (`accessMethodOperations`, `splitMethodSettings`) turns the `CreateAccessMethod`, `DropAccessMethod` and `AlterAccessMethod` procedures into the operations `CreateAccessMethod` and `DropAccessMethod` of `plan.ts`. A kind change is a drop and a create in core; a handler change is `AlterAccessMethod`; both are a recreate (PostgreSQL 18.7 has no `ALTER ACCESS METHOD`).
+
+- Order. `fromDatabaseSchema` writes `CREATE ACCESS METHOD name TYPE INDEX | TABLE HANDLER h` after the functions and before the tables, views and indexes. `lower.ts` creates an added method right after phase 8c (functions), before the column and property work that may use it; a removed method is dropped after phase 9d (relations changed or dropped), in the reverse of the creation order, and before the late function drops of phase 9b. Comments follow `commentSlots` (`CreateAccessMethod` is a created slot); `COMMENT ON ACCESS METHOD` is still not modelled.
+- Recreate (Decision 6.8, table methods). After the table properties of phase 9d: `ALTER TABLE | MATERIALIZED VIEW … SET ACCESS METHOD heap` for each relation that uses the method before and after (a materialized view that the migration drops and creates is not touched), then `DROP ACCESS METHOD`, `CREATE ACCESS METHOD`, then `SET ACCESS METHOD m` for those relations and for the relations that take `m` in this migration (their `SET` is moved out of the property changes, which run before the drop). A table created in the migration uses the method after the create. The rows are rewritten, not lost; checked natively.
+- Refused: a method whose handler function the migration recreates early (phase 7c) is `UnsupportedFunction`; change them in two migrations. In an expand/contract (`phased`) migration, a table created with `USING m` for a recreated method runs before the drop and fails when applied.
+- Canonical model (`canonicalDatabaseSchema`) holds `accessMethods`, sorted by name.
+- Fixtures (`tests/fixtures/migrations/access-methods-create`, `-drop`, `-table-recreate`, applied up and down natively; the handler of the recreate is an `internal` alias of `heap_tableam_handler`, since the server has one table handler) and `catalogSnapshot` rows `accessMethods` (`tests/native/catalog.ts`). Native tests in `tests/native/access-methods.ts`: rows kept through the recreate, created and dropped `pg_am` rows. Unit tests: `tests/access-method-migrations.test.ts`.
+- Driver (`libs/postgresql-driver`): the allowlist takes `CREATE ACCESS METHOD` and `DROP ACCESS METHOD`; `inspectDatabase` reads user methods (`pg_am` rows with an OID of 16384 or more that no extension owns) as `kind` and `postgresql:handler` (`{ schema, name }`), and the access method of a table (`postgresql:accessMethod`, absent for heap), which it did not read before; the fingerprint has an `accessMethods` entry and a `method` on `relations` (`laterEntries`: old history rows lack them); `extract` writes the methods in the category of their handler, units and omissions follow `pg_depend`. Comments on access methods are not read. Tests: `tests/access-methods.native.test.ts`.
+
+**Replay** (checked natively in `tests/native/access-methods.ts`, PostgreSQL 18.7).
+
+- `CREATE`: the name first (built-in, declared, or of a declared catalog extension: `DuplicateAccessMethod` 42710), then the handler `h(internal)` among declared, built-in and extension functions (`UndeclaredFunction` 42883; a result other than `index_am_handler` or `table_am_handler` of the kind is `IncompatibleChange` 42809).
+- Index uses (`CREATE INDEX`, `EXCLUDE` in `CREATE TABLE` and `ALTER TABLE … ADD`): `resolveIndexMethod`. Built-in, catalog extension (declaration checked by `indexExtensionProblems`) or declared index method; a table method is `IncompatibleChange` with our message `access method "heap" is not of type INDEX` (PostgreSQL 18.7 fails with XX000 in the handler). Otherwise a written `rtree` is `gist` (below); a name that an unlisted extension may provide is recorded as written (Decision 15.2 (b)); any other is `UndeclaredIndexMethod` (42704 `access method "x" does not exist`).
+- **rtree fallback** (Decision 6.6). `withResolvedMethods` rewrites the method of the statement to `gist` before the replay reads it, when no method named `rtree` resolves: the model records `gist`, gist's capabilities, operator classes and checks apply. A declared `rtree` takes precedence. The AST keeps `rtree`; the notice is not reported. Table uses have no fallback. Checked natively: `pg_am.amname` is `gist` for `CREATE INDEX`, `EXCLUDE` in `CREATE TABLE` and in `ALTER TABLE`.
+- **Declared index method capabilities** (planner decision). A declared method whose handler is a built-in index handler (`bthandler`, `ginhandler`, …, in `pg_catalog`) has that method's capabilities in `methodViolations`, the exclusion check and the storage-parameter checks (`like`, threaded through `indexModel`, `indexParameterRefusal`, `constraintIndexRefusal`, `tableConstraintModel`); the messages name the declared method. With another handler, capabilities and options are not checked, as for `hnsw` and `ivfflat`. A term of an index on a declared method needs a declared class of that method, written or the default of the column's type (PGC-04-5; "Index checks"); without one it is `UndeclaredOperatorClass` (42704 `data type integer has no default operator class for access method "obj_am"`, as PostgreSQL).
+- Table uses (`CREATE TABLE … USING`, `CREATE TABLE … AS … USING`, `CREATE MATERIALIZED VIEW … USING`, `ALTER TABLE | MATERIALIZED VIEW … SET ACCESS METHOD`; `DEFAULT` is unchanged): `heap`, a declared table method, or a name an unlisted extension may provide; otherwise `UndeclaredAccessMethod` (42704). An index method is `IncompatibleChange` (55000 `access method "btree" is not of type TABLE`).
+- `DROP`: a missing method is `UndeclaredAccessMethod`, no effect with `IF EXISTS`; a built-in or extension method is `DependentObject` (2BP01 `cannot drop access method btree because it is required by the database system`, or `because extension x requires it`). Dependents: the indexes and exclusion constraints of an index method, the tables and materialized views of a table method. `RESTRICT` refuses with `DependentObject`; `CASCADE` drops them through `dropConstraint`, `dropIndexes`, `dropViews` and `dropTables` (ADR 0056 Decision 9). Our message names the first dependent in qualified form (`table public.u depends on access method m`), the engine's detail does not.
+- The language service (`isIndexMethod`, `accessMethodExtension`) is unchanged: a declared method or `rtree` has no extension to suggest.
+
+**Known limits.** Dropping or replacing a handler function that a declared method names is not refused yet. Membership of an extension is modelled ([Extension members of the catalog kinds](#extension-members-of-the-catalog-kinds-pgc-09-5)). Recreating a declared index method rebuilds its indexes (fixture `access-methods-index-recreate`); exclusion constraints on it are not read by the driver (`migrations-driver-pending/access-methods-exclusion-recreate`).
+
+**Breaking changes.** `generate` and the driver handle access methods (PGC-02-8-c): a model that holds one no longer refuses, the driver fingerprint gains `accessMethods` and `method` on `relations`, and `inspect` reads a table's non-heap access method. `CREATE | DROP ACCESS METHOD` parse; `USING` of an index or exclusion constraint takes any identifier instead of a parse rejection (an unknown one is `UndeclaredIndexMethod` in replay); `USING rtree` replays as `gist`; an unknown or index table access method is refused (`UndeclaredAccessMethod`, `IncompatibleChange`) instead of recorded; the `Expected …` list of unsupported statements names `ACCESS`.
+
+Tests: `tests/access-methods.test.ts`, `tests/native/access-methods.ts`.
+
+## Transforms (ADR 0073 Decisions 6.4 and 6.7; PGC-02-6)
+
+**Parse** (`codecs/transform.ts`; tags `CreateTransform`, `DropTransform`, under the keys `TRANSFORM` (with `OR REPLACE`) and `DROP_TRANSFORM`). `CREATE [OR REPLACE] TRANSFORM FOR type LANGUAGE lang ( FROM SQL WITH FUNCTION f[(args)] [, TO SQL WITH FUNCTION g[(args)]] )`, either element alone or both in either order; the node keeps `fromSql` and `toSql` and writes `FROM SQL` first. The function references are the `RoutineReference` of `ALTER FUNCTION`. `DROP TRANSFORM [IF EXISTS] FOR type LANGUAGE lang [CASCADE | RESTRICT]` (`RESTRICT` is not kept).
+
+**Model** (`model/transforms.ts`, `model/routine-transforms.ts`; core `transforms`, sorted by type and language). `{ type, language, definition }`: `type` is the type value of the model (`{ name }`, `{ name, dimensions: 1 }` for an array, `kind` and `schema` for a user type); `definition` holds `postgresql:fromSql` and `postgresql:toSql` as `{ name, schema }`, each only when written. A routine's `TRANSFORM FOR TYPE` is stored in the function definition under `postgresql:transforms` as the resolved types in the written order (repeats kept, as `pg_proc.protrftypes` keeps them), and only when the clause is present. `integer[]` and `integer` give equal models. `fromDatabaseSchema` writes the clause back and the transforms ("Generate" below); a changed `TRANSFORM` list of a routine is `CREATE OR REPLACE` (not an `ALTER FUNCTION` action).
+
+**Replay** (checked natively in `tests/native/transforms.ts`, PostgreSQL 18.7).
+
+- `CREATE`, in the order of `CreateTransform`: the type (`UndeclaredType`; a pseudo-type or a domain is `IncompatibleChange` 42809 `data type x is a pseudo-type | a domain`), the language by the order of Decision 6.5 (`UndeclaredLanguage` 42704), then the `FROM SQL` and the `TO SQL` function, each fully before the next: the lookup (`UndeclaredFunction` 42883 `function f(internal) does not exist`, or `could not find a function named "f"` without arguments; several functions of a name without arguments `function name "f" is not unique`; a procedure `f(integer) is not a function` 42809), the result (`return data type of FROM SQL function must be internal`, `… TO SQL function must be the transform data type`), then `check_transform_function` (`transform function must not be volatile`, `… must be a normal function`, `… must not return a set`, `… must take one argument`, `first argument of transform function must be type internal`). These are `IncompatibleChange` (PostgreSQL's 42P17). An existing type and language is `DuplicateTransform` (42710), replaced by `OR REPLACE` (the comment is kept). Functions resolve as `resolveLanguageFunction` does (built-in, catalog extension, declared; `pg_catalog` then `public`).
+- `DROP`: a missing type or language is refused (`IF EXISTS`: no effect, and no diagnostic for the type), a missing transform is `UndeclaredTransform` (42704). `RESTRICT` with routines that use it is `DependentObject`; `CASCADE` drops them with the routine cascade.
+- A routine's `TRANSFORM FOR TYPE` (Decision 6.7): each type resolves; an array type, or a domain over an array (through domains), is its element type (`transformElementType`); a transform for that type and the routine's language must exist, else `UndeclaredTransform` (42704) naming the resolved type. A domain over a scalar stays a domain and is refused, as PostgreSQL does. The routine depends on the transforms: `DROP TRANSFORM` needs `CASCADE`.
+- Cascades. `functionDependents` gains the kind `transform` (a transform depends on its functions: `DROP FUNCTION` is `DependentObject` without `CASCADE`, which drops the transform and the routines that use it, through `removeCaller`); `typeUsers` lists the transforms of a type (`DROP TYPE`, `CASCADE` likewise); `DROP LANGUAGE` is `DependentObject` while a transform is in the language, `CASCADE` drops them; `ALTER LANGUAGE … RENAME` renames the language of the transforms; `ALTER FUNCTION … RENAME | SET SCHEMA` of a transform function follows (`followCallers`).
+- `schemaDependencies` (ADR 0062 Decision 2): the kind `transform`. `CREATE TRANSFORM` declares `[type, array, language]`; a routine with `TRANSFORM FOR TYPE` and a `DROP TRANSFORM` need it, a routine by the element type (an array written by the key of its element), so `integer[]` meets the `integer` transform. A domain cannot be resolved there and adds no edge. A transform on a user type needs the type through the type names, as every statement does.
+- An unknown type in `CREATE | DROP TRANSFORM` or in a routine's `TRANSFORM FOR TYPE` ends the statement after its `UndeclaredType` (`DROP TRANSFORM IF EXISTS` has none, as PostgreSQL skips it). `extract` puts a transform after its function.
+
+**Generate** (PGC-02-9; `migration/transforms.ts`, `model/transform-order.ts`, `model/transform-statements.ts`). `CREATE TRANSFORM FOR t LANGUAGE l (FROM SQL WITH FUNCTION f(internal), TO SQL WITH FUNCTION g(internal))` writes each element only when the model holds it. A changed `postgresql:fromSql` or `postgresql:toSql` is `CREATE OR REPLACE TRANSFORM` (the comment is kept); a changed type or language is a drop and a create, as the core diff reports it. A transform is written after its functions and its language and before the routines whose clause names it (`orderWithTransforms`; a declared language that holds a transform is its own step after the functions it names); a transform that stays and names a function the migration recreates is `UnsupportedFunction` (as for languages and access methods). Drops are reversed: `DROP TRANSFORM` follows the routines that name it and precedes the functions it runs (`dropFunctions` in `lower.ts`); a transform whose functions all stay is dropped at the end of phase 9b; a routine that is replaced, not dropped, and names a dropped transform outside a cycle is `UnsupportedFunction`. Never `CASCADE`. **Cycle** (ADR 0073 Decision 6.9; `cycleFunctions`): a function on a dependency cycle through transforms is created without its clause, the transforms follow, and `CREATE OR REPLACE FUNCTION` writes it with the full clause right after the last transform its clause names; when the cycle already exists in the before model and stays, the function is replaced in place with its clause. Down and any drop of the cycle: `CREATE OR REPLACE FUNCTION` without the clause (before definition), then `DROP TRANSFORM`, then `DROP FUNCTION`. `fromDatabaseSchema` writes the same stages, `extract` puts the staged replace in the part of the last transform it names, and `canonicalDatabaseSchema` keeps the list. Models without transforms give the same output as before. **Driver** (`libs/postgresql-driver`): the script allowlist accepts `CREATE [OR REPLACE] TRANSFORM` and `DROP TRANSFORM`; `inspect` reads the `pg_transform` rows that are not extension members and each function's `protrftypes` (stored order, repeats kept) into `postgresql:transforms`; the fingerprint has a `transforms` entry and a `transforms` attribute on functions. Fixtures `transforms-create`, `transforms-replace`, `transforms-drop` and `transforms-cycle` (`tests/fixtures/migrations`, applied natively up and down; the native catalog snapshot compares `pg_transform` and `protrftypes`); tests `tests/transform-migrations.test.ts` and, in the driver, `tests/transforms.native.test.ts` (inspect, fingerprint, a migration that creates, replaces and drops a transform, extract with a cycle).
+
+**Known limits.** (1) `DROP EXTENSION` of an extension whose language has transforms drops them (PGC-09-5). (2) `ALTER TYPE … RENAME` and `ALTER EXTENSION … SET SCHEMA` of a transform's type do not follow into the transforms yet. (3) A transform whose function is an overload of the same name and a single `internal` argument is found by the name and schema only. (4) The `data type x is a pseudo-type` message names the type as resolved, where PostgreSQL names it as written (a schema that was not written appears for a user type outside `public`). (5) `DROP TRANSFORM` takes one type, as PostgreSQL does.
+
+**Breaking changes.** `TRANSFORM FOR TYPE` in a routine is modelled instead of `NotModelledYet`; `CREATE | DROP TRANSFORM` parse; `FunctionDependentKind` gains `transform` and `FunctionDependent` gains `transform`; `Structure` gains `transforms`; `SchemaKey.kind` of PostgreSQL gains `transform`; the `Expected …` list of unsupported statements names `TRANSFORM`.
+
+Tests: `tests/transforms.test.ts`, `tests/native/transforms.ts`.
+
+## Conversions (ADR 0073 Decisions 5.4–5.6; PGC-02-7, PGC-02-9)
+
+**Parse** (`codecs/conversion.ts`; tags `CreateConversion`, `AlterConversionOwner`, `AlterConversionRename`, `AlterConversionSetSchema`, `DropConversion`, under the keys `CONVERSION` (with `DEFAULT`), `ALTER_CONVERSION` and `DROP_CONVERSION`). `CREATE [DEFAULT] CONVERSION [s.]name FOR 'src' TO 'dst' FROM [s.]f` keeps the encodings as written (`source`, `destination`) and the function as a name; `ALTER CONVERSION … RENAME TO | OWNER TO role | SET SCHEMA s` (role words stay words); `DROP CONVERSION [IF EXISTS] [s.]name [CASCADE | RESTRICT]` (`RESTRICT` is not kept).
+
+**Model** (`model/conversions.ts`; core `conversions`, sorted by identity). `{ identity, name, definition }` with `postgresql:for` and `postgresql:to` (canonical encoding names), `postgresql:function` (`{ name, schema }`), `postgresql:default` only when `DEFAULT`, and `postgresql:owner` when `OWNER TO` names a role. The built-in conversions (`builtinConversions()`, all in `pg_catalog`) are not in the model. `fromDatabaseSchema` writes them after the functions (`conversionStatements`: `CREATE [DEFAULT] CONVERSION`, then `OWNER TO` when set) and `sameModel` compares the list.
+
+**Replay** (checked natively in `tests/native/conversions.ts`, PostgreSQL 18.7).
+
+- `CREATE`, in the order of `CreateConversionCommand` and `ConversionCreate`: the schema (`UndeclaredNamespace`), the source then the destination encoding (`encodingName`, so PostgreSQL's aliases; `IncompatibleChange` 42704 `source | destination encoding "x" does not exist`), `SQL_ASCII` on either side (`IncompatibleChange` 42P17 `encoding conversion to or from "SQL_ASCII" is not supported`), the function `f(integer, integer, cstring, internal, integer, boolean)` (`resolveLanguageFunction`: built-in, catalog extension, declared; `UndeclaredFunction` 42883, a result other than `integer` is `IncompatibleChange` 42P17 `encoding conversion function f must return type integer`), the name (`DuplicateConversion` 42710 `conversion "x" already exists`), then, for `DEFAULT`, a default of the pair in the schema, declared or (in `pg_catalog`) built in (`DuplicateConversion` `default conversion for LATIN1 to UTF8 already exists`).
+- One default per pair is checked at `CREATE` only (Decision 5.6). `SET SCHEMA` and `RENAME TO` check the name (`DuplicateConversion` `conversion "x" already exists in schema "s"`), so a schema can hold two defaults for one pair. `SET SCHEMA` into the conversion's own schema changes nothing; `RENAME TO` its own name is a duplicate.
+- Lookup (`conversionSource`): a qualified name in its schema, an unqualified one in `pg_catalog` first (built-in), then the default schema. `ALTER` of a name that resolves to a built-in conversion is `UndeclaredConversion` `<verb>: conversion "x" is built in, which no schema file declares`; `DROP` of one is `DependentObject` 2BP01 `cannot drop conversion x because it is required by the database system`, also under `IF EXISTS` and `CASCADE` (Decision 5.5). A missing conversion is `UndeclaredConversion` 42704, none under `DROP … IF EXISTS`. A comment stays with its conversion across a rename or a move.
+- Cascades. `functionDependents` gains the kind `conversion`: `DROP FUNCTION` of its function is `DependentObject` without `CASCADE`, which drops the conversion (`removeCaller`); `ALTER FUNCTION … RENAME | SET SCHEMA` of the function follows (`followCallers`). `DROP SCHEMA` is `DependentObject` while it holds a conversion; `CASCADE` drops them, and `ALTER SCHEMA … RENAME` requalifies them and their function.
+- `schemaDependencies` (ADR 0062 Decision 2): a conversion in a schema other than `public` and `ALTER … SET SCHEMA` need the `schema` key. The function is no key of a document, as for a transform.
+- `extract` puts a conversion after its function. Conversions have no data-flow effect.
+
+**Generate** (PGC-02-9; `migration/conversions.ts`, wired in `lower.ts`, `plan.ts` and `encode.ts`). A new conversion is `CREATE [DEFAULT] CONVERSION s.n FOR 'a' TO 'b' FROM s.f` with the canonical encodings (`DEFAULT` only when `postgresql:default` is set), then `ALTER CONVERSION … OWNER TO` when it has an owner, after its function and schema (with the access methods, in `early`). A change of owner alone is `ALTER CONVERSION … OWNER TO role` (`CURRENT_USER` when the owner is removed, as for languages); any other difference (encodings, function, default) is `DROP CONVERSION` and `CREATE`, as is a kept conversion whose function the migration drops and creates. Drops come before every function drop (right after the identity and column drops), so a conversion goes before its function and its schema, and all drops precede the creates of a recreated one. Never `IF EXISTS` or `CASCADE`. `canonicalDatabaseSchema` keeps the list with its owners; a created conversion's comment is written after it. Models without conversions give the same output as before. **Driver** (`libs/postgresql-driver`): the script allowlist accepts `CREATE [DEFAULT] CONVERSION`, `ALTER CONVERSION` and `DROP CONVERSION`; `inspect` reads the `pg_conversion` rows of managed schemas that are not extension members (canonical encodings through `pg_encoding_to_char`, the function, the default flag), no longer an unsupported object; the fingerprint has a `conversions` entry with the owner as `role`, and comments on conversions are in its `comments` entry. Fixtures `conversions-create` (one `DEFAULT`, one owner), `conversions-alter` (changed function, changed encodings, owner set and removed) and `conversions-drop`, applied natively up and down; the native catalog snapshot compares the `pg_conversion` rows outside `pg_catalog`. The engine runs the function at creation, so a fixture's function must be the library's own for the encodings.
+
+**Known limits.** (1) The function is not called at creation, as PostgreSQL does, so a function that rejects the encodings is accepted. (2) `ALTER` of a built-in conversion is refused where PostgreSQL accepts it (Decision 5.5). (3) Two defaults for one pair in one schema (Decision 5.6) do not round-trip: `fromDatabaseSchema` writes both `CREATE DEFAULT` and the replay refuses the second, so the model is refused. (4) `ALTER EXTENSION … ADD | DROP CONVERSION` and `COMMENT ON CONVERSION` keep their status. (5) `OWNER TO` stores the role as written; the named role is checked since PGP-02-3 (`UndeclaredRole`).
+
+**Breaking changes.** `CREATE [DEFAULT] | ALTER | DROP CONVERSION` parse and replay; the driver no longer refuses a conversion (`Unsupported live schema object conversion`) and reads it; `MigrationOperation` gains `CreateConversion`, `AlterConversion` and `DropConversion`; `FunctionDependentKind` gains `conversion` and `FunctionDependent` gains `conversion`; `Structure` gains `conversions`; `LanguageFunctionShape` gains `display` and `resultMessage`; the `Expected …` list of unsupported statements names `CONVERSION`.
+
+Tests: `tests/conversions.test.ts`, `tests/native/conversions.ts`, `tests/conversion-migrations.test.ts` and, in the driver, `tests/conversions.native.test.ts` (inspect, fingerprint, a migration that creates, changes and drops a conversion, extract).
+
+## Operators (ADR 0073 Decisions 3.1, 3.2; PGC-03-2)
+
+**Parse** (`codecs/operator.ts`). `CREATE OPERATOR [schema.]name (FUNCTION | PROCEDURE = f, LEFTARG, RIGHTARG, COMMUTATOR, NEGATOR, RESTRICT, JOIN, HASHES, MERGES)`; `ALTER OPERATOR name (left | NONE, right)` with `OWNER TO`, `SET SCHEMA` or `SET (RESTRICT | JOIN = f | NONE, COMMUTATOR, NEGATOR, HASHES, MERGES)`; `DROP OPERATOR [IF EXISTS] name (left | NONE, right) [, …] [CASCADE | RESTRICT]`. `COMMUTATOR` and `NEGATOR` take `op` or `OPERATOR(schema.op)`, written back as `OPERATOR(…)` only when qualified. Operand types are `{ type }` nodes, where the replay resolves type names. `(type, NONE)`, a single type and `NONE, NONE` are parse errors. Planner decisions: (1) `PROCEDURE` prints as `FUNCTION`, and the obsolete `SORT1`, `SORT2`, `LTCMP` and `GTCMP` read as `MERGES`, as `DefineOperator` treats them (checked natively: `oprcanmerge`). (2) An unknown attribute, `HASHES = value` and an attribute `ALTER` cannot change are parse errors: PostgreSQL warns and ignores the first, and invariant 2 forbids a generic option list.
+
+**Model** (`model/operators.ts`; core `operators`, sorted by key). Identity: schema, name, `left` (absent for a prefix operator) and `right` as model types. Definition, defaults absent: `postgresql:function`, `postgresql:commutator`, `postgresql:negator`, `postgresql:restrict`, `postgresql:join` (`{ name, schema }`; the types of a commutator are swapped and those of a negator are the same), `postgresql:hashes` and `postgresql:merges` when true, `postgresql:owner`. Planner decision (3): a shell operator (`oprcode = 0`) is an entry without `postgresql:function`. The built-in operators and those of declared catalog extensions are not in the model. `operatorKey` is local to the module because core does not export its own.
+
+**Replay** (`createOperator`, `alterOperator`, `dropOperator` in `database.ts`; checked in `tests/native/operators.ts`, PostgreSQL 18.7). `CREATE`, in the engine's order: schema (`UndeclaredNamespace`), no `FUNCTION` (42P13), no types or `LEFTARG` alone (42P13, with the detail `Postfix operators are not supported.`), types, the function with the operand types (`UndeclaredFunction` 42883), the estimators with their signatures (`internal, oid, internal, integer` and `internal, oid, internal, smallint, internal`, result `float8`: 42883, or `IncompatibleChange` 42P17), `OperatorValidateParams` (only binary operators have commutators, join selectivity, merge and hash; only boolean ones have negators, estimators, merge and hash: 42P13), then `DuplicateOperator` 42723. The link target is looked up in the creation namespace (`public`, or the schema written), not in the schema of the operator; a missing one is made as a shell. The target points back at the operator unless it points elsewhere (42P13, `commutator operator x is already the commutator of operator y`); an operator that is its own negator is refused. A shell that a `CREATE` completes keeps the links other operators gave it, and a link written to another operator is refused. `ALTER … SET`: estimators may be set, changed or `NONE`; `HASHES` and `MERGES` may be set again; `COMMUTATOR` and `NEGATOR` must name a full operator (a missing one is `UndeclaredOperator`, a shell `operator is only a shell`), and one already set to another operator is 42P13. `SET SCHEMA` into a schema that has the operator is `DuplicateOperator` (the engine fails on its unique index, 23505); links follow. `DROP` of a missing operator, of one in a schema that does not exist, or with a missing schema is `UndeclaredOperator` 42883 (`operator does not exist: integer === integer`); a missing type is `UndeclaredType` and, with `IF EXISTS` and one operator, skips it; a built-in or extension operator is `DependentObject`. Dropping an operator clears the links that point to it; a shell it leaves stays. Dependencies: `functionDependents` has the kind `operator` for the function and the estimators; `DROP FUNCTION` is `DependentObject` without `CASCADE`, which drops the operator (`removeCaller`); `ALTER FUNCTION` `RENAME` and `SET SCHEMA` follow (`followCallers`); `typeUsers` lists operators by operand type and `DROP TYPE` uses `RESTRICT`/`CASCADE`; `DROP SCHEMA` and `ALTER SCHEMA … RENAME` hold and requalify them. `fromDatabaseSchema` writes each operator with its present keys after the functions and types, then `ALTER OPERATOR … OWNER TO`; a shell has no statement and a model that holds one no full operator names is refused by `sameModel`. `schemaDependencies` has the kind `operator` (declared by `CREATE`, shells included; needed by `ALTER` and `DROP`), and `UndeclaredOperator` is treated like `UndeclaredLanguage` in script diagnostics. `extract` puts operators with the functions. Decision 15.2 (b) does not list operators, so a name that resolves nowhere is `UndeclaredOperator` even with an unlisted extension declared.
+
+**Known limits.** (1) Planner decision (4): a shell that no full operator names is refused by the round-trip check, as PostgreSQL has no statement that creates a shell alone. (2) The function is not called. (3) A built-in or extension operator is no object of a schema file: `ALTER OPERATOR` of one is `UndeclaredOperator` where PostgreSQL accepts it, and a `COMMUTATOR` or `NEGATOR` that names one in the creation namespace is refused (PostgreSQL would update its catalog row). (4) `ALTER OPERATOR … SET (COMMUTATOR = x)` on a prefix operator is refused with `only binary operators can have commutators`; PostgreSQL fails with XX000 `cache lookup failed for type 0`. (5) `DROP OPERATOR IF EXISTS` with several operators and a missing type reports the type. (6) The three `OWNER TO` probes are modelled since PGP-07-7 (the role setup). (7) `DROP` and `ALTER` effects on stored expressions that use an operator are in "Dependencies"; `diff`, `generate` and the driver are in "Generate and driver".
+
+**Breaking changes.** `CREATE | ALTER | DROP OPERATOR` parse and replay; `FunctionDependentKind` gains `operator` and `FunctionDependent` gains `operator`; `OPERATOR(schema.op)` of a schema other than `pg_catalog` is typed and refused when nothing matches (it was untyped); `Refusal` and `ExpressionProblem` gain `UndeclaredOperator`; `operatorResult` and `nullifResult` take the model's operators; `Structure` gains `operators`; `TypeUser` gains `operator`; the `Expected …` list of unsupported statements names `OPERATOR`.
+
+**Typing** (PGC-03-3; `operatorCall` in `type-resolution.ts`, `operatorType` and `operatorCandidates` in `query-result-types.ts`). There is one helper: the candidates are the built-in operators, then the `ExtensionOperator`s of the declared catalog extensions and the declared operators named like the call, in the written schema or in `public` (what the search path holds), through the `resolve`/`select` of functions. A candidate of the same signature as a built-in one is hidden by it. The result is the one of the operator's function (built-in, an extension's or declared); an operand type the model cannot write is `any` and a result it cannot give is untyped. A shell is a candidate like another, as in `OpernameGetCandidates`; when it is the one picked the call is `UndeclaredOperator` (42883) `operator is only a shell: integer ==== integer`, with the schema before the name when written (`OPERATOR(public.====)`), as `make_op` words it (native: `tests/native/operators.ts`). `OPERATOR(schema.op)` looks in that schema alone (`pg_catalog`: the built-in ones). Planner decision (1): a call that matches nothing is refused (`UndeclaredFunction` `operator does not exist`) unless a declared extension is not in the catalog (`declaresUnlistedExtension`), whose operators the model cannot hold; the PGE-06-3 reason (any declared extension) holds only for those. A refusal is not told while a declared candidate has an operand type the dialect does not know (as for functions). Views, defaults, `CHECK`s, generated columns, index expressions and routine bodies type through the same helper, so they replay with declared operators. `NULLIF` resolves its `=` through the same candidates.
+
+**Data flow** (PGC-03-3; `data-resolution.ts`, `data-flow-values.ts`). Without typing the operands (sound before exact): every declared operator of the written name and arity that is visible (the written schema, or `public`) is a possible call. `runCalls` finds the operators in the statement and in what it runs (views, defaults, `CHECK`s, domains), and the declared function of each joins the calls of the volatile-call rule (ADR 0061 Decision 8.2): a volatile one gives `sideWrites: "every table"`. A condition whose comparison has a declared operator of that name and arity visible is an `OpaqueCondition` over its reads, a `||` value is `Opaque`, and `comparesAsKey` refuses the expression; the rest (`IN`, `BETWEEN`, `LIKE`, quantified forms) were opaque already. Planner decision (2): built-in and catalog-extension operators keep their lowering, so the flows and migrations of schemas without declared operators do not change; a declared `=` for some types makes every `=` of the schema opaque (the cost of not typing). Known limit: unlike a call of a declared function, an operator does not make the statement read `"every table"` (the condition is opaque instead), so a function body that reads other tables is not followed through an operator.
+
+**Dependencies** (PGC-03-4; `operatorDependents` and `storedExpressions` in `model/function-calls.ts`, `dropOperators` in `model/alterations.ts`, `followOperatorUses` in `model/alter-function.ts`). PostgreSQL records a normal dependency of a stored expression on each operator it uses (`pg_depend` on `pg_operator`). `storedExpressions` is the one walk over the objects that hold expressions (view and materialized view queries, `CHECK`s, defaults, generated columns, index expressions and predicates, partition keys, domain `CHECK`s and defaults, trigger `WHEN`, policies, statistics, rules, argument defaults and SQL-standard bodies); `functionDependents` and `operatorDependents` read it. Without typing the operands (sound before exact), a use reaches every declared operator of its name and arity that is visible, as a call reaches every overload (nodes: prefix and infix operators, `OPERATOR(s.op)`, `op ANY | ALL`, `IN`, `IS DISTINCT FROM`, `NULLIF` as `=`).
+
+- `DROP OPERATOR` with a dependent is `DependentObject` (2BP01), `cannot drop operator ===(integer,integer) because other objects depend on it (view public.v depends on operator ===(integer,integer))`; PostgreSQL's message is the first part, its detail the parenthesis. `CASCADE` drops the views, the default, the `CHECK`, the index and the generated column (`dropOperators`, through `removeCaller` as for functions), and the routines whose body uses it (`dropFunctions` with `CASCADE`). `DROP FUNCTION … CASCADE` of an operator's function drops the operator through the same path, and then its dependents.
+- `ALTER OPERATOR … SET SCHEMA` rewrites the stored uses (`followOperatorUses`, the walk of `followCallers`): a use is written `OPERATOR(schema.op)` unless the new schema is `public`, where the plain form stays or returns, as `pg_get_viewdef` and `pg_get_expr` print it. A use whose name a built-in operator or another declared one of the same arity also has cannot be told apart: `NotModelledYet`, the move is refused.
+- `schemaDependencies` adds nothing for a use in an expression: it keys operators by operand types, which untyped expressions do not give, and function calls need no document either; the order of the statements places them.
+
+**Known limits (dependencies).** (1) A use counts as a dependent of every declared operator of its name and arity, so a built-in use of a name a declared operator shares (`a + b` over integers, with a declared `+` for text) refuses `DROP OPERATOR`, where PostgreSQL does not. (2) Uses in `BETWEEN` (`>=`, `<=`) and `LIKE`/`SIMILAR TO` (`~~`) are not found, and an extension's operator of a declared one's name is not told apart in `SET SCHEMA`. (3) `CASCADE` does not drop a domain's constraint or default, or a partition key, that uses the operator (`DependentObject`, as for functions). (4) `DROP SCHEMA … CASCADE` and `DROP TYPE … CASCADE` drop the operators they hold without their dependents. `FunctionDependentKind` gains `partition key`, so a partition key that calls a function now depends on it too.
+
+**Generate and driver** (PGC-03-7; `migration/operators.ts`, `operatorOperations`; hooks in `migration/lower.ts`; `libs/postgresql-driver`). Operators are created after the functions and types they name and dropped before them, after their dependents; models without operators give the same output as before.
+
+- _Creates:_ `CREATE OPERATOR` with each `postgresql:` key present, then `ALTER OPERATOR … OWNER TO` when owned (`operatorStatements`), in model order, after the functions (one that reads relations is created last, and so is its operator). A shell is never written alone: a `COMMUTATOR` or `NEGATOR` clause of a full operator creates it, and a shell that becomes full is completed by `CREATE OPERATOR`.
+- _In place_ (PostgreSQL 18.7, `AlterOperator`; checked natively by `operators-alter`): `ALTER OPERATOR … SET (RESTRICT, JOIN)` set, changed or `NONE`; `COMMUTATOR`, `NEGATOR`, `HASHES`, `MERGES` from unset to set; `OWNER TO` (`CURRENT_USER` when removed). A link is held on both operators, so the changes are compared with what the drops leave (`DROP OPERATOR` clears the links that point to it) and what the creates link back (`CREATE OPERATOR … COMMUTATOR = x` sets the link of `x`): a link another statement makes is not written again. Any other change (the function, a link that changes or goes, `HASHES` or `MERGES` removed, a full operator that becomes a shell, a schema move, which is another identity) is `DROP OPERATOR` then `CREATE OPERATOR`, and so are the operators whose link it clears and sets again.
+- _Dependents:_ an operator dropped or recreated is "gone" like a function in `lower.ts`: its views, indexes, `CHECK` constraints, defaults, generated columns, triggers, rules, policies and statistics (`operatorDependents`, keyed by operator key) are dropped before it and written again after it, and `FunctionDependentsRebuilt` names them. A domain constraint or default, a function argument default or SQL body and a partition key that use it are `UnsupportedFunction` (`… change them in separate migrations`): the operator is dropped before the functions, so these could not be rebuilt around it.
+- _Refusals_ (`UnsupportedFunction`): a kept operator whose function or estimator the migration recreates (`… recreates before it can change the operator; change them in separate migrations`), as for languages and transforms; and, planner decision, a shell of the target that no operator written in the same migration creates, with the message that PostgreSQL has no statement that creates a shell alone (`fromDatabaseSchema` and the round-trip check keep such a model from being written, so only a model read from a database reaches it). Never `IF EXISTS` or `CASCADE`.
+- _Model:_ `canonicalDatabaseSchema` keeps `operators` with their owners; `CreateOperator` is a created comment slot (`COMMENT ON OPERATOR` is modelled, PGC-09-3). `extract` writes an operator in the category of its function (`5-functions`, `9-late-functions`).
+- _Driver:_ the script allowlist takes `CREATE`, `ALTER` and `DROP OPERATOR` (and the class and family forms, PGC-04-6); `inspect` reads the `pg_operator` rows of managed schemas that no extension owns, shells included (`oprcode = 0`), into this model (operators are no longer an unsupported live object); the fingerprint has an `operators` entry (`laterEntries`: older history rows lack it) with operands, function, links, estimators, flags and the owner; units and omissions follow `pg_depend`.
+- _Known limits:_ an operator whose operand type the model cannot hold is left out of the inspected model, as for transforms. The warning for a rebuilt dependent reuses the code `FunctionDependentsRebuilt`.
+- _Tests:_ `tests/operator-migrations.test.ts`; the fixtures `operators-create`, `-alter` and `-drop` applied natively up and down (`catalogSnapshot` has the `pg_operator` rows); `libs/postgresql-driver/tests/operators.native.test.ts`.
+
+Tests: `tests/operators.test.ts` (codec, replay, dependencies, round trip, typing and shell refusals), `tests/data-flow.test.ts` (volatile operator function, opaque condition), the `declared operators` group of `tests/fixtures/query-result-cases.ts` and `tests/native/operators.ts` (the engine's messages, the shell calls, and the catalog compared with the model for sequences of shells and links) and the corpus entries in `tests/conformance.test.ts`.
+
+## Operator classes and families (ADR 0073 Decision 4; PGC-04-3)
+
+**Parse** (`codecs/operator-class.ts`). `CREATE OPERATOR FAMILY name USING m`; `CREATE OPERATOR CLASS name [DEFAULT] FOR TYPE t USING m [FAMILY f] AS item, …` with `OPERATOR n op [(l, r)] [FOR SEARCH | FOR ORDER BY f]`, `FUNCTION n [(l[, r])] f[(args)]` and `STORAGE t`; `ALTER OPERATOR FAMILY name USING m ADD item, … | DROP OPERATOR | FUNCTION n (l[, r]), …`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`; `ALTER OPERATOR CLASS` with the last three; `DROP OPERATOR CLASS | FAMILY [IF EXISTS] name USING m [CASCADE | RESTRICT]`. The statements share the keys `OPERATOR`, `ALTER_OPERATOR` and `DROP_OPERATOR` with the operator ones (`operatorKinds` picks by the word after `OPERATOR`). An operator is `op` or `schema.op` (PostgreSQL's `any_operator`); a function is a `RoutineReference`; types are `{ type }` nodes. `(l)`, `NONE` and a third type in an `OPERATOR` item are parse errors; `STORAGE` parses in `ADD` and the replay refuses it, as the engine does.
+
+**Model** (`model/operator-families.ts`; core `operatorFamilies`, sorted by key, classes inside sorted). Family definition: `postgresql:operators` and `postgresql:functions` (the loose members of `ALTER … ADD`), `postgresql:owner`. Class definition: `postgresql:type`, `postgresql:default` when true, `postgresql:storage` only when it differs from the type, the members created with the class, `postgresql:owner`. Operator member `{ strategy, operator, left, right, orderFamily? }`; function member `{ support, left, right, function: { schema, name, arguments } }` (no types for an options function); sorted by number, left, right. A class without `FAMILY` uses the declared family of its schema, name and method, or creates it.
+
+**Replay** (`createOperatorFamily`, `createOperatorClass`, `alterOperatorClass`, `dropOperatorClass`; checked in `tests/native/operator-classes.ts`, PostgreSQL 18.7). Order: method (`UndeclaredAccessMethod`; a table method is `WrongObjectKind` with the engine's `access method "heap" is not of type INDEX`), schema, duplicate name, `FAMILY`, `DEFAULT` against the built-in, extension and declared defaults, then the items in order: number range, operator or function lookup, `FOR ORDER BY` family, boolean result, support signatures. A declared index method takes the checks of its handler's built-in method; any other method has no number or signature checks. Duplicates: in one statement, `appears more than once` (`IncompatibleChange`); against the family in `ALTER … ADD`, the same number and types is `DuplicateOperatorFamily` 42710 and the same operator under another number 23505 (`IncompatibleChange`); in `CREATE OPERATOR CLASS … FAMILY` both are 23505. `DROP` of a member that the family lacks is `UndeclaredOperator` or `UndeclaredFunction` (42704). `DROP CLASS` keeps the family, `DROP FAMILY` drops its classes. Decision 14.4: `ALTER` of a built-in or extension class or family and `CREATE OPERATOR CLASS … FAMILY` of such a family are `Undeclared<Kind>`; `DROP` is `DependentObject` with the engine's `required by the database system` or `extension e requires it`. Decision 15.2 (b): with an unlisted extension declared, `ALTER` and `DROP` of a class that resolves nowhere are accepted without effect; families are not listed. `fromDatabaseSchema` writes the families, then the classes (`FAMILY` omitted when the family has the class's schema and name), the loose members as `ALTER OPERATOR FAMILY … ADD`, then the owners; `canonicalDatabaseSchema` keeps the list with its owners. `schemaDependencies` has the kinds `operatorFamily` and `operatorClass`; `extract` places them with the operators (late when a member function is).
+
+**Dependencies** (PGC-04-4; ADR 0073 Decision 2.6; `model/operator-family-members.ts`; checked on PostgreSQL 18.7 in `tests/native/operator-classes.ts`, from `pg_depend`). What a member depends on decides what a drop does:
+
+- A **class-owned** member is one `CREATE OPERATOR CLASS` makes a hard dependency of the class and the method's `amadjustmembers` leaves so (`ownershipOf`, `model/operator-family-ownership.ts`, checked in `tests/native/operator-classes.ts`). btree: the operator and the comparison function (1) with the class's input type on both sides, whatever else is cross-type or another support function (sort support, `in_range`, equal image, options, skip support). hash: the operator and function 1 with the input type on both sides; the extended hash function and the options function are the family's. GiST: no operator; consistent (1), union (2), penalty (5), picksplit (6) and same (7) whatever their types; compress, decompress, distance, fetch, options, sort support and translate are the family's. GIN: no operator; extract value (2) and extract query (3); compare, consistent, triconsistent, compare partial and options are the family's. SP-GiST: no operator; functions 1 to 5; compress and options are the family's. BRIN has no `amadjustmembers`: every member, cross-type ones included, is the class's. A declared method follows the built-in method of its handler; any other method keeps the members with the input type on both sides. It depends on its function or operator with `NORMAL` and on the class with `INTERNAL`. `DROP FUNCTION` and `DROP OPERATOR` are `DependentObject` 2BP01 (`operator class c for access method btree depends on function cmp(integer,integer)`; `functionDependents` and `operatorDependents` gain the kind `operator class`, with `family` and `method`). `CASCADE` drops the whole class and its owned members (`removeCaller`); the family stays.
+- **Every other member** (a cross-type one, one of `ALTER OPERATOR FAMILY … ADD`, a GiST, GIN or SP-GiST operator, an options function without types, an ordering operator) belongs to the family and depends with `AUTO` on its function, operator, types and sort family. It goes with any of them, with or without `CASCADE`, and no statement is refused for it (`dropLooseMembers`). `DROP OPERATOR CLASS` leaves such members of the class in the family (`withoutClass`).
+- `DROP OPERATOR FAMILY` of a btree sort family removes the `FOR ORDER BY` members that name it, from families and classes, and is never refused for them.
+- `DROP TYPE` of a class's input or storage type is `DependentObject` (`operator class c for access method btree depends on type t`; `typeUsers` gains the kind `operatorClass`), and `CASCADE` drops the class. A member of a family alone that names the type goes with it. `ALTER TYPE … RENAME | SET SCHEMA` follows into classes and members (`carry`).
+- `DROP ACCESS METHOD` drops the method's families, classes and members without `CASCADE`: a family depends on its method with `AUTO`. Indexes still refuse it.
+- `DROP SCHEMA` is `DependentObject` while it holds a family (`operator family s.f for access method btree depends on schema s`), or a class of another family; `CASCADE` drops them, and the members of the family alone of a class that goes stay. `ALTER SCHEMA … RENAME` requalifies families, classes and every name in their members. `DROP SCHEMA … CASCADE` now drops the operators of the schema through `dropOperators`, with what depends on them.
+- `ALTER FUNCTION … RENAME | SET SCHEMA` and `ALTER OPERATOR … SET SCHEMA` follow into the members (`followFunction`, `followOperator`).
+- `DROP EXTENSION` of a catalog extension whose type, function, operator or family a member names: a class that owns such a member (or has the type) is `DependentObject`, `CASCADE` drops it, and the other members go silently.
+- `schemaDependencies`: a class or `ALTER OPERATOR FAMILY … ADD` needs the operators and the sort families its members name, as `DROP OPERATOR` needs its operator.
+
+The statements differ from what the planner first expected (a loose member, a sort family and an access method refuse their drop): the engine never refuses them. Index dependents of a class are "Index checks" below.
+
+**Index checks** (PGC-04-5; ADR 0073 Decision 4.3; `model/operator-classes.ts`, `model/operator-class-uses.ts`; the messages and the `pg_index.indclass` / `pg_get_indexdef` comparison are checked on PostgreSQL 18.7 in `tests/native/operator-classes.ts`).
+
+- _Resolution._ A written class of a method is a built-in one (unqualified or `pg_catalog`), a catalog-extension one, a declared one (its schema, or `pg_catalog` then `public`, as the search path gives), or, when a declared extension is not in the catalog, a name recorded as written (Decision 15.2 (b)). Otherwise `UndeclaredOperatorClass` 42704 `operator class "x" does not exist for access method "m"` (the name qualified as written). The codec keeps any optionally qualified name; `ClassScope` (`families`, `unlisted`, `coercible`) carries what replay holds and is threaded as the last argument to `indexExtensionProblems`, `methodViolations`, `indexModel`, `tableConstraintModel`, `excludeProblems`, `partitionKeyModel`, `temporalKeyProblems`, `rangeModel` (`RangeScope.classes`) and `AccessMethodScope.classes`. A declared class that does not take the column type (`IsBinaryCoercible`, the cast table of replay) is `UnsupportedIndexMethodOption` in indexes and exclusions, `IncompatibleChange` in partition keys and range types, with `operator class "c" does not accept data type t`.
+- _Defaults._ `defaultOperatorClass`, `extensionColumnDefault`, `isDefaultOperatorClass` and `hasDefaultBtreeClass` see the declared `DEFAULT` classes: a class of exactly the type first, then the built-in and extension defaults, then one the type is binary coercible to (`GetDefaultOpClass`). A written class that is the default is omitted from the model term; another is `opclass`, plus `opclassSchema` when its schema is not `public`. A range type keeps the schema as `postgresql:subtype-opclass-schema`. An index on a declared method needs a class of that method for each column (`declaredMethodClassProblems`); an expression term of such an index is accepted when the method has a declared default.
+- _Dependencies_ (native, from `pg_depend`). An index, an exclusion constraint, a partition key and a range type depend on their class, written or default. `DROP OPERATOR CLASS | FAMILY` with `RESTRICT` is `DependentObject` 2BP01 `cannot drop operator class c for access method m because other objects depend on it`; `CASCADE` drops the index, the constraint, the partitioned table (and its partitions) or the range type (`dropClassUses`). A cascade that removes a class (a function, operator, type, extension or schema it needs) drops its users the same way (`removeClassWithUses`). `ALTER OPERATOR CLASS … RENAME | SET SCHEMA` and `ALTER SCHEMA … RENAME` rewrite the terms that name the class (`renameClassUses`).
+- _Limits._ A key `WITHOUT OVERLAPS` and an index on a materialized view that rely on a declared default are not found as users of the class (their column types are not read there). A type with no declared binary cast to a class input is not accepted by it where the cast table cannot tell.
+
+**Generate and driver** (PGC-04-6; ADR 0073 Decisions 2.5 and 6.8; `migration/operator-families.ts`, `operatorFamilyOperations`; fixtures `operator-classes-{create,alter,drop}` and `access-methods-index-recreate`, and `migrations-driver-pending/{operator-classes-exclusion,access-methods-exclusion-recreate}` for exclusion constraints, which the driver does not read; `tests/operator-class-migrations.test.ts`; driver `tests/operator-classes.native.test.ts`). The operations `CreateOperatorFamily`, `CreateOperatorClass`, `AlterOperatorClass` and `DropOperatorClass` of `plan.ts` are made from the `operatorFamilies` of the two models, not from the core procedures. Creates follow the operators of phase 8c, so they precede the tables, constraints and indexes that use them; drops follow the indexes and exclusion constraints (phases 4 to 6) and precede the operators and functions: classes in reverse creation order, then the loose members, then the families. In place: the loose members of a family (`ALTER OPERATOR FAMILY … DROP`, then `ADD`) and the owners (`CURRENT_USER` when removed). Any other change of a class, or a class that moves to another family, is a drop and a create; the members a dropped class leaves in a kept family (the ones the family owns) count as loose members, so they are dropped before the class is created again. Every family and class of a recreated declared access method is dropped and created, after `CREATE ACCESS METHOD` (Decision 6.8), with the indexes and exclusion constraints on the method. An index or exclusion constraint that uses a class dropped here (`modelClassUses`, which reads what `DROP OPERATOR CLASS … CASCADE` drops) is dropped and written again with the `FunctionDependentsRebuilt` warning (the class in place of the function); those of a dropped table are dropped first. `UnsupportedFunction` (`… change them in separate migrations`): a kept class or family member that runs an operator or function the migration recreates; a partition key, range type or materialized view index that uses a dropped class; a range type that names a class created in the same migration (types are created before the operators); a class that names a function reading relations (created after the indexes); a loose function member without operand types, which no `DROP` names. Never `IF EXISTS` or `CASCADE`. `CreateOperatorFamily` and `CreateOperatorClass` are created comment slots; `canonicalDatabaseSchema` keeps `operatorFamilies` with their owners. `indexSyntax` accepts any access method name other than `btree` (replay checks that it exists) and any class name, so an index on a declared method is written. The driver allows `CREATE | ALTER | DROP OPERATOR CLASS | FAMILY`; `inspect` reads the `pg_opfamily` and `pg_opclass` rows of managed schemas that no extension owns, with the `pg_amop` and `pg_amproc` rows: members with an `INTERNAL` dependency on a class are the class's, the others the family's. Replay keeps every member a `CREATE OPERATOR CLASS` writes inside the class, so `canonicalDatabaseSchema` applies `canonicalMembers` (`model/operator-family-members.ts`) after the shape check: each class keeps the members it owns by the per-method rule of "Dependencies", and the others move to the family's `postgresql:operators` and `postgresql:functions`, deduplicated and sorted as the model sorts them. The inspected model then equals the canonical one, and `fromDatabaseSchema` compares the families of a model and of its replay through the same function. A class can end up with no member and no storage type (a GiST class with operators only): `operatorFamilyStatements` writes it with the loose members of its family whose left type is the class's input type and that the class would not own (`ownershipOf`, `model/operator-family-ownership.ts`), and removes them from the family's `ALTER OPERATOR FAMILY … ADD`. The choice (the planner's, PGC-04-7): PostgreSQL puts such members in the family whichever statement writes them, so the replayed state is the same and the round trip is stable, and skipping the class would lose a class the engine holds. Classes are taken in written order, so the first one borrows them; a class that finds none is refused as before. `operatorFamilyStatements` takes the access methods of the model it writes (`generate` passes the after model's). The classes of index terms and partition keys are read from `pg_index.indclass` (`opclassUser`, `methodUser`); the fingerprint has an `operatorFamilies` entry (`laterEntries`) of family, class, operator and function rows; `extract` covers families and classes; units and omissions follow `pg_depend` (`pg_opfamily` and `pg_opclass` are own units; the two catalogs left `unmodeledCatalogs`). Models without families give the same output as before.
+
+**Known limits.** (1) A built-in or extension class or family cannot be altered or extended (Decision 14.4; PostgreSQL accepts). (2) A class with no member of its own and no storage type (a GiST class with operators only, or one a cascade leaves empty) is written with the loose members of its family that have its input type, and refused only when there are none. The options function of a `CREATE OPERATOR CLASS` has the class's type in the catalog and none in replay (it is the family's either way); the two shapes are not reconciled, so a class with an options function does not round-trip through the driver (open). (3) Dropping a member that a class created is not modelled: only loose members are found. (4) `NONE` operand types of an `OPERATOR` item are not parsed. (5) `diff`, `generate` and the driver are in "Generate and driver".
+
+**Breaking changes.** (PGC-04-5:) an operator class name no longer fails to parse: an unknown one is `UndeclaredOperatorClass` in replay (the parse error `operator class x is not supported` is gone); `isModelClass` accepts any name; `defaultOperatorClass`, `extensionColumnDefault`, `isDefaultOperatorClass`, `indexModel`, `methodViolations` and the others above take the declared classes. `FunctionDependentKind` gains `operator class` and `FunctionDependent` gains `family` and `method`; `TypeUser` gains `operatorClass`; `Structure` gains `accessMethods` and `operatorFamilies`; `DROP OPERATOR CLASS` keeps the members of the family alone in the family; `DROP SCHEMA … CASCADE` drops operators through `dropOperators`. (PGC-04-3:) `CREATE | ALTER | DROP OPERATOR CLASS | FAMILY` parse and replay; `Statement` gains their nodes; `OperatorSource` carries the schema and the result; `canonicalDatabaseSchema` keeps `operatorFamilies`; the report section is covered and modelled except the two `OWNER TO` forms. (PGC-04-7:) `canonicalDatabaseSchema` moves the members a class does not own into the family, so a model with operator families no longer canonicalizes to its replay shape; `operatorFamilyStatements` takes the access methods and writes a class without member of its own with the loose members of its family, instead of refusing it; `operatorFamilyOperations` takes `afterAccessMethods`; `splitClass` follows PostgreSQL's `amadjustmembers` per method (`ownershipOf`), so btree and hash support functions other than the comparison and hash function, GiST, GIN and SP-GiST optional functions and every BRIN member are owned differently: `DROP FUNCTION` of an optional support function now drops its member silently.
+
+## Text search (ADR 0073 Decision 7; PGC-05-3 to PGC-05-6)
+
+Parsers, templates, dictionaries and configurations, and the `regconfig` constants that name them (below), then `diff`, `generate` and the driver ("Generate and driver").
+
+**Parse** (`codecs/text-search.ts`; tags `CreateTextSearchParser | Template | Dictionary` under the key `TEXT`, `AlterTextSearchDictionary | Owner | Rename | SetSchema` under `ALTER_TEXT`, `DropTextSearch` under `DROP_TEXT`). Parser parameters are `START`, `GETTOKEN`, `END`, `LEXTYPES`, `HEADLINE`; template ones `INIT`, `LEXIZE`; each at most once, in any order, as `[s.]function`. An unknown or repeated name, a name without `= value`, and an empty list are parse errors (Decision 7.6; the engine accepts a repeated one, and the last wins). A required parameter that is missing is not a parse error: the AST fields are optional and replay refuses them. A dictionary keeps `template` and its other options as `{ name, value }` in written order. A value is `{ kind: "string" | "number" | "name" }`, so a negative number, a quoted string and a (qualified) name or keyword are written back as read; a `TEMPLATE` written among the options moves first. `ALTER … DICTIONARY (name [= value], …)` keeps a name without a value, which removes the option. `OWNER TO` is for dictionaries only (the engine has no `OWNER TO` for the other two). `DROP` takes a name list, as the engine does.
+
+**Model** (`model/text-search.ts`; core `textSearch`, parsers, then templates, then dictionaries, each by identity). Defaults are absent. Parser: `postgresql:start | gettoken | end | lextypes` and `postgresql:headline` when written. Template: `postgresql:init` when written and `postgresql:lexize`. Each is a `{ name, schema }` reference (`pg_catalog` for a built-in function). Dictionary: `postgresql:template` (`{ name, schema }`), `postgresql:options` (absent when empty; ordered `{ name, value }`) and `postgresql:owner`. An option value is the text of a string constant or of a name (`english` and `'english'` are one value), and a number is `{ number: text }`, because the engine stores a number unquoted and a number option needs a number (`dict_int`'s `MAXLEN`). The built-in objects (`builtinTextSearch*()`, all in `pg_catalog`) and the extension ones (`ExtensionEntry.textSearch`, in the extension's schema) are not in the model. `fromDatabaseSchema` writes the objects after the functions (`textSearchStatements`: parsers, templates, dictionaries, then `OWNER TO`); `sameModel` compares them; `canonicalDatabaseSchema` keeps them with their owners.
+
+**Replay** (`createTextSearchFunctions`, `createDictionary`, `alterTextSearch`, `dropTextSearch` in `database.ts`; checked in `tests/native/text-search.ts`, PostgreSQL 18.7). `CREATE PARSER | TEMPLATE`, in the engine's order: the schema (`UndeclaredNamespace`), each function in the order of `parserFunctions` and `templateFunctions` (`resolveLanguageFunction`: built-in, catalog extension, declared, `pg_catalog` first; signatures in `textSearchFunctionShapes`: `start(internal, integer)`, `gettoken(internal, internal, internal)`, `end(internal)` returning `void`, `lextypes(internal)`, `headline(internal, internal, tsquery)`, `init(internal)`, `lexize(internal × 4)`, all returning `internal` otherwise; a missing one is `UndeclaredFunction` 42883 `function f(internal, integer) does not exist`, a wrong result `IncompatibleChange` 42P17 `function f(…) should return type internal`), the required parameters (`IncompatibleChange` 42P17 `text search parser gettoken method is required`, `text search template lexize method is required`), then the name (`DuplicateTextSearchParser | Template | Dictionary` with the engine's `duplicate key value violates unique constraint "pg_ts_parser_prsname_index"` and the like). The engine resolves the functions as it reads the parameters, so a missing function is reported before a missing parameter; the AST has no written order, so with several faults the first in the order above is reported. `CREATE DICTIONARY`: the schema, the template (`textSearchSource`: a qualified name in its schema, an unqualified one in `pg_catalog` then `public`; built-in, declared or of a declared catalog extension; `UndeclaredTextSearchTemplate` 42704 `text search template "x" does not exist`; no `TEMPLATE` is `IncompatibleChange` 42P17 `text search template is required`), the options (below), the name. Options (Decision 7.6): for a built-in template, a name it does not accept is `IncompatibleChange` 22023 with the template's message (`unrecognized simple dictionary parameter: "x"`, `… Snowball …`, `… synonym …`, `… Thesaurus …`, `… Ispell …`) and a missing required one too (`missing Language | Synonyms | DictFile | Dictionary | AffFile parameter`, in the order the template checks them); a declared template without `INIT` takes no option (`IncompatibleChange` 42601 `text search template "t" does not accept options`, as the engine's `DefineTSDictionary` and `AlterTSDictionary` check); a declared template with `INIT` and an extension template are not checked. `ALTER DICTIONARY (…)` applies the changes in order as `AlterTSDictionary` does (the first option of the name goes, one with a value is appended) and checks the result, so `TEMPLATE` is an option name there and `(name)` of an absent option changes nothing. `RENAME TO` and `SET SCHEMA` check the name in the new schema (`DuplicateTextSearch<Kind>` `text search parser "q" already exists in schema "public"`) and the schema (`UndeclaredNamespace`); a move into the own schema does nothing, a rename to the own name is a duplicate; the dictionaries of a renamed or moved template follow it. `DROP` takes a name list, all or none: a missing name is `UndeclaredTextSearch<Kind>` 42704 (none under `IF EXISTS`), a missing schema `UndeclaredNamespace`. Decision 14.4: `ALTER` of a built-in or extension object is `UndeclaredTextSearch<Kind>` `<verb>: text search dictionary "x" is built in | provided by extension e, which no schema file declares`; `DROP` of one is `DependentObject` 2BP01 `cannot drop text search dictionary simple because it is required by the database system` (`… parser "default" …`; `… because extension dict_int requires it`), also under `IF EXISTS` and `CASCADE`. Decision 15.2 (b): while an extension the catalog does not list is declared, a template that resolves nowhere is recorded as written (and its options are not checked), and an `ALTER` or `DROP` of a name that resolves nowhere does nothing.
+
+Dependencies. `functionDependents` has the kinds `text search parser` and `text search template` (the overloads of the signatures above): `DROP FUNCTION` is `DependentObject` (`text search template t depends on function …`), `CASCADE` drops the object (`removeTextSearch`: a template takes its dictionaries); `ALTER FUNCTION … RENAME | SET SCHEMA` follow (`followCallers`). `DROP TEXT SEARCH TEMPLATE` is `DependentObject` while a dictionary names it (`cannot drop text search template t because other objects depend on it (text search dictionary d depends on text search template t)`); `CASCADE` drops the dictionaries. `DROP SCHEMA` is `DependentObject` while it holds one (`CASCADE` drops them, and the dictionaries of a template that goes), `ALTER SCHEMA … RENAME` requalifies them. `DROP EXTENSION` of an extension that provides the template of a declared dictionary is `DependentObject` (`text search dictionary public.d depends on text search template intdict_template`, the engine's own dependency), `CASCADE` drops the dictionary. `schemaDependencies` has the kinds `textSearchParser | Template | Dictionary`, declared by `CREATE` and by `RENAME TO` and `SET SCHEMA` (not needed by `ALTER` and `DROP`: the object may be built in); a non-`public` schema is needed. Script diagnostics treat `UndeclaredTextSearch<Kind>` like `UndeclaredOperator`: an object another document declares is external. `extract` puts a parser or template with the functions it names (after the late functions when one of them is late) and a dictionary after its template. No effect in the data-flow model: these objects hold no rows.
+
+**Configurations and mappings** (PGC-05-4; `tests/text-search.test.ts`, `tests/native/text-search.ts`). Parse: `CREATE … CONFIGURATION c (PARSER = p | COPY = s)` is `CreateTextSearchConfiguration` (`parser`, `copy`; a closed set, each once; a single reserved word such as `default` is a valid name, as `def_arg` reads it); `ALTER … CONFIGURATION` adds `AlterTextSearchMapping` with `action` `add | alter | replace | drop` (`tokens` as folded names, `dictionaries`, or `old` and `new` for `replace`, `ifExists` for `drop`), and `AlterTextSearchOwner` gains `kind` (`dictionary | configuration`); `TextSearchKind` gains `configuration`. Model: `postgresql:parser` (`{ name, schema }`, `pg_catalog.default` for the built-in parser), `postgresql:mappings` (absent when empty; `{ token, dictionaries: [{ name, schema }] }` in token-id order for a parser whose types are known, else in written order) and `postgresql:owner`; configurations sort after dictionaries. Replay (`createConfiguration`, `alterMapping`): the schema, then the parser (`UndeclaredTextSearchParser`) or source (`UndeclaredTextSearchConfiguration`), both `PARSER` and `COPY` (`IncompatibleChange`; the engine's SQLSTATE is 42601, not the 42P17 of Decision 7.6), then the name (`DuplicateTextSearchConfiguration`, `pg_ts_config_cfgname_index`). `COPY` copies the parser and the mappings at the statement: of a built-in configuration from the generated mappings (`builtinMappings`), of a declared one from the model. Token types are checked first (`IncompatibleChange` 22023 `token type "x" does not exist`) against the built-in `default` list, also for a declared parser whose `LEXTYPES` is `prsd_lextype` (`parserTokenTypes`); another parser's types are recorded as written. Then the dictionaries (`UndeclaredTextSearchDictionary`), then the change, as `MakeConfigurationMapping` runs it: `ADD` of a mapped token is `IncompatibleChange` 23505 (`pg_ts_config_map_index`); `ALTER MAPPING FOR` replaces the mapping of a token, mapped or not; `REPLACE` swaps the old dictionary in the listed tokens (all without `FOR`) and does nothing where it is not mapped; `DROP MAPPING` of an unmapped token is `IncompatibleChange` 42704 `mapping for token type "x" does not exist` unless `IF EXISTS`; a repeated token in a list is mapped once (all checked natively). Dependencies: a parser or a dictionary named by a configuration is a dependency (`textSearchUsers`): `DROP` is `DependentObject` (`text search configuration c depends on text search parser p`), `CASCADE` drops the configurations (`removeTextSearch`, also reached by a template, `DROP SCHEMA … CASCADE` and `DROP EXTENSION … CASCADE`); renames and `SET SCHEMA` of a parser or dictionary follow into the configurations. A built-in configuration is copied, never altered or dropped (Decision 14.4). `fromDatabaseSchema` writes `CREATE … (PARSER = p)`, then `ADD MAPPING FOR t, … WITH d, …` for each run of consecutive tokens with the same dictionaries, then `OWNER TO`. `schemaDependencies`: kind `textSearchConfiguration`; a configuration needs its parser and source, a mapping its configuration and dictionaries. `extract` writes a configuration after a late parser, and a mapping after a late dictionary.
+
+**Known limits.** (1) Options of a built-in template are checked by name only: values and files (`StopWords = nosuchfile`, `Accept = 'maybe'`) and a repeated option (`multiple Accept parameters`) are accepted where the engine refuses (shown in the native test). (2) The options of a declared template with an `INIT` function, or of an extension template, are not checked (Decision 7.6). (3) The functions of a template are not run. (4) Built-in and extension objects cannot be altered or dropped (Decision 14.4). (5) The error order of several faults in one `CREATE PARSER | TEMPLATE` follows the order of the parameters in the AST, not the written order. (6) `ALTER TEXT SEARCH DICTIONARY … OWNER TO` stores the role as written; the named role is checked since PGP-02-3. (7) A parser or template that names a late function (one written after the views) is written before it by `fromDatabaseSchema`. (8) The engine does not pin the built-in configurations: it drops `english` and the others (it refuses the built-in dictionaries, templates and parser), and it alters them; replay refuses both (Decision 14.4), shown in the native test. (9) A parser whose `LEXTYPES` function is not `prsd_lextype` has token types recorded as written, so a misspelt one is not caught and the mappings keep the written order. (10) A configuration that names a dictionary an extension provides is not a dependency of that extension: `DROP EXTENSION` does not see it. (11) `COPY` of a configuration when an extension the catalog does not list is declared is refused (`IncompatibleChange`), as its parser and mappings are unknown. (12) A constant passed by name (`config => 'x'`) or through `VARIADIC` is not read; nor is an implicit conversion of a text value other than a constant. (13) A dependency of a call that several overloads take differently is counted without the types (over-reported); the same call blocks a rename or move (`NotModelledYet`). (14) A routine body in another language is not read.
+
+**Breaking changes.** `CREATE | ALTER | DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION` parse and replay (they were `Expected …` parse errors); `FunctionDependentKind` gains `text search parser` and `text search template` and `FunctionDependent` gains `textSearch`; `Structure` gains `textSearch`; `LanguageFunctionShape` is used for the parser and template signatures; the `Expected …` list of unsupported statements names `TEXT`. `AlterTextSearchOwner` gains `kind`; `TextSearchKind` gains `configuration`; the codes `UndeclaredTextSearchConfiguration` and `DuplicateTextSearchConfiguration` are emitted by PostgreSQL replay, the first and `UndeclaredTextSearchDictionary` also for an unknown `regconfig` or `regdictionary` constant; `ExpressionProblem` has those two codes; `functionResult` takes a callback for the resolved parameters.
+
+**Constants and dependencies** (PGC-05-5; `model/text-search-uses.ts`, checked natively on 18.7). A string constant names a configuration or dictionary when it is cast to `regconfig` or `regdictionary` (`::`, `CAST`, `regconfig 'x'`) or is an unnamed argument of a call where the resolved parameter is one (`to_tsvector`, `ts_lexize`, `json(b)_to_tsvector`, built-in or declared functions). `queryResultTypes` checks it (`checkTextSearchName`; `functionResult` reports the resolved parameter types, and where the viable candidates agree when it cannot pick one), so every stored expression, view and default is checked: the name is read as `regconfigin` does (`writtenTextSearchName`: folded unless quoted, optional schema, a number or a name of another catalog is not read) and resolves as `textSearchSource` does (`pg_catalog` then `public`; built-in, declared, catalog extension); otherwise `UndeclaredTextSearchConfiguration | Dictionary` 42704 `text search configuration "nocfg" does not exist`, also for a schema that does not exist (the engine's message). Not checked: a computed value, the one-argument forms that read `default_text_search_config`, an unlisted extension (Decision 15.2 b). Dependencies: `textSearchDependents` (`model/function-calls.ts`) walks the stored expressions of `storedExpressions`, without typing the call, so an argument counts when a candidate of the name takes the type there (sound before exact). `DROP TEXT SEARCH CONFIGURATION | DICTIONARY` (and a template or parser that takes them along) is `DependentObject` 2BP01 `cannot drop text search configuration c because other objects depend on it (view public.v depends on text search configuration c)`; `CASCADE` drops the view, index, default, check, generated column and the routines whose body names it (`dropTextSearchUses`, as `dropOperators`); a domain's constraint or default and a partition key refuse and say so. `RENAME TO` and `SET SCHEMA` rewrite the constants (`followTextSearchUses`) to the text the engine prints: the name, qualified (`s.d`) unless its schema is `public` or `pg_catalog`; a call whose candidates differ at that argument is `NotModelledYet`. `schemaDependencies` has a need for the key of every non-built-in name a statement's expressions spell in a cast or in a call of a built-in function (a call of a declared function is not read). Built-in names add no need, no dependency and no change to the model.
+
+**Generate and driver** (PGC-05-6; ADR 0073 Decisions 2.5 and 7; `migration/text-search.ts`, `textSearchOperations`; fixtures `text-search-{create,alter,drop}`; `tests/text-search-migrations.test.ts`; driver `tests/text-search.native.test.ts`). The operations `CreateTextSearch`, `AlterTextSearch` and `DropTextSearch` of `plan.ts` are made from the `textSearch` lists of the two models. Creates follow the functions (so a parser or template function is created first), in the order parsers, templates, dictionaries, configurations with their mappings, and precede the views, defaults, generated columns, indexes and `CHECK`s that name them; drops are the reverse and follow those dependents. A text search drop goes after phase 7 `DropTables` (a dropped table's generated column, index or default may name the object) and before the function drops of phase 7c (review fix PGC-05-7; fixtures `text-search-drop-table` and `text-search-recreate-drop-table`). In place: dictionary options (`ALTER TEXT SEARCH DICTIONARY (name = value | name)`: what follows the common start of the two lists is removed by name and set again, as `AlterTSDictionary` removes the first option of a name and appends the new one), configuration mappings (`DROP`, then `ALTER`, then `ADD MAPPING`, tokens with the same dictionaries in one statement) and the owner of a dictionary or configuration (`CURRENT_USER` when removed). Any other change (functions of a parser or template, the template of a dictionary, the parser of a configuration, a rename, a schema move) is a drop and a create, which takes along what is built on the object: the dictionaries of a template, the configurations of a parser, and the configurations whose mappings name a dictionary that goes (PostgreSQL refuses `DROP` without `CASCADE`, and the migration never writes it). A mapping change that cannot be reached in place (a parser whose token order is unknown would place an added token last) is a drop and a create too. A configuration or dictionary that goes is "gone" like a recreated function: the views, indexes, `CHECK`s, defaults and generated columns whose `regconfig` or `regdictionary` constants name it (`textSearchDependents`, `namedTextSearchKeys`) are dropped before and written again after, with the `FunctionDependentsRebuilt` warning; a domain constraint or default, a function body or argument default and a partition key that name it are `UnsupportedFunction` (`… change them in separate migrations`), as is a kept parser or template whose function the migration recreates. Never `IF EXISTS` or `CASCADE`. `CreateTextSearch` is a created comment slot (`COMMENT ON` is PGC-09); `canonicalDatabaseSchema` keeps `textSearch` with its owners; `extract` writes the objects after their functions. Driver: see `libs/postgresql-driver/DEVELOPMENT.md`. Models without text search objects give the same output as before.
+
+Tests: `tests/text-search.test.ts`, `tests/text-search-migrations.test.ts` and `tests/native/text-search.ts`.
+
+## Foreign data (ADR 0073 Decision 8; PGC-06-2 to PGC-06-4)
+
+Wrappers, servers and user mappings, then `diff`, `generate` and the driver ("Generate and driver"). Foreign tables are in "Foreign tables".
+
+**Parse** (`codecs/foreign-data.ts`; tags `CreateForeignDataWrapper` under the key `FOREIGN`, `AlterForeignDataWrapper | Owner | Rename` under `ALTER_FOREIGN`, `DropForeignDataWrapper` under `DROP_FOREIGN`, `CreateServer`, `AlterServer | Owner | Rename`, `DropServer` under `SERVER`, `ALTER_SERVER`, `DROP_SERVER`). `HANDLER h | NO HANDLER` and `VALIDATOR v | NO VALIDATOR` are read in either order, each pair once, and written handler first; `ALTER` needs at least one clause, `OPTIONS`, `OWNER TO` or `RENAME TO`, and `ALTER SERVER` one of `VERSION`, `OPTIONS`, `OWNER TO` or `RENAME TO`. `VERSION NULL` is kept (`versionNull`) and clears the version. `DROP` takes a name list; `RESTRICT` is read and not kept. The option lists are `codecs/options.ts`, the one copy that user mappings and foreign tables reuse: a create list is `OPTIONS (name 'value', …)` (`CreateOption`), an alter list `OPTIONS ([ADD | SET | DROP] name ['value'], …)` (`AlterOption`; `DROP` has no value, a bare `name 'value'` is read as and written `ADD`; `add`, `set` and `drop` are actions only before a name, so `set 'x'` is an option named `set`). Names are `ColLabel`.
+
+**Model** (`model/foreign-data.ts`; core `foreignData`, wrappers then servers, each by name). Wrapper: `postgresql:handler` and `postgresql:validator` as `{ name, schema }` when set, `postgresql:owner`. Server: `postgresql:wrapper` as `{ name }`, `postgresql:type` and `postgresql:version` when written, `postgresql:owner`. The core `options` are in written order (absent when empty); `SET` keeps an option's place, `DROP` then `ADD` moves it last. The wrappers of catalog extensions (`ExtensionEntry.foreignDataWrappers`) are not in the model. `fromDatabaseSchema` writes wrappers after the functions they name (after the late functions when one of them is late), then servers, each with its `OWNER TO` (`foreignDataStatements`); `sameModel` compares them; `canonicalDatabaseSchema` keeps them with their owners.
+
+**Replay** (`createWrapper`, `alterWrapper`, `dropWrappers`, `createForeignServer`, `alterForeignServer`, `dropServers` in `database.ts`; checked in `tests/native/foreign-data.ts`, PostgreSQL 18.7, the order of `foreigncmds.c`). `CREATE FOREIGN DATA WRAPPER`: the name (`DuplicateForeignDataWrapper` 42710), the handler (`resolveLanguageFunction` with `fdw_handler` and no argument: `UndeclaredFunction` 42883 `function h() does not exist`, `IncompatibleChange` 42809 `function h must return type fdw_handler`), the validator (`(text[], oid)`, any result), the options. `CREATE SERVER`: the name (`DuplicateServer`; under `IF NOT EXISTS` an existing server is skipped, `IgnoredIfNotExists` when the new one differs, nothing when it is the same), then the wrapper (`serverWrapper`: declared, a declared catalog extension's, recorded as written while an extension the catalog does not list is declared (Decision 15.2 (b)), else `UndeclaredForeignDataWrapper` 42704), the options. Options (`applyOptions`, `transformGenericOptions`): a name twice in a create list and `ADD` of a present name are `IncompatibleChange` 42710 `option "a" provided more than once`; `SET` and `DROP` of a missing name are `IncompatibleChange` 42704 `option "a" not found`; the actions apply in order. `ALTER`: the object (`UndeclaredForeignDataWrapper | UndeclaredServer`), the functions, the options. `RENAME TO` is a duplicate when the new name exists, the servers of a renamed wrapper follow. `DROP` takes a name list, all or none; a missing name is `Undeclared…` (none under `IF EXISTS`); a wrapper with servers is `DependentObject` 2BP01 `server s depends on foreign-data wrapper w`, `CASCADE` drops them (`removeWrapper`, `removeServer`: the hooks for user mappings and foreign tables).
+
+**External publications, wrappers and servers** (PGC-11-3, ADR 0073 Decision 17.2; `DeclareExternalPublication`, `DeclareExternalForeignDataWrapper` and `DeclareExternalServer` in `codecs/declare-external.ts`, dispatched by `DECLARE_PUBLICATION`, `DECLARE_FOREIGN` and `DECLARE_SERVER`; `DECLARE EXTERNAL FOREIGN TABLE` keeps `… is not supported yet`). The AST is `{ _tag, name }`. Replay (`declareExternalPublication`, `declareExternalForeignData`, `refuseExternal` in `database.ts`): the replay's `externalPublications` and `externalForeignData` lists, seeded like the other externals (`model/seeded-externals.ts`: a managed object of the name hides the seeded one, a declaration of the document shadows it) and written to `externals.publications` and `externals.foreignData`. A declaration of a name that a managed object or a catalog extension's wrapper already provides is `Duplicate<Kind>` with PostgreSQL's message and is not recorded, so `validateDatabase` never sees both; a `CREATE` of a declared name gets the same, and `CREATE SERVER IF NOT EXISTS` of one is `IgnoredIfNotExists` (nothing of the external is known, so it cannot be the same). Two declarations of one name stay in the lists for `DuplicateExternal`. `wrapperSource` has the source `external`, so `CREATE SERVER … FOREIGN DATA WRAPPER`, and `serverKnown` for `CREATE FOREIGN TABLE`, the user mappings and `IMPORT FOREIGN SCHEMA`, resolve to them; each reports the use (`uses.foreignData`). Every other statement is refused with the `Undeclared<Kind>` code and `<verb>: <kind> "<name>" is external, which another tool owns` (`ALTER`, `DROP` also under `IF EXISTS`, every `ALTER PUBLICATION` form but the table ones (PGC-11-4), a rename onto the name is a duplicate); `COMMENT ON` and `SECURITY LABEL ON` give `ExternalObjectComment` (`model/comments.ts`, which `ALTER EXTENSION … ADD | DROP` reads, `model/extension-members.ts`). `externalStatements` writes wrappers, then servers, then publications, each by name, after the other externals. Native: `valid-external/external-foreign-data` (setup creates the wrapper, server and publication; not run in the sandbox of PGC-11-3, which cannot start the embedded server).
+
+Decision 14.4: a wrapper of a declared catalog extension (`file_fdw`, `postgres_fdw`) is not an object of a schema file. `CREATE FOREIGN DATA WRAPPER` of its name is a duplicate; `ALTER` is `UndeclaredForeignDataWrapper` `… is provided by extension file_fdw, which no schema file declares`; `DROP` is `DependentObject` `cannot drop foreign-data wrapper file_fdw because extension file_fdw requires it`, also under `IF EXISTS` and `CASCADE`. A server on such a wrapper makes `DROP EXTENSION` `DependentObject` (`server s depends on foreign-data wrapper file_fdw`) and `CASCADE` drops it (`extensionServers`).
+
+Dependencies. `functionDependents` has the kind `foreign-data wrapper` (the overload without arguments for the handler, `(text[], oid)` for the validator; `isWrapperFunction`): `DROP FUNCTION` is `DependentObject` (`foreign-data wrapper w depends on function …`), `CASCADE` drops the wrapper and its servers; `ALTER FUNCTION … RENAME | SET SCHEMA` follow. `sameTypes` reads `text[]` for a declared array, an extension signature and the catalog's `_text`. `schemaDependencies` has the kinds `foreignDataWrapper` and `server`, declared by `CREATE` and `RENAME TO`, a server needing its wrapper. Script diagnostics treat `UndeclaredForeignDataWrapper | UndeclaredServer` as external when another document declares the name. `extract` puts a wrapper after its functions and a server with its wrapper. No effect in the data-flow model yet: these objects hold no rows (foreign tables are PGC-07).
+
+**User mappings** (PGC-06-3; `CreateUserMapping`, `AlterUserMapping`, `DropUserMapping` under the keys `USER`, `ALTER_USER`, `DROP_USER`). `FOR` takes a role name or `USER`, `CURRENT_ROLE`, `CURRENT_USER`, `SESSION_USER` or `PUBLIC`, kept as words in the AST (the name `public` reads as `PUBLIC`, as in PostgreSQL); `ALTER` needs `OPTIONS`; `DROP` has no `CASCADE`. Model: core `foreignData` entries of kind `userMapping`, after the servers, with `role`, `server`, `options` and an empty `definition`. `role` is `PUBLIC`, `CURRENT_USER` for the four words (after a `SET ROLE`, the named role), or the name as written, so a mapping for a named role that is the migration role is not seen as a duplicate (Decision 8.3, a known limit); the named role is checked since PGP-02-3 (`UndeclaredRole`), as is the role of `OWNER TO`. Replay (`createUserMapping`, `alterUserMapping`, `dropUserMapping`): the server first (`UndeclaredServer` 42704; `DROP … IF EXISTS` is then silent), `DuplicateUserMapping` 42710 `user mapping for "r" already exists for server "s"` (the message says `public` for `PUBLIC`, `CURRENT_USER` for the words), `IgnoredIfNotExists` when `IF NOT EXISTS` meets a different mapping, `UndeclaredUserMapping` 42704 `user mapping for "r" does not exist for server "s"` for `ALTER` and `DROP` (silent under `IF EXISTS`), and the option rules above. `DROP SERVER` is `DependentObject` 2BP01 `user mapping for public on server s depends on server s` while mappings exist, `CASCADE` (and `DROP FOREIGN DATA WRAPPER … CASCADE`, `DROP EXTENSION … CASCADE`) drops them through `removeServer`; `ALTER SERVER … RENAME TO` moves them to the new name. `fromDatabaseSchema` writes each mapping after its server (late with it). `schemaDependencies` has the kind `userMapping` (a mapping needs its server; `ALTER` needs the mapping); script diagnostics treat `UndeclaredUserMapping` as external when another document declares it, and `UndeclaredServer` of a mapping by its server. Passwords in options are part of the SQL, as PostgreSQL stores them. Native tests compare `pg_user_mappings` rows and the messages above on PostgreSQL 18.7.
+
+**Known limits.** (1) The wrapper's validator, which PostgreSQL runs on the options of a wrapper, server, user mapping or foreign table, is C code that replay does not run: `OPTIONS (host 'h')` on a wrapper with `postgresql_fdw_validator`, or an option `file_fdw` rejects, is accepted (shown in the native test). (2) A declared wrapper that names a function of a catalog extension does not make `DROP EXTENSION` refuse. (3) `OWNER TO` stores the role as written; the named role is checked since PGP-02-3. (4) A wrapper of an extension cannot be altered or dropped (Decision 14.4). (5) `ALTER FOREIGN DATA WRAPPER … VALIDATOR` does not warn that the options of dependent objects may become invalid.
+
+**Breaking changes.** `CREATE | ALTER | DROP FOREIGN DATA WRAPPER | SERVER | USER MAPPING` parse and replay (they were `Expected …` parse errors); `Statement` gains their nodes; `FunctionDependentKind` gains `foreign-data wrapper` and `FunctionDependent` gains `foreignData`; `Structure` gains `foreignData`; `sameTypes` compares array types by their written text; `ReplayCopy` gains `foreignData`.
+
+**Generate and driver** (PGC-06-4; `migration/foreign-data.ts`, `foreignDataOperations`; operations `CreateForeignData`, `AlterForeignData`, `DropForeignData` of `plan.ts`; fixtures `foreign-data-{create,alter,drop}`; `tests/foreign-data-migrations.test.ts`; driver `tests/foreign-data.native.test.ts`). Creates follow the functions (a wrapper whose handler or validator reads a relation is written with the late creates, with its servers and mappings), then wrapper, server, mapping in model order; drops are the reverse (mappings, servers, wrappers) and come before the functions the wrapper names. In place: `ALTER FOREIGN DATA WRAPPER` for `HANDLER`/`NO HANDLER`, `VALIDATOR`/`NO VALIDATOR`, `OPTIONS` and `OWNER TO`; `ALTER SERVER` for `VERSION` (`VERSION NULL` when removed), `OPTIONS` and `OWNER TO`; `ALTER USER MAPPING … OPTIONS`. Options are written as `DROP`, then `SET`, then `ADD`, from the names of the two lists (their order is not semantic). A removed owner is `CURRENT_USER`. A server's `TYPE` or wrapper and a mapping's role (a mapping is keyed by role and server) are another object: a drop and a create, and a server that is dropped takes the user mappings on it down and gets those of the after model back. A kept wrapper whose handler or validator the migration recreates is `UnsupportedFunction` (`… change them in separate migrations`). Never `IF EXISTS` or `CASCADE`. `CreateForeignData` of a wrapper or server is a created comment slot (`COMMENT ON` them is PGC-09); `canonicalDatabaseSchema` keeps `foreignData` with its owners; `extract` (already) writes wrappers after their functions, servers and mappings after them. Driver: see `libs/postgresql-driver/DEVELOPMENT.md`. Models without foreign data give the same output as before.
+
+Tests: `tests/foreign-data.test.ts`, `tests/foreign-data-migrations.test.ts` and `tests/native/foreign-data.ts`.
+
+## Foreign tables (ADR 0073 Decisions 9, 10; PGC-07-1 to PGC-07-4)
+
+`CREATE`, `ALTER` and `DROP FOREIGN TABLE`, and `IMPORT FOREIGN SCHEMA`, then `diff` and `generate` ("Generate and driver").
+
+**Parse** (`codecs/create-foreign-table.ts`, `codecs/import-foreign-schema.ts`; tags `CreateForeignTable | DropForeignTable`, `ImportForeignSchema`). `FOREIGN` and `DROP_FOREIGN` are one codec each (`eitherRule` in `codecs/schema.ts`) for the table and the wrapper; `IMPORT` is a leading key. The elements are those of `CREATE TABLE` (`tableElementRule`, `typedElementRule`), so keys, `EXCLUDE` and `LIKE` parse; the column codec `columnDefinitionRule({ foreign: true })` takes `OPTIONS (…)` between `COMPRESSION` and `COLLATE` (`ColumnDefinition.options`; `CREATE TABLE` refuses them). After the elements come `INHERITS`, then `SERVER s [OPTIONS (…)]`; `PARTITION OF parent [(…)] bound SERVER …` has no `INHERITS`; `PARTITION BY` is a parse error. `DROP FOREIGN TABLE` has the lists and `CASCADE` of `DROP TABLE`.
+
+**Model.** A foreign table is a `tables` entry with `postgresql:server` `{ name }` (`serverOf`, `isForeignTable` in `model/foreign-tables.ts`) and `postgresql:options`, an ordered `{ name, value }` list, absent when empty. The `OPTIONS` of a column are a leading column entry `FdwOptions` `{ options }` after `Compression` (`fdwOptionsKind`), as `Collate` is stored. `NOT NULL` and `CHECK` are recorded as on a table. `tableStatements` writes a foreign table with `foreignTableSyntax` (after its server, with the tables; a partition with column `OPTIONS` is refused, as `CREATE` cannot say them), `tableSyntax` refuses one (`generate` calls `foreignTableSyntax`). `schemaDependencies`: a foreign table needs its server; `extract` places it with the tables.
+
+**Replay** (`createForeignTable` calls `createTable(…, foreign)` in `database.ts`; checked in `tests/native/foreign-tables.ts`, PostgreSQL 18.7). After `IF NOT EXISTS` skips an existing relation: primary, unique and foreign keys and `EXCLUDE`, column or table, are `IncompatibleChange` (0A000) `primary key constraints are not supported on foreign tables`; a duplicate option in a column or table list is 42710; the server is `UndeclaredServer` 42704; the name is `RelationNameCollision` (`IgnoredIfNotExists` under `IF NOT EXISTS` over a different table; the task text names `DuplicateTable`, the code `CREATE TABLE` uses is kept). The indexes a `LIKE` copies are left out (PostgreSQL accepts `INCLUDING INDEXES` and builds none). A foreign partition gets no index clone and no key clone (`ensureIndex`, `cloneKeys`). Refused (`WrongObjectKind` 42809): `CREATE INDEX` on a foreign table (`cannot create index on relation "ft"`, with the detail); a foreign partition of a table with unique indexes or keys (`foreignPartitionRefusal`), a parent with a foreign key (`foreign key constraints are not supported on foreign tables`); `ALTER TABLE … ATTACH PARTITION` of a foreign table to a parent with a unique index or key (`foreignAttachIndexRefusal`, `cannot attach foreign table "ft" as partition of partitioned table "p". Partitioned table "p" contains unique indexes.`, checked before the triggers are cloned) or a foreign key (`foreignAttachKeyRefusal`, the same foreign key message, checked before the indexes are inherited); a unique index or key on a partitioned table with a foreign partition (`uniqueOnForeignPartitionRefusal`, also `ALTER TABLE … ADD PRIMARY KEY | UNIQUE`). `DROP TABLE`, `DROP VIEW` and the like on a foreign table are `WrongObjectKind` `"ft" is not a table. Use DROP FOREIGN TABLE to remove a foreign table.`, and `DROP FOREIGN TABLE` on another relation `"t" is not a foreign table. Use DROP TABLE to remove a table.`, also under `IF EXISTS`; otherwise `DROP FOREIGN TABLE` is `dropTables` (messages say `foreign table` through `tableWord`). `DROP SERVER` is `DependentObject` `foreign table ft depends on server s` (a server with a user mapping and a foreign table reports the mapping first; PostgreSQL lists them in creation order), `CASCADE` and `DROP FOREIGN DATA WRAPPER … CASCADE` drop the tables and their dependents (`removeServer`); `ALTER SERVER … RENAME` rewrites `postgresql:server`.
+
+**`IMPORT FOREIGN SCHEMA`** (`importForeignSchema`): the server (`UndeclaredServer`), the local schema (`UndeclaredNamespace`), then `OpaqueStatement` with the message "write `CREATE FOREIGN TABLE` for each table instead" (Decision 10.1). Its 3 forms (6 probes) are blocked by setup (Decision 10.3);`tests/foreign-tables.test.ts` covers every form.
+
+**`ALTER FOREIGN TABLE`** (PGC-07-2; `codecs/alter-foreign-table.ts`, checked in `tests/native/foreign-tables.ts`). It is the `AlterTable` node with `foreign: true`, read by `alterTableRule` with its own column definition (a column may carry `OPTIONS`); `ALTER_TABLE` writes both (`anyAlterTableRule`) and `ALTER_FOREIGN` reads the table before the wrapper. As in PostgreSQL's grammar it takes every `alter_table_cmd` but `ATTACH` and `DETACH PARTITION` and `RENAME CONSTRAINT` (parse errors); a rename and `SET SCHEMA` stay alone in their statement. The new actions are table `OPTIONS` (`SetOptions`) and `ALTER [COLUMN] c OPTIONS` (`AlterColumnOptions`), in the last pass; `ALTER TABLE` reads them too. Replay (`refusedAsForeign`, `alterOptions` in `database.ts`; `foreignActionRefusal` in `model/foreign-tables.ts`), checked before anything applies, in written order, for `ALTER FOREIGN TABLE` and `ALTER TABLE` alike:
+
+- `ALTER FOREIGN TABLE` on a table, view or sequence is `WrongObjectKind` 42809 `"t" is not a foreign table`, also with `IF EXISTS`; `OPTIONS` of `ALTER TABLE` on a table is 42809 `ALTER action OPTIONS | ALTER COLUMN ... OPTIONS cannot be performed on relation "t". This operation is not supported for tables | partitioned tables.`
+- On a foreign table: keys and `EXCLUDE` (`ADD`, column definition, `USING INDEX`) are `IncompatibleChange` 0A000; `TYPE … USING` is 42809 `"ft" is not a table`; `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `SET LOGGED | UNLOGGED`, `CLUSTER ON`, `SET WITHOUT CLUSTER`, `REPLICA IDENTITY`, the four row-security forms, `SET ACCESS METHOD`, `SET COMPRESSION`, the four rule forms, `ALTER CONSTRAINT`, `OF`, `NOT OF`, `ATTACH` and `DETACH PARTITION` are 42809 `ALTER action <word> cannot be performed on relation "ft". This operation is not supported for foreign tables.` The other actions are those of a table (ADR 0056), and a retype converts no local data.
+- `OPTIONS` apply with `applyOptions` one element at a time, the actions of a statement in order: `ADD` of a present option is 42710, `SET` and `DROP` of a missing one 42704 (`IncompatibleChange`); an unknown column is `UndeclaredColumn`. An empty list leaves the property absent.
+- `OWNER TO` is replayed as for a table (the named role is checked since PGP-02-3; the probes are modelled).
+
+**Known limits.** `ALTER TABLE … ADD COLUMN … OPTIONS` is not read (`ALTER FOREIGN TABLE` reads it); a foreign table whose server is written with the late functions is placed with the tables, before it.
+
+**Data flow** (PGC-07-3; `model/data-flow.ts`, tests in `tests/data-flow.test.ts`). A read of a foreign table, directly or through a view, CTE, join or subquery, has `opaque` rows and `Opaque` values over the declared columns, with or without `ONLY` and after any earlier write: `descendsIn` and `fromSources` treat it as a derived source, and its `NOT NULL` and `CHECK` are never used. A write is a flow with the foreign table (or the foreign partition, one flow per leaf as ADR 0056 Decision 5.4) as target, `mayAbort: true` and no side write but its local triggers (`sideWrites`, `TriggersFire`). Dropping a foreign table, with `DROP SERVER | FOREIGN DATA WRAPPER | SCHEMA … CASCADE` or its partitioned parent, gives no `TableDropped`; a dropped, added, retyped or recomputed column gives no `ColumnDropped`, `ColumnAdded`, `ColumnConverted` or `ColumnRecomputed`; renames stay. `TypeChangeSupport.holdsNoData` (`isForeignTable`) makes `prepareMigrationDecisions` ask no drop-table (without rename candidates), drop-column or type-change question for a foreign table. A local table that becomes foreign is the exception (Decision 9.6): core's `splitDataLoss` turns that `TableChanged` into a removed and an added table in every decision diff, so it asks `Drop table … and its data?` with no candidates (a removed and an added table are rename candidates only when `holdsNoData` agrees on both), `drop_if_empty` writes the drop guard and `migrate` the rename-aside. The down of a foreign → local change guards the drop of the local table (`planDownMigration`), and down's decisions pre-fill `drop_if_empty` for it; the down of local → foreign answered `drop` is unavailable (`The up migration removed table t.`). `CREATE FOREIGN TABLE` gives no `TableCreated`.
+
+**Generate and driver** (PGC-07-4; `migration/foreign-tables.ts`, `lower.ts`; fixtures `foreign-tables-{create,alter,drop,drop-child,server-change}`; `tests/foreign-table-migrations.test.ts`; driver `tests/foreign-tables.native.test.ts`). A new foreign table is the operation `CreateForeignTable` (`CREATE FOREIGN TABLE`: columns with their `OPTIONS`, `NOT NULL` and `CHECK`, `INHERITS` or `PARTITION OF … FOR VALUES`, `SERVER`, `OPTIONS`), written with the tables, after the servers (a phased plan does not relax its columns: it holds no rows to fill). Dropped foreign tables are one `DropTables` with `foreign: true` (`DROP FOREIGN TABLE`) before the servers, mappings and wrappers go; a local child of a dropped foreign table (`INHERITS`) is first detached from it with `ALTER TABLE … NO INHERIT` (PostgreSQL refuses the drop with 2BP01; fixture `foreign-tables-drop-child`), one per dropped parent; they give no `TableDataLoss` or `ColumnDataLoss` warning and no drop guard (a foreign table cannot be locked). In place, every `AlterTable` operation on a foreign table carries `foreign: true` and is written `ALTER FOREIGN TABLE` (a final pass over the plan keyed by the foreign tables of the after model and the surviving ones of the before model): added and dropped columns, a retype (no `USING`, no type-change guard and no `UnresolvedTypeChange`: nothing to convert), constraints, the owner, table `OPTIONS` and `ALTER COLUMN … OPTIONS` (`SetOptions`, `AlterColumnOptions`; `alterOptionList` writes `DROP`, then `SET`, then `ADD` from the names of the two lists, as for wrappers: the order of the options is not state, so `canonicalDatabaseSchema` and the driver sort `postgresql:options` and `FdwOptions` by name). A server change, and a change between a table and a foreign table, is a drop and a create of the table (`withRecreatedForeignTables` turns the `AlterTable` or `RenameTable` procedure into `DropTable` and `CreateTable` before lowering): it asks no question and gives no loss warning for the foreign side, and the dependents the plan already rebuilds for a dropped table that the after model holds (views, triggers, rules, policies, statistics, comments) are rebuilt; a table that becomes foreign keeps the `TableDataLoss` warning, as its local rows go, and, with the decisions of Decision 9.6, its drop guard (the local table is locked and checked before the `DROP TABLE`). A rename of a foreign table has no candidate pair (`holdsNoData`): it is a drop and a create. Never `IF EXISTS` or `CASCADE`. Replay fix of this task: an inheritance child no longer takes the column `OPTIONS` of its parent (PostgreSQL copies none, checked on 18.7). Codegen: `tests/semantic-schema.test.ts` shows that a foreign table resolves to the same semantic schema as a table with its columns, the only input of the TypeScript mapper and the Zod generator (generator-zod cannot import this package), and `tests/schema.test.ts` of `generator-query` shows the same graph schema and module; no generator filters on table options. Known limits: children or partitions of a recreated foreign table are not rebuilt (PostgreSQL refuses the drop). Models without foreign tables give the same output as before.
+
+**Breaking changes.** `Statement` gains `CreateForeignTable`, `DropForeignTable` and `ImportForeignSchema`; `ColumnDefinition` gains `options`; table options gain `postgresql:server` and `postgresql:options`, column entries `FdwOptions`; `FOREIGN` and `DROP_FOREIGN` take two statements; `AlterTable` gains `foreign` and the actions `SetOptions` and `AlterColumnOptions`, `ALTER_FOREIGN` reads `ALTER FOREIGN TABLE` and `ALTER FOREIGN DATA WRAPPER`. `MigrationOperation` gains `CreateForeignTable`, `DropTables` and `AlterTable` gain `foreign`; `AlterTableAction` gains `SetOptions` and `AlterColumnOptions`; `canonicalTableOptions` sorts `postgresql:options` by name.
+
+Tests: `tests/foreign-tables.test.ts`, `tests/foreign-table-migrations.test.ts` and `tests/native/foreign-tables.ts`.
+
+## Publications (ADR 0073 Decision 11; PGC-08-3, PGC-08-4)
+
+`CREATE`, `ALTER` and `DROP PUBLICATION`, replayed against the structure, and the data statements they refuse (Decision 11.4, below). `diff` and `generate` are PGC-08-6 (below, "Generate and driver").
+
+**Parse** (`codecs/publication.ts`; tags `CreatePublication`, `AlterPublicationObjects | AlterPublicationParameters | AlterPublicationOwner | AlterPublicationRename`, `DropPublication`; keys `PUBLICATION`, `ALTER_PUBLICATION`, `DROP_PUBLICATION`). An object is `PublicationTable { schema?, table, only?, columns?, where? }` or `PublicationSchema { schema | current }`; a bare name after a table (a schema) continues the list, as in PostgreSQL's grammar, and `*` is read and not kept. `WITH`/`SET` parameters are typed (`publish` as the deduplicated actions in PostgreSQL's order, `viaRoot`, `generatedColumns`); an unknown or repeated one, a bad value and `DROP TABLE t (cols)` or `… WHERE` are 42601 parse errors with PostgreSQL's messages (`publicationMessages`).
+
+**Model** (`model/publications.ts`). `publications` entries with `postgresql:allTables`, `postgresql:tables` (`{ schema, name, columns?, where? }`: the members of `pg_publication_rel`, sorted; `columns` in table order, as `prattrs` stores them; `where` the resolved filter), `postgresql:schemas`, `postgresql:publish` (when not all four), `postgresql:viaRoot`, `postgresql:generatedColumns` (`stored`) and `postgresql:owner`; defaults absent. `FOR TABLE par` records `par` and its inheritance descendants (each its own member, with the same list and filter); `ONLY` does not; a partitioned table is one member.
+
+**Replay** (`createPublication`, `alterPublication`, `dropPublication` in `database.ts`; `changeObjects` applies `ADD | SET | DROP` and holds the checks that need only the publication; checked in `tests/native/publications.ts`, PostgreSQL 18.7). Tables and schemas must exist (`UndeclaredTable`, `UndeclaredNamespace`, `CURRENT_SCHEMA` is `public`). Everything else is `IncompatibleChange` with the engine's message and detail: a view, materialized view, sequence, foreign, unlogged or temporary table (also an inheritance descendant) or system schema `cannot add relation "x" to publication`; a table named twice is one member, refused (42710) only when either occurrence has a filter or list, `ADD` of a member is 42710, `DROP` of a non-member 42704, a table or schema change on `FOR ALL TABLES` 55000; a missing column is `UndeclaredColumn`, a repeated or system or virtual generated one is refused (42710, 42P10, a stored generated column is accepted); a column list with `TABLES IN SCHEMA` (either order, `ADD` of a schema to a list too) and a list or filter on a partitioned table without `publish_via_partition_root` (also `SET (publish_via_partition_root = false)`) are 22023. `SET` replaces tables and schemas together. The row filter is resolved by the policy path (`policyExpression`), typed by the one helper (`argument of PUBLICATION WHERE must be type boolean, not type …`, 42804) and checked by `filterProblem` (0A000): a subquery, a system column, a column of a user-defined type, a user-defined function, or a built-in with no immutable overload of that name and arity.
+
+**Dependencies** (`model/alterations.ts`, `model/namespace-changes.ts`). `DROP COLUMN` of a column a list or filter uses is `DependentObject` `publication of table t in publication p depends on column c`; `CASCADE` removes the table from that publication only. `ALTER COLUMN … TYPE` of such a column (list or filter) is `IncompatibleChange` 0A000. A renamed column follows in the list and the filter, a renamed or moved table in the member (`carryPublications`), a renamed schema in `postgresql:schemas`; `DROP TABLE` and `DROP SCHEMA` remove the membership, without `CASCADE`. `ALTER TABLE … SET UNLOGGED` of an explicit member is 55000 (a schema or `ALL TABLES` member is not refused). Comments (`COMMENT ON PUBLICATION`) attach to the publication.
+
+**Write-back.** `publicationStatements` writes `CREATE PUBLICATION` per publication after the tables and views (`ONLY` only where the member table has descendants in the model), then `ALTER PUBLICATION … OWNER TO`; `canonical.ts` keeps publications with their owners; `sameModel` compares them; `schemaDependencies` needs the tables and schemas named; `declaredNames` gives `UndeclaredPublication` its cross-document exemption; `extract` places publications with the late functions.
+
+**Data statements** (PGC-08-4; `replicaWriteRefusal` in `model/publications.ts`, `replicaIdentityColumns` in `model/index-properties.ts`, `replicaWritesOf` in `model/rule-rewrite.ts`). `resolveDataStatement` lists the updates and deletes a statement runs (`replicaWrites`: `UPDATE`, `DELETE`, a `MERGE` action of either kind, `INSERT … ON CONFLICT DO UPDATE` as an update, data-modifying CTEs first; written leaves, a partitioned table holds no row; the base table of a view). `data()` in `database.ts` takes them after the rules (the queries a rule rewrites the statement into replace its own) and after the bodies of the declared functions it calls, where replay holds them (`BEGIN ATOMIC`, recursively), and refuses the first that PostgreSQL's `CheckCmdReplicaIdentity` refuses: `IncompatibleChange` with the engine's message (`cannot update table "t" because it does not have a replica identity and publishes updates`, `cannot delete from table …`, plus its hint) for 55000, or `cannot update table "t". Column used in the publication WHERE expression …` / `Column list used by the publication does not cover the replica identity.` for 42P10. Run even for `WHERE false`; not run for `INSERT`, `ON CONFLICT DO NOTHING`, `MERGE` with only `INSERT`, `TRUNCATE`, `SELECT … FOR UPDATE`. A table is covered by the publications that name it, its schema, `FOR ALL TABLES` (logged tables only) and the same for its partition ancestors, whatever `publish_via_partition_root`; the actions are those of any covering publication, a filter or column list is checked per publication that publishes the action, and with `publish_via_partition_root` it is the one of the topmost published ancestor. The replica identity is the `postgresql:replicaIdentity` index, `FULL` (every column; a column list is then always refused), or the primary key when `DEFAULT` and immediate; none for `NOTHING`. All checked natively (`tests/native/publications.ts`). The flows need no change: a refused statement fails the replay and drops them.
+
+**Known limits.** A call whose written tables are unknown (a function whose body is not analysed, a trigger) keeps `mayAbort` and is not refused; a function call that runs no row is refused all the same; the unpublished generated columns of the replica identity (`publish_generated_columns`) are not checked. A filter's casts are not checked for the I/O conversions PostgreSQL refuses (`a::text`); a built-in operator that is not immutable (`timestamp < timestamptz`) is accepted; `ALTER TABLE … SET UNLOGGED`, a detach or an attach is not checked against the publications of the partitioned parent; the named role of `OWNER TO` is checked since PGP-02-3.
+
+**Members of external publications** (PGC-11-4, ADR 0073 Decision 17.3). `alterExternalPublication` in `database.ts` replays `ALTER PUBLICATION <external> ADD | DROP | SET TABLE` with `publicationObjects` and `changeObjects` on a state that holds only the members (`externalPublicationMembers`, a map of name to `{ definition }` in the managed layout, `viaRoot` false: a partitioned member with a column list or filter is refused as `publish_via_partition_root = false` refuses it). `TABLES IN SCHEMA` forms, alone or mixed, are `UndeclaredPublication` with `…; only its TABLE members among managed tables are managed`; the other forms stay refused as external. The map is in `Structure.externalPublicationMembers` and in the replay copy, so `dropPublicationMembers`, `carryPublications`, `publicationsUsingColumn`, `dropMemberFrom` and `renamePublicationSchema` (`model/alterations.ts`, `namespace-changes.ts`) act on it as on `publications`: drops, renames, `SET SCHEMA` and `CASCADE`. `externalMembersOf` builds the model's `publicationMembers` (`definition` has `postgresql:columns` and `postgresql:where`, `externalMemberDefinition`). `replicaWriteRefusal` checks the members as a publication that publishes every action, under `viaRoot` false and true, and refuses when either does, with the managed messages (views, rules, CTEs and function bodies go through the same call). `uses.publication` reports the publication. Write-back: `publicationMemberStatements` writes one `ALTER PUBLICATION p ADD TABLE …` per member after the publications (`ONLY` where the table has descendants); `canonical.ts` keeps `publicationMembers` with sorted column lists and the filter reduced to its presence. Native: `tests/native/publications.ts` ("the members of an external publication", against a publication a setup script creates); unit: `tests/external-publication-members.test.ts`.
+
+**Generate: members of external publications** (PGC-11-5). `publicationOperations` (`migration/publications.ts`) reads `publicationMembers` of the before and after models next to the managed publications and shares `memberChanges` with them: a removed member of a kept table is `ALTER PUBLICATION p DROP TABLE`, an added one `ALTER PUBLICATION p ADD TABLE` (`ONLY`, column list and filter as a managed member), a changed one a drop then an add, in the same phase as the managed members (after the tables and columns). A member whose column list or filter uses a column the migration drops or retypes is detached first (`detaches`, before the column changes) and added again. A member of a dropped table has no statement, one of a recreated table is added again after it, a renamed table keeps its member. The publication is never created, dropped, set, owned or renamed. The procedures `CreatePublicationMember`, `DropPublicationMember` and `AlterPublicationMember` are not lowered one by one: the models carry the same facts, with renames and recreates applied, and a down is the same lowering with the models swapped. `ONLY` is read from the declared tables (`afterModel`), since the lowered `after` has no inheritance (which also fixes `ONLY` of managed members). Native pair fixtures with a `setup.sql` (run before `before.sql`, `DECLARE` lines not run): `publication-members-create | alter | drop | swap` (`swap`: a listed column dropped, a table dropped, a table created and added; it has no down since removals have none); unit: `tests/external-publication-migrations.test.ts`. No single migration drops and creates the same table without a fill, so the recreate is tested on `publicationOperations` directly.
+
+**Breaking changes.** `Statement` gains `CreatePublication`, `AlterPublicationObjects`, `AlterPublicationOwner`, `AlterPublicationParameters`, `AlterPublicationRename` and `DropPublication`; `DatabaseSchema.publications` is written and read by this dialect; `COMMENT ON PUBLICATION` is modelled.
+
+**Generate and driver** (PGC-08-6; `migration/publications.ts`, hooked into `lower.ts` after the policies and statistics; operations `CreatePublication`, `AlterPublication`, `DropPublication` in `plan.ts` and `encode.ts`). Creates are written after the tables and the columns they list (phase 12a, with the comment slot of the publication); drops go with the policies, before the tables. A publication whose `FOR ALL TABLES` flips, or whose name changes, is dropped and created. Otherwise the members of the before model are first reduced to what the engine still holds: a member whose table the migration drops is gone (so a table dropped and created again is added back), and a member whose column list or row filter uses a column the migration drops, rewrites or retypes is dropped from the publication before the change (`ALTER PUBLICATION p DROP TABLE t`, never `CASCADE`) and added again after it; renames of tables and columns are applied to the members first. The rest is a difference: `DROP` (members and schemas that left or changed), then `ADD` (members and schemas that came or changed, with column lists and filters), `SET (…)` for the parameters that differ (a parameter back at its default is written with its default value), and `OWNER TO` (`CURRENT_USER` when the owner left the model). `SET (publish_via_partition_root = true)` goes before the member changes, the other parameters after. `ONLY` is written where the table has descendants in the model, as `publicationStatements` does. `canonicalDatabaseSchema` keeps a column list sorted and reduces a row filter to its presence (the catalog deparses filters in its own spelling, as for a check constraint); the owner is kept. The driver (`libs/postgresql-driver/DEVELOPMENT.md`) reads `pg_publication`, `pg_publication_rel` and `pg_publication_namespace`, fingerprints them and allows the three statements and `COMMENT ON PUBLICATION`; `extract` restores each row filter from `pg_get_expr` (`definitions.publications`) and puts the comment of a publication with its statements. Known limits: a publication's `TABLES IN SCHEMA` is not followed by a schema rename of the same migration, and a column that a tail re-creation rebuilds is listed again with the other publication writes, before the tail drops.
+
+Tests: `tests/publications.test.ts` and `tests/native/publications.ts`; `tests/publication-migrations.test.ts` and the `publications-create | alter | drop | recreate` fixtures (`catalogSnapshot` reads `pg_publication`, `pg_publication_rel` and `pg_publication_namespace`); the driver: `libs/postgresql-driver/tests/publications.native.test.ts`.
+
+## Subscriptions (ADR 0073 Decision 12; PGC-08-5)
+
+`CREATE`, `ALTER` and `DROP SUBSCRIPTION`, replayed against the structure; subscriptions move from the environment to the structural class (amends ADR 0053 Decision 2). `diff`, `generate` and the driver follow ("Generate and driver", below).
+
+**Parse** (`codecs/subscription.ts`; tags `CreateSubscription`, `AlterSubscription{Connection,Publications,Refresh,State,Parameters,Skip,Owner,Rename}`, `DropSubscription`; keys `SUBSCRIPTION`, `ALTER_SUBSCRIPTION`, `DROP_SUBSCRIPTION`). The connection string and the publication names are kept as written. The parameters are a closed set per form, read as `parse_subscription_options` does: `CREATE` takes the fourteen of Decision 12.1, `SET (…)` ten of them (`slot_name`, `binary`, `streaming`, `synchronous_commit`, `two_phase`, `disable_on_error`, `password_required`, `run_as_owner`, `origin`, `failover`), `SET | ADD | DROP PUBLICATION … WITH` `refresh` and `copy_data`, `REFRESH PUBLICATION WITH` `copy_data`, `SKIP` `lsn`. A Boolean is `true`, `false`, `on`, `off` or the integers 0 and 1 (`defGetBoolean`: `'tr'`, `'1'` and `yes` are refused); a bare name is `true` (`streaming`: `on`); `slot_name`, `synchronous_commit`, `origin` and `lsn` need a value; `slot_name = NONE` and `'none'` are `null`. An unknown or repeated parameter, a bad Boolean and the combinations of `subscriptionCombination` are 42601 parse errors with the engine's messages: `connect = false` with `enabled`, `create_slot` or `copy_data` true, and `slot_name = NONE` with `enabled` or `create_slot` true (written, or implied by the defaults).
+
+**Model** (`model/subscriptions.ts`; core `subscriptions`). `definition` keys, defaults absent: `postgresql:connection`, `postgresql:publications` (in order), `postgresql:enabled` (`false`; a `CREATE` enables unless `connect = false`), `postgresql:slotName` (a name other than the subscription's own, `null` for `NONE`), `postgresql:binary`, `postgresql:streaming` (`off` or `on`: PostgreSQL 18 creates `parallel`), `postgresql:synchronousCommit` (not `off`), `postgresql:twoPhase`, `postgresql:disableOnError`, `postgresql:passwordRequired` (`false`), `postgresql:runAsOwner`, `postgresql:origin` (`none`), `postgresql:failover`, `postgresql:owner`. `connect`, `create_slot` and `copy_data` are not stored. `synchronous_commit` and `origin` hold the value the GUC reads (`false` and `'OFF'` are `off`, `'ANY'` is the default): the engine keeps the text as written, the model the value. A rename keeps the slot: the replay holds the slot name resolved, so a subscription created with the default slot has `slotName` equal to its old name once renamed.
+
+**Replay** (`createSubscription`, `alterSubscription`, `dropSubscription` in `database.ts`; checked in `tests/native/subscriptions.ts`, PostgreSQL 18.7, each statement in a rolled-back transaction block). `DuplicateSubscription` (a rename to the own name too) and `UndeclaredSubscription` (no effect under `DROP … IF EXISTS`); `COMMENT ON SUBSCRIPTION` attaches to the subscription. `IncompatibleChange` with the engine's message: `origin` and `synchronous_commit` values (22023) and a slot name that is empty, too long or has a character outside `[a-z0-9_]` (42602, 42622); a publication named twice or `ADD` of a present one (42710); `DROP` of a missing one or of all (42P17); `ENABLE` and `SET (failover)` without a slot name, `SET (failover | two_phase)` and `SET (slot_name = NONE)` on an enabled subscription, `REFRESH PUBLICATION` and the publication forms that refresh (the default) on a disabled one (55000); a `SKIP` lsn that is not `pg_lsn` input or is `0/0`. The checks read the subscription as it was before the statement, and the publication list is checked before the state, as the engine does. `REFRESH` and `SKIP` change no structure; the connection and the remote publications are not checked (Decision 16.3). No data-flow effect (Decision 12.3, a known limit).
+
+**Write-back.** `subscriptionStatements` writes `CREATE SUBSCRIPTION … WITH (connect = false, <recorded properties>)`, then `ENABLE` when the model is enabled (a model that is enabled without a slot name is refused), then `OWNER TO`; after the publications, before the event triggers. `canonical.ts` keeps subscriptions with their owners; `sameModel` compares them; `declaredNames` gives `UndeclaredSubscription` its cross-document exemption; `extract` places them with the late functions.
+
+**Generate and driver** (PGC-08-7; `migration/subscriptions.ts`, `tests/subscription-migrations.test.ts`, fixtures `subscriptions-create` and `subscriptions-alter`). Subscriptions are the last objects of the structure (after the event triggers, before the comments). A new one is `CREATE SUBSCRIPTION … WITH (connect = false, <recorded properties>)` then `ENABLE` when the model is enabled (Decision 12.4 as amended), then `OWNER TO`, and warns `SubscriptionNotConnected` (ADR 0073 Decision 14.2): the slot and the first `REFRESH PUBLICATION` happen outside the migration, and an enabled subscription's worker waits for the slot. The up replays to the model. A kept one changes in place: `DISABLE` first, `CONNECTION`, `SET PUBLICATION … WITH (refresh = false)`, `SET (…)` of the stored parameters (a parameter back to its default is set to it), a second `SET (failover, two_phase)` that the driver refuses by name, `ENABLE`, `OWNER TO` (`CURRENT_USER` when removed). A removed subscription is `DROP SUBSCRIPTION`, which the driver refuses (Decision 12.5), and a rename is a drop and a create. `canonicalDatabaseSchema` keeps subscriptions with their owners, creates are comment slots, and `extract` writes them in the last category file (`9-subscriptions`). The native fixtures use `connect = false, slot_name = NONE` so that nothing connects and the probe database can be dropped; they hold no `DROP SUBSCRIPTION` (the driver's protocol test reads every `expected.sql`), which the unit tests cover. Engine fact (18.7): `DROP SUBSCRIPTION` leaves the `COMMENT` row of the subscription in `pg_description`; generate does not clear it. The driver is in `libs/postgresql-driver/DEVELOPMENT.md`. Output for models without subscriptions is unchanged.
+
+**Known limits.** `REFRESH PUBLICATION WITH (refresh = …)` is a parse error here and 55000 on a disabled subscription there. `two_phase` is recorded as asked: the engine's later states (pending, enabled) and the refusals that depend on them are not modelled. A malformed connection string and a publication missing on the publisher are not checked. PostgreSQL also refuses in a transaction block (25001, checked natively) `SET (failover)`, `SET (two_phase = false)`, `REFRESH`, the refreshing publication forms and `DROP` with a slot; replay accepts them and the driver refuses them (Decision 12.5).
+
+**Coverage.** `SUBSCRIPTION` is covered 49/49 and modelled 47/49 (the two `OWNER TO` probes, whose setup creates a role). The setups of the subscription catalog items now end with a semicolon, because the probe is appended to the setup text for the one-document replay of ADR 0055 (re-checked with `pnpm coverage:syntax --native`).
+
+**Breaking changes.** `Statement` gains `CreateSubscription`, `AlterSubscriptionConnection`, `AlterSubscriptionOwner`, `AlterSubscriptionParameters`, `AlterSubscriptionPublications`, `AlterSubscriptionRefresh`, `AlterSubscriptionRename`, `AlterSubscriptionSkip`, `AlterSubscriptionState` and `DropSubscription`; `DatabaseSchema.subscriptions` is written and read by this dialect; `COMMENT ON SUBSCRIPTION` is modelled; the `Expected …` list of unsupported statements names `SUBSCRIPTION`.
+
+Tests: `tests/subscriptions.test.ts` and `tests/native/subscriptions.ts`.
+
+## Casts (ADR 0073 Decision 5.1; PGC-03-5)
+
+**Parse** (`codecs/cast.ts`; tags `CreateCast`, `DropCast`, under the keys `CAST` and `DROP_CAST`). `CREATE CAST (source AS target) WITH FUNCTION f[(argtypes)] | WITHOUT FUNCTION | WITH INOUT [AS ASSIGNMENT | AS IMPLICIT]`: the node keeps `method` (`function`, `binary`, `inout`) and `function`, the `RoutineReference` of transforms, exactly for `WITH FUNCTION`. `DROP CAST [IF EXISTS] (source AS target) [CASCADE | RESTRICT]` (`RESTRICT` is not kept).
+
+**Model** (`model/declared-casts.ts`; core `casts`, sorted by key). `{ source, target, definition }` with the types as model type values. Definition, defaults absent: `postgresql:function` `{ schema, name, arguments }` (the model types of the function's input arguments) for `WITH FUNCTION`; `postgresql:method` `"binary"` or `"inout"` otherwise; `postgresql:context` `"assignment"` or `"implicit"` only when the cast is not explicit-only. Casts have no owner and no schema. Built-in casts and those of declared catalog extensions are not in the model. `fromDatabaseSchema` writes the casts after the functions and types (`castStatements`), and `sameModel` compares the list. `castKey` is local to the module: core does not export its own.
+
+**Replay** (`createCast`, `dropCast` in `database.ts`; checked in `tests/native/casts.ts`, PostgreSQL 18.7), in the order of `CreateCast` and `CastCreate`:
+
+- Types resolve (`UndeclaredType`). A pseudo-type is `IncompatibleChange` 42809 `source | target data type x is a pseudo-type`. A domain source or target is accepted, as PostgreSQL only warns.
+- `WITH FUNCTION`: the lookup is the one of transforms (`resolveTransformFunction`: the written arguments or the only function of the name, among built-in, catalog-extension and declared functions; `UndeclaredFunction` 42883, a procedure `f(e) is not a function`). Then, `IncompatibleChange` 42P17: one to three arguments, the first binary-coercible from the source (PostgreSQL's `IsBinaryCoercible`: equal, polymorphic target, a domain through its base, a binary cast built in or declared), `integer` then `boolean`, a result binary-coercible to the target, a normal function (PostgreSQL 18 words aggregates and window functions as `cast function must be a normal function`), not set-returning.
+- Source equal to target is `IncompatibleChange` 42P17 `source data type and target data type are the same`, after the function's checks, unless the function takes more than one argument (a length coercion).
+- `WITHOUT FUNCTION`: equal `typlen`, `typbyval` and `typalign` (`source and target data types are not physically compatible`), then composite, enum, array and domain refusals with PostgreSQL's messages. The properties come from the built-in catalog, from declared enums, composites and ranges (variable length, double alignment; an enum is four bytes by value), from declared base types (`model/base-types.ts`, `LIKE` resolved through the liked type) and from domains through their base type.
+- `WITH INOUT` needs no function.
+- A cast that exists is `DuplicateCast` 42710 `cast from type s to type t already exists`: built in (`builtinCasts()`), from a declared catalog extension (`ExtensionCast`) or declared.
+- `DROP CAST`: a missing cast is `UndeclaredCast` 42704 `cast from type s to type t does not exist`, no effect with `IF EXISTS`, which also skips a type that does not resolve, as PostgreSQL does. A built-in cast is `DependentObject` 2BP01 `cannot drop cast from integer to bigint because it is required by the database system`, an extension's `… because extension x requires it`, also under `IF EXISTS` and `CASCADE`.
+- Dependencies. `functionDependents` has the kind `cast`: `DROP FUNCTION` of the function is `DependentObject` without `CASCADE`, which drops the cast (`removeCaller`); `ALTER FUNCTION … RENAME | SET SCHEMA` follows (`followCallers`). `typeUsers` lists casts by source and target: `DROP TYPE` is `DependentObject`, `CASCADE` drops the cast, and `ALTER TYPE … RENAME | SET SCHEMA` renames the types of the cast and of its function's arguments (`carry`). `DROP SCHEMA` reaches casts through its types and functions.
+- `schemaDependencies`: the kind `cast`, declared by `CREATE CAST` and needed by `DROP CAST`. `UndeclaredCast` is treated like `UndeclaredLanguage` in script diagnostics (another document may declare the cast). `extract` puts casts with the functions.
+
+**Planner decision (physical properties).** When the model does not hold a type's physical properties (an extension or external type, or `LIKE` of one), the `WITHOUT FUNCTION` check is not made, and nor is the binary-coercibility check of a function's argument or result involving it. This is the rule `model/base-types.ts` applies to `LIKE`.
+
+**Typing** (PGC-03-6; ADR 0073 Decision 5.2). `declaredCastsOf(structure)` (`model/query-result-types.ts`) builds the declared casts and those of declared catalog extensions (`ExtensionCast`, types read by `extensionTypeOf`) as sets of `from>to` resolution types by context: explicit (every cast), assignment (assignment and implicit), implicit, and the ones that run a function. `withDeclaredCasts` (`model/type-resolution.ts`) scopes them over one synchronous typing, as `analyseQuery` and the `RETURN` checks of `database.ts` do. The helper reads them next to the lazy built-in sets, so `implicit()` (operator and function resolution, the common type), `lacksCastTy` (`lacksAssignment`, `castRefusal`) and `castIsFunction` see them, and a declared cast takes precedence over the I/O conversion as in `find_coercion_pathway`. A pair of label types (enums, composites, user base types) is castable in the context the cast declares. Types the helper does not know are never refused, as before.
+
+**Retypes.** `castable`, `migrationCastable`, `retypableWithoutUsing` and `assignable` (`migration/casts.ts`) take the model's casts; `declaredAssignment` matches an assignment or implicit cast by base types (modifiers ignored, same array dimension count, arrays element by element). Replay's `ALTER COLUMN … TYPE` without `USING` accepts such a retype, and `generate` does not refuse it (`conversionOf` in `migration/lower.ts`). `typeConversion` (`migration/type-change.ts`) gives it `{ assignment: true, classification: "both" }` with no guard predicate: never lossless, so the fit check asks (ADR 0073 Decision 5.3; ADR 0048 Decision 7). The casts are read from `TypeChange.after.schema`.
+
+**Data flow.** `converted` (`model/data-flow-values.ts`) returns `Opaque` over the reads of its input when a declared cast converts the types (any declared cast for an explicit `CAST`, `::` or `type 'text'`; an assignment or implicit one for an assignment, as `INSERT … SELECT` does): no fit is proven through it, so the fit checks ask. The column of an `ALTER COLUMN … TYPE` through a cast is a `ColumnConverted` with an `Opaque` value and the classification `both`.
+
+**Planner decision (volatile-call rule).** A cast `WITH FUNCTION` is a call of its function for `runCalls` (ADR 0061 Decision 8), as Decision 3.4 gives operators: `callsVolatileDeclared` counts the function of every declared cast whose context is assignment or implicit in any data statement (no typing says it does not run), and that of an explicit-only cast in a statement that writes a cast (`CAST`, `::`, `type 'text'`, or any function call, since `type(value)` is one). `WITHOUT FUNCTION` and `WITH INOUT` run no declared function. A volatile one (no volatility stored) gives `sideWrites: "every table"`.
+
+**Dependencies** (checked on PostgreSQL 18.7, `tests/native/casts.ts`). A stored expression that casts through a cast function depends on the function, not on `pg_cast`: `DROP CAST` leaves the view or constraint, `DROP FUNCTION` lists the cast and the expression (`cast from e to integer depends on function ef(e)`, then `view v depends on function ef(e)`), and `CASCADE` drops both. `calledCastFunctionKeys` (`model/function-calls.ts`) adds to `functionDependents` the function of every declared cast whose target type a `CAST`, `::` or `type 'text'` under the expression names (the operand is not typed: sound before exact). A cast applied without being written (implicit, assignment, `type(value)`) is not seen as a dependency, which PostgreSQL records: a known limit.
+
+**Generate and driver** (PGC-03-8; `migration/cast-objects.ts`, fixtures `casts-{create,change,drop,retype}`, `tests/cast-migrations.test.ts`, driver `tests/casts.native.test.ts`). PostgreSQL has no `ALTER CAST`: a cast the after model adds is `CreateCast`, one it removes is `DropCast`, and any change of method, function or context is a drop and a create. The drops go with the operator drops, before the function and type drops of phase 7c, and the creates after the functions and types and before the column work of phase 9 (so before an `ALTER COLUMN … TYPE` through the cast; after the late functions when the cast's function is one). The statements are never `IF EXISTS` or `CASCADE`. Stored expressions depend on the function, so none is rebuilt (checked natively by the fixtures). A kept cast whose function the migration recreates before the cast can change is `UnsupportedFunction` (`… change them in separate migrations`). `canonicalDatabaseSchema` keeps `casts`, `CreateCast` is a created comment slot, and models without casts give the same output as before. The driver allows `CREATE CAST` and `DROP CAST`; `inspect` reads the `pg_cast` rows of OID 16384 and above that no extension owns (the function with the types of its input arguments, the method, the context); the fingerprint has a `casts` entry (`laterEntries`); `extract` writes a cast in the part of its function, or, without a function, in the types part when the source type is declared by a type statement and the target is a declared type or a built-in, otherwise after the functions. Units and omissions follow `pg_depend` (`pg_cast` is an own unit). `COMMENT ON CAST` is not part of the fingerprint's comments, as for transforms.
+
+**Known limits.** (1) A cast comment is not fingerprinted. (2) `COMMENT ON CAST` and `ALTER EXTENSION … ADD | DROP CAST` are modelled (PGC-09-3, PGC-09-5). (3) A function that is a built-in or extension function is recorded with the model types of its catalog arguments; one whose argument type the model cannot write (`bpchar`) is not written back by `fromDatabaseSchema`. (4) A domain over an extension type, a table's row type and external enums have no physical properties here, so a `WITHOUT FUNCTION` between them is not checked. (5) `ALTER TYPE … RENAME` of a type follows into casts, not into the operators and transforms that name it (as before).
+
+**Breaking changes.** `CREATE | DROP CAST` parse and replay; `Structure` gains `casts`; `FunctionDependentKind` and `FunctionDependent` gain `cast`; `TypeUser` gains `cast`; `TransformFunction` gains `types`; `BuiltinType` gains `typlen`, `typbyval` and `typalign`; the `Expected …` list of unsupported statements names `CAST`.
+
+Tests: `tests/casts.test.ts`, `tests/native/casts.ts`, the `declared casts` group of `tests/fixtures/query-result-cases.ts`, `tests/fit-guard.test.ts`, `tests/data-flow.test.ts`, `tests/migration.test.ts`.
+
+## Event triggers (ADR 0061 Decision 10.3, PGO-08-3)
+
+`CREATE EVENT TRIGGER name ON event [WHEN tag IN ('…', …)] EXECUTE { FUNCTION | PROCEDURE } f()`, `ALTER EVENT TRIGGER name { DISABLE | ENABLE [REPLICA | ALWAYS] | OWNER TO role | RENAME TO new }` and `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]` (`codecs/event-trigger.ts`, tags `CreateEventTrigger`, `AlterEventTrigger{State,Owner,Rename}`, `DropEventTrigger`). The parser refuses an unknown event, an unknown filter variable and a repeated `tag` filter with PostgreSQL's messages (PGO-13-2); replay refuses the rest. The command tag is `CREATE | ALTER | DROP EVENT TRIGGER`, so `BEGIN ATOMIC` refuses them as utility commands.
+
+**Model** (`model/event-triggers.ts`; core `eventTriggers`, `{ name, definition }`, sorted by name). `event`; `tags`, as `pg_event_trigger.evttags` stores them (upper-cased, in written order, repeats kept; absent without `WHEN`); `function: { schema, name }` (the overload without parameters; a rename or a move of the function, and an `ALTER SCHEMA … RENAME`, follows); `enabled`: `disabled`, `replica` or `always`, absent for the default `ENABLE` (`origin`); `postgresql:owner` (absent for `CURRENT_USER` and the like, Decision 2.3). Names are unique per database.
+
+**Checks** (PostgreSQL 18.7, native test `tests/native/event-triggers.ts`), in the order of `CreateEventTrigger`, the first one reported, all `IncompatibleChange` but the last two; the first three are parse errors (`eventTriggerMessages`), not replay refusals:
+
+- 42601 `unrecognized event name "x"` (the event folds like an identifier: `DDL_COMMAND_END` is fine, quoted it is not), 42601 `unrecognized filter variable "x"`, 42601 `filter variable "tag" specified more than once`;
+- `login` with a tag filter: 0A000 `tag filtering is not supported for login event triggers`; the tags of the other events are checked one by one, in written order, ignoring case: 42601 `filter value "x" not recognized for filter variable "tag"` for an unknown tag, 0A000 `event triggers are not supported for X` for a tag without `event_trigger_ok`, and for `table_rewrite` every tag but `ALTER MATERIALIZED VIEW`, `ALTER TABLE` and `ALTER TYPE` (the message names the tag as written);
+- `DuplicateEventTrigger` (42710 `event trigger "x" already exists`, also for a `RENAME` to the trigger's own name), then the function: `UndeclaredFunction` (42883) when no function of that name without parameters is declared, `IncompatibleChange` (42P17 `function f must return type event_trigger`) for another result. `UndeclaredEventTrigger` (42704) for `ALTER` and for `DROP` without `IF EXISTS`; `IF EXISTS` on a missing one has no effect.
+
+The tags are `model/event-trigger-tags.ts`: `eventTriggerTags` (`event_trigger_ok`, 124 tags), `unsupportedEventTriggerTags` and `tableRewriteTags`. They were generated from the embedded server (every uppercase phrase of the `postgres` binary offered to `CREATE EVENT TRIGGER … WHEN TAG IN (…)`), and the native test asserts every entry against it; a new PostgreSQL version needs the generation again.
+
+**Function dependency.** `functionDependents` gains the kind `event trigger`: `DROP FUNCTION` is `DependentObject` (`event trigger a depends on function …`) without `CASCADE`, and `CASCADE` (also `DROP SCHEMA … CASCADE` and the type changes that drop functions) drops the event trigger. `ALTER FUNCTION … RENAME TO | SET SCHEMA` rewrites `function` (`followCallers`).
+
+**Write-back.** `fromDatabaseSchema` writes `CREATE EVENT TRIGGER` for each, by name, after everything else (an event trigger fires on the statements after it), each followed by `ALTER EVENT TRIGGER … DISABLE | ENABLE REPLICA | ENABLE ALWAYS` and `OWNER TO` when set. `canonicalDatabaseSchema` keeps their owner. `extract` puts an event trigger in the part of its function. The editor lists it as a `trigger` symbol with the detail `event trigger`. `generate` and `diff`: see "Generate (PGO-08-4)".
+
+**Known limits.** (1) Event triggers fire nothing in replay (Decision 10.4): a structural statement may fire one whose function writes tables or refuses the statement, which the model does not see; they are database-wide, often installed outside the schema, and modelling them would make every structural statement "may write anything". (2) `ALTER EVENT TRIGGER … OWNER TO` takes a role the replay cannot check; PostgreSQL requires a superuser, 42501 otherwise. (3) `DECLARE EXTERNAL EVENT TRIGGER` stays unsupported. (4) A function provided by an extension is not tracked as a dependency.
+
+**Breaking changes.** `rejectedCreateForms` is gone (`CREATE EVENT TRIGGER` parses); `PostgresqlStatementMembers` gains `ALTER_EVENT`, `DROP_EVENT` and `EVENT`, and `Statement` the event trigger statements; `fromDatabaseSchema` no longer refuses `eventTriggers`; `FunctionDependentKind` gains `event trigger`, `FunctionDependent` gains `eventTrigger`; `Structure` gains `eventTriggers`; `resolveTriggerFunction` takes the result it wants.
+
+### Generate (PGO-08-4)
+
+`migration/event-triggers.ts` turns the core `EventTrigger*` procedures into operations `DropEventTrigger`, `CreateEventTrigger` and `AlterEventTrigger` (`migration/lower.ts`, `plan.ts`, `encode.ts`).
+
+**Order (planner decision).** A removed or rebuilt event trigger is dropped first, before any other statement (before the schema rename and the drop guards). An added or rebuilt one is created at the end of the structure work, after functions, tables, views and triggers (after phase 12a) and before the comments (12c), followed by its `ALTER EVENT TRIGGER` state and `OWNER TO`. Reason: an event trigger fires on the DDL that follows it in the same migration, and its function may write tables or refuse a statement, which replay does not model (Decision 10.4); creating it last and dropping it first keeps the migration's own DDL out of its reach, and still puts it after the functions it runs (Decision 10.3). The same rules apply to a down. Schemas without event triggers are unchanged.
+
+**Changes.** Only `enabled` changed: `ALTER EVENT TRIGGER … ENABLE [REPLICA | ALWAYS] | DISABLE` (a removed state is `ENABLE`). Only the owner changed: `OWNER TO`, or `CURRENT_USER` when removed. Any other difference (event, tags, function): drop and create, with the state and owner of the new definition. An event trigger that runs a function the migration drops (`earlyFunctionDrops` or `lateFunctionDrops`) and that the after model keeps is dropped and created again. PostgreSQL never refuses the drop, since it comes before the function's. Fixtures (in `tests/fixtures/migrations-driver-pending/`, because the driver does not read or run event triggers yet): `event-trigger-create`, `event-trigger-state`, `event-trigger-recreate-function` (the function is replaced by another one under the same event trigger; a function that cannot be replaced in place cannot be written as SQL for `RETURNS event_trigger`, so the `ReplaceFunction` path is a unit test in `tests/migration.test.ts`), applied up and down as superuser; the native catalog snapshot reads `pg_event_trigger`. `UnsupportedEventTrigger` is gone. `ALTER EVENT TRIGGER … OWNER TO` stays "not modelled" in the report: its probe setup needs `CREATE ROLE`.
+
+## Rules (ADR 0061 Decision 11, PGO-09-2)
+
+`CREATE [OR REPLACE] RULE name AS ON { SELECT | INSERT | UPDATE | DELETE } TO [schema.]relation [WHERE condition] DO [ALSO | INSTEAD] { NOTHING | action | (action; …) }`, `ALTER RULE name ON relation RENAME TO new` and `DROP RULE [IF EXISTS] name ON relation [CASCADE | RESTRICT]` (`codecs/rule.ts`, tags `CreateRule`, `AlterRuleRename`, `DropRule`). An action is `SELECT`, `INSERT`, `UPDATE` or `DELETE`, read by the dialect's statement codecs (`WITH` and `RETURNING` included), or `NOTIFY channel [, 'payload']`: the `Notify` node is read only here, a top-level `NOTIFY` stays unparsed. Printing is canonical: `DO ALSO` is written, `NOTHING` is `actions: []`, a single action has no parentheses, the empty items and the trailing `;` of PostgreSQL's `RuleActionMulti` are not kept, `RESTRICT` is read and not kept. The command tag is `CREATE | ALTER | DROP RULE`.
+
+**Model** (`model/rules.ts`; core `rules`, sorted by target then name, names unique per target). `identity` is `{ schema of the target, name }`. `definition` keys: `event` (`insert`, `update`, `delete`), `instead: true` (absent for `ALSO`), `where` (absent without a condition), `actions` (in written order, `[]` for `NOTHING`), `enabled` (`disabled`, `replica` or `always`; absent for `origin`, as for triggers, `withTriggerState`). `where` and the actions are resolved as a view query or a `BEGIN ATOMIC` body is (`calls`, `resolveQuery`, `resolveWrites`), `NOTIFY` as `{ _tag: "Notify", channel, payload? }`. `OLD` and `NEW` are stored as written (`old.a`, folded). Names resolve with `OLD` and `NEW` as an outermost scope level (`NameReads.rows`): the condition sees `NEW` for `INSERT`, `OLD` for `DELETE` and `SELECT`, both for `UPDATE`, qualified or not (PostgreSQL's `transformRuleStmt`); an action sees both, qualified only. Typed with `analyseQuery` (`outer` takes several relations). The `"_RETURN"` rule is never listed: it is the query of its view.
+
+**Checks** (PostgreSQL 18.7, native test `tests/native/rules.ts`), the first one reported. Parse analysis: names and columns (`UndeclaredColumn`, 42702 as `IncompatibleChange`), `ON SELECT rule cannot use OLD | NEW`, `ON INSERT rule cannot use OLD`, `ON DELETE rule cannot use NEW`, `cannot refer to OLD | NEW within WITH query` (0A000), `rules with WHERE conditions can only have SELECT, INSERT, UPDATE, or DELETE actions` (a `NOTIFY` with a condition), `conditional UNION/INTERSECT/EXCEPT statements are not implemented`, `SELECT ... INTO is not allowed here`. `DefineQueryRewrite`: `WrongObjectKind` (42809) for an index or composite type (`cannot open relation "x"`), a sequence (`relation "x" cannot have rules`) and `ON SELECT` on a table; `IncompatibleChange` for a materialized view (0A000); for `ON SELECT` on a view: `rules on SELECT must have action INSTEAD SELECT`, `multiple actions for rules on SELECT are not implemented`, `rules on SELECT must not contain data-modifying statements in WITH`, `event qualifications are not implemented for rules on SELECT`, then `checkRuleResultList` (`SELECT rule's target list has too few | many entries`, `SELECT rule's target entry N has different column name | type | size from column "c"`, in column order, the size being the type modifier), then `"v" is already a view` (55000, without `OR REPLACE`), then `view rule for "v" must be named "_RETURN"`; for another event: `non-view rule for "t" must not be named "_RETURN"`, the `RETURNING` checks (`cannot have multiple RETURNING lists in a rule`, `RETURNING lists are not supported in conditional rules | non-INSTEAD rules`, `RETURNING list has too few | many entries`, `RETURNING list's entry N has different type | size from column "c"`), then `DuplicateRule` (42710) without `OR REPLACE`. `OR REPLACE` replaces in every document and keeps the state of the rule. `ALTER RULE`: `UndeclaredRule` (42704), `DuplicateRule` (also for the rule's own name), `renaming an ON SELECT rule is not allowed` and `non-view rule … must not be named "_RETURN"` (42P17). `DROP RULE`: `UndeclaredRule` unless `IF EXISTS` (also for a missing relation), `DependentObject` for `"_RETURN"` of a view (2BP01, even with `IF EXISTS` and `CASCADE`). `ALTER TABLE … ENABLE | DISABLE RULE` takes tables, partitioned tables and (not modelled) temporary ones; a view, a materialized view and a foreign table are 42809 (the dialect words it `AlterTableTargetNotTable`, as for every `ALTER TABLE` on a view), a missing rule is `UndeclaredRule`.
+
+**The `"_RETURN"` rule** replaces the view's query and keeps its options, comments and column list; the target list must match the view's columns exactly, as `checkRuleResultList` checks them. `RETURNING` is checked against the columns of the rule's relation, a view's as `analyseQuery` types them.
+
+**Follows its relation.** `DROP TABLE`, `DROP VIEW` and their `CASCADE` paths, `DROP SCHEMA … CASCADE` and `ALTER … SET SCHEMA` / `RENAME` of a table or view (`dropRulesOn`, `retargetRules` in `model/rules.ts`, called by `dropTables`, `removeViews` and the carry functions of `model/alterations.ts`), and `ALTER SCHEMA … RENAME` (`renameNamespace`) drop or move the rules of the relation (`Structure.rules`).
+
+**Refusals on data statements.** See "Rule refusals" below (PGO-09-5); no data statement on a relation with rules is `NotModelledYet` except through a view's automatic update ("Rule rewrite in data flows", limit 1).
+
+**Write-back.** `fromDatabaseSchema` writes `CREATE RULE` for each rule after the triggers and their states, so after every relation, function and type it reads, then `ALTER TABLE … ENABLE | DISABLE RULE` when `enabled` is set. `canonicalDatabaseSchema` keeps the rules sorted. `extract` puts a rule in the part of its relation. `lowerMigration` writes them ("Rules in a migration").
+
+**Known limits.** (1) The enum literals of a rule do not follow `ALTER TYPE … RENAME VALUE` ("Rule dependencies"). (2) A rule on a temporary table is `NotModelledYet`, on an external table `ExternalTriggerTarget`. (3) `OLD` and `NEW` are found by name, so a `FROM` alias named `old` or `new` counts as a use. (4) The type of the condition is not checked to be `boolean`. (5) `applyRenames` retargets the rules of a renamed table but does not rewrite their text (the diff then replaces them). (6) PostgreSQL's `rule WHERE condition cannot contain references to other relations` is not reached by any form (a subquery is a sublink); no check is made for it.
+
+### Rule dependencies (PGO-09-3)
+
+PostgreSQL records a normal dependency of a rule on every relation, column, function and type its condition and actions read or write, the columns of its own relation (`OLD`, `NEW`) included. The model has the same dependencies, through the walks views and `BEGIN ATOMIC` bodies use; no second walk exists.
+
+- **Drops.** `DROP TABLE | VIEW | MATERIALIZED VIEW | SEQUENCE | FUNCTION | AGGREGATE | TYPE | DOMAIN` and `ALTER TABLE … DROP COLUMN` of what a rule reads or writes are `DependentObject` (2BP01) with PostgreSQL's wording, `rule r on table public.t depends on table public.x`. `CASCADE` (and `DROP SCHEMA … CASCADE`) drops the rule only. A rule on a relation that goes in the same statement does not hold it back. Code: `ruleReadersOf`, `removeRules`, `ruleLabel` in `model/alterations.ts` (`dropTables`, `dropViews`, `removeViews`, `releaseSequence`, `dropColumn`); `functionDependents` has a `rule` kind (`FunctionDependent.rule`, `.on`) that `dropFunctions` refuses or removes (`removeCaller`); `typeUsers` yields the rules, so `dropTypes` (DROP TYPE and DOMAIN, and what uses an extension's types) refuses or removes them.
+- **Retype.** `ALTER COLUMN … TYPE` of a column a rule reads is `IncompatibleChange` (0A000), `cannot alter type of a column used by a view or rule: rule r on table public.t depends on column a` (`ATExecAlterColumnType`, checked natively on 18.7). A view in the same place still gives `DependentObject`; PostgreSQL's SQLSTATE for both is 0A000.
+- **Renames and moves.** `rewriteRule` (`model/rules.ts`) applies a `RelationChange` to the condition and actions with `rewriteRelation`, as for view queries, with `OLD` and `NEW` of the rule's relation as entries (the condition of an `INSERT` rule sees `NEW`, of a `DELETE` rule `OLD`, so bare column names resolve). `carryRules` calls it from the table, view and sequence carries (`carry`, `carryView`, `relocateSequence`): table, view and sequence rename and move, `RENAME COLUMN` (of the rule's own relation too). A column rename keeps the output name as PostgreSQL does (`x.c AS a`). Function renames and moves go through `followCallers` (`model/alter-function.ts`); type and domain renames and moves through `carry` of `model/type-changes.ts` (`renameEnums`); schema renames through `requalified` (`model/namespace-changes.ts`). `"_RETURN"` is the view's query, so it keeps what a view query keeps.
+- **Not covered.** `ALTER TYPE … RENAME VALUE` does not rewrite the enum literals of rules. A `nextval('seq')` call in a rule is no sequence dependency, as in a view.
+- **Tests.** `tests/rules.test.ts` (each dependent kind, retype, renames against the script that wrote the result directly) and `tests/native/rules.ts` (per dependent kind: the 2BP01 message and detail, then `CASCADE`; the retype refusal; scripts whose `pg_rewrite`, `pg_get_ruledef` and `pg_depend` after renames, moves and cascades match the written-back replay).
+
+### Rule rewrite in data flows (PGO-09-4)
+
+ADR 0061 Decisions 11.3, 11.4, 4.1 and 8.2. `ruleRewrite` (`model/rule-rewrite.ts`) builds the queries PostgreSQL runs for an `INSERT`, `UPDATE` or `DELETE` on a relation with rules (`RewriteQuery`, `fireRules`, `rewriteRuleAction`, rewriteHandler.c, REL_18_7); `writeFlows` (`model/data-flow.ts`) lowers each with `dataFlow`, the lowering of its statement kind, and replay checks the same rewrite (`ruleRewriteRefusal` in `database.ts`).
+
+- **Which rules.** `firingRules` (`model/rules.ts`): those of the event on the written relation, in name order, that fire in the role at the statement (`firesIn`).
+- **Building an action.** `OLD` and `NEW` become derived tables joined to the action, as `rewriteRuleAction` adds the statement's join tree: an `INSERT`'s `NEW` is its rows, omitted columns holding their default (a view's own column default, else `NULL`); a one-row `VALUES` joins nothing and `NEW` is replaced by its values. An `UPDATE` or `DELETE`'s `OLD` is `SELECT <target columns> FROM <target>, <FROM | USING> WHERE <statement's WHERE>`, an `UPDATE`'s `NEW` being extra columns `new.<c>` of the same derived table (the `SET` value, else the old value). The target is joined only when the action, the condition or the statement's `WHERE` reads it (`keeporig`); otherwise the `FROM | USING` items are. The action's `WHERE` takes the rule's condition; it takes the statement's CTEs; its `RETURNING` is dropped. `NOTIFY` gives no flow, `SELECT` a `write: "none"` flow.
+- **Order.** `ALSO` adds actions; an unconditional `INSTEAD` drops the statement; a conditional `INSTEAD` adds its actions under the condition and keeps the statement under `(condition) IS NOT TRUE` (`AddInvertedQual`); `NOTHING` adds nothing. An `INSERT` runs before its actions, an `UPDATE` or `DELETE` after. Actions are rewritten again by the rules of what they write; an event already on the stack for the same relation is `IncompatibleChange` (42P17) `infinite recursion detected in rules for relation "t"`.
+- **Opacity.** All flows carry the statement's index and compose on one snapshot (`composeFlows`). A query that reads a table an earlier query of the rewrite writes (its target or side writes, or "every table") gets rows `Opaque` and values `Opaque` over their reads (`rewrittenFlows`); so does a query that could not be built exactly (a partial or `= (query)` assignment, a whole-row `OLD | NEW` of an `UPDATE`, an omitted identity or domain column read through `NEW`, `DEFAULT` in an action's `VALUES`).
+- **Views.** `viewPath` (`model/view-writes.ts`) takes rules first: an unconditional `INSTEAD` rule for each operation gives the `Rule` path (the view is writable); without one or an `INSTEAD OF` trigger, a conditional `INSTEAD` rule refuses the write with PostgreSQL's `Views with conditional DO INSTEAD rules are not automatically updatable.` (55000, native); an automatically updatable view with `ALSO` rules keeps the write.
+- **Calls and facts.** Each query's calls are its own `runCalls`, rule conditions and actions included, so a volatile call in a fired action gives that flow `sideWrites: "every table"`. `rewrittenFacts` gives `onDataStatement` the reads and writes of every query, the writes of the other relations as `parts`.
+- **Refusals.** `RETURNING`, `ON CONFLICT`, `MERGE` and data-modifying `WITH` parts are no longer waiting: see "Rule refusals".
+- **Limits.** (1) A firing rule of any kind (`ALSO`, conditional or unconditional `INSTEAD`) on a relation an automatic view update reaches (a lower view or the base table) is `NotModelledYet`: the rewrite applies the rules of the relation a query names only. It applies to the statement's own queries, to its data-modifying `WITH` parts and to the queries a part is rewritten into. `ruleRewriteRefusal` (`database.ts`) checks it after the 0A000, 42P17 and `viewPath` refusals, on the levels `resolveDataStatement` returns as `view`; `onDataStatement` surfaces the same refusal, so no such statement is lowered. Tests: `tests/rule-flows.test.ts` ("not modelled yet", "refused, not lowered"). (2) `INSERT … SELECT` and multi-row `VALUES` reach the action through a derived table, and the kept statement under a conditional `INSTEAD` through `SELECT … WHERE … IS NOT TRUE`; the lowering gives their values, and `IS NOT TRUE`, as opaque, which is sound but not exact. (3) A `FROM` alias `old` or `new` in an action is read as the rule's row.
+- **Changed.** `INSERT`, `UPDATE` and `DELETE` on relations with rules are no longer `NotModelledYet`. `ViewPath` gains `Rule`; `firingRules`, `insteadRule` and `ruleDefinitionOf` are in `model/rules.ts`.
+- **Tests.** `tests/rule-flows.test.ts`; `tests/native/rule-flows.ts` compares the rows PostgreSQL writes with the flows (`ALSO` on `INSERT` and `DELETE`, conditional `INSTEAD`, `INSTEAD` on a view) and the 42P17 and 55000 refusals.
+
+### Rule refusals (PGO-09-5)
+
+ADR 0061 Decision 11.5. PostgreSQL 18.7's refusals (`RewriteQuery`, rewriteHandler.c), all 0A000, reported as `IncompatibleChange` with PostgreSQL's message, its detail or hint after a period (`rulesRefusal`, `ruleRewrite`, `partsRewrite` in `model/rule-rewrite.ts`; `ruleRewriteRefusal` in `database.ts`). Checked natively (`tests/native/rule-flows.ts`, `decision115`):
+
+- **`RETURNING`.** A fired `INSTEAD` rule, conditional or not, drops the statement, so the statement needs an unconditional `INSTEAD` rule with a `RETURNING` in one of its actions: `cannot perform INSERT | UPDATE | DELETE RETURNING on relation "t". You need an unconditional ON INSERT | UPDATE | DELETE DO INSTEAD rule with a RETURNING clause.` `ALSO` rules never refuse it; an `INSTEAD NOTHING` or `INSTEAD NOTIFY` rule does. The first such action replaces the statement and keeps its own `RETURNING`. It is checked before `ON CONFLICT`.
+- **`ON CONFLICT`.** `INSERT with ON CONFLICT clause cannot be used with table that has INSERT or UPDATE rules` when a fired `INSERT` rule has an action (`NOTIFY` too; `NOTHING` has none, so `DO INSTEAD NOTHING` is accepted) or the table has any `UPDATE` rule, in any state (`hasUpdate` of `matchLocks`). A view with rules that do not act is updated automatically and is accepted.
+- **`MERGE`.** `cannot execute MERGE on relation "t". MERGE is not supported for relations with rules.` for a table or view with a rule of any event that fires; `DISABLE` and `ENABLE REPLICA` rules do not count. A `MERGE` in a `WITH` counts.
+- **Data-modifying `WITH` parts.** Each part is rewritten as a statement of its own, then must be one query: none is `DO INSTEAD NOTHING rules are not supported for data-modifying statements in WITH`; one `NOTIFY`, `DO INSTEAD NOTIFY rules …` (a fifth message beyond the four of the task); several are the first of `conditional DO INSTEAD rules …`, `DO ALSO rules …` by rule name order, else `multi-statement DO INSTEAD rules …` (each action carries the kind of rule that made it: `Origin`, `querySource`). Nested rewrites count (`INSTEAD` into a table with an `ALSO` rule). One query replaces the part: a single unconditional `INSTEAD` action (a `SELECT` too), or the part itself when a conditional `INSTEAD NOTHING` or `ALSO NOTHING` rule keeps it.
+- **`WITH` on the statement.** `WITH cannot be used in a query that is rewritten by rules into multiple queries` when the statement or an action has CTEs (any kind) and its rewrite gives more than one non-`NOTIFY` query. With one it keeps them (`withCtes`).
+- **Disabled and replica rules** do not fire (`firingRules`), except as `hasUpdate` above.
+- **Flows and facts.** A replaced part's flows are those of its action (`partsRewrite`, `writeFlows`); when the part had a `RETURNING`, the statement's own flows are opaque, because the rows it reads come from the rule's `RETURNING`, substituted into the statement's by PostgreSQL. `rewrittenFacts` adds the reads, writes and parts of the replacing queries to the part's own (the writes of the replaced table stay, a sound superset).
+- **Limit.** `RETURNING` of a rule action reached through a view's automatic update is not modelled (limit 1 of "Rule rewrite in data flows").
+
+**Breaking changes.** `PostgresqlStatementMembers` gains `ALTER_RULE`, `DROP_RULE` and `RULE`, and `Statement` the rule statements; `ENABLE | DISABLE RULE` no longer gives `NotModelledYet`; `fromDatabaseSchema` no longer refuses `rules`; `Structure` and `State` gain `rules`; `analyseQuery` takes one or several outer relations, `resolveDataStatement` takes the rows of a rule; `withTriggerState` and `triggerStateOf` take any object with a `definition`.
+
+### Rules in a migration (PGO-09-6)
+
+ADR 0061 Decision 2.5. `ruleOperations` (`migration/rules.ts`, called by `lowerMigration`) works on the `rules` procedures and writes:
+
+- **Phases.** Drops go in phase 2c with the triggers, before any statement that could change what the rule reads, writes or is on; writes go in phase 12a after the triggers and before the event triggers, once every relation, column, function and view is in its final form. Reason: a rule is a leaf (nothing depends on it), PostgreSQL refuses to drop or retype what a rule uses (2BP01, 0A000), and a rule is never needed by another statement of the migration.
+- **Statements.** `CreateRule` is `CREATE RULE`; `DropRule` is `DROP RULE name ON t` (never `IF EXISTS` or `CASCADE`), none when its relation is dropped in the migration (the relation takes it); `ReplaceRule` is `CREATE OR REPLACE RULE` when the definition differs, `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE` when only `enabled` does (`ENABLE` for a removed state). `OR REPLACE` keeps the state of the rule, so a replaced rule whose state differs is followed by the state. A created rule is followed by its state. `"_RETURN"` is never listed.
+- **Recreated rules.** A kept or replaced rule is dropped before and created again after when its relation, or a relation it reads or writes, is dropped, recreated (a view in `viewDrops`) or changed in a way that seeds the view closure (`viewSeeds`: rename, move, column removal or retype), or when it calls a function the migration drops or recreates (`dependents` of kind `rule`). A rule that stays but uses a rebuilt enum is `UnsatisfiableOrder`, as for triggers.
+- **Changed.** `UnsupportedRule` is gone; `MigrationOperation` gains `CreateRule` and `DropRule`, and `ENABLE | DISABLE RULE` joins the `ALTER TABLE` actions it writes; `applyRenames` retargets rules; the native catalog snapshot gains `rules` (`pg_rewrite` but `"_RETURN"`: name, relation, event, `is_instead`, `ev_enabled`, `pg_get_ruledef`).
+- **Tests.** `tests/rule-migrations.test.ts`; fixtures `migrations-driver-pending/rule-create`, `rule-replace`, `rule-state` and `rule-recreate-dependency` (the driver still refuses rules) run natively up and down.
+
+## Policies (ADR 0061 Decision 12.1, PGO-10-2)
+
+`CREATE POLICY name ON [schema.]table [AS PERMISSIVE | RESTRICTIVE] [FOR ALL | SELECT | INSERT | UPDATE | DELETE] [TO role [, …]] [USING (expr)] [WITH CHECK (expr)]`, `ALTER POLICY name ON table RENAME TO new`, `ALTER POLICY name ON table [TO …] [USING (…)] [WITH CHECK (…)]` and `DROP POLICY [IF EXISTS] name ON table [CASCADE | RESTRICT]` (`codecs/policy.ts`, tags `CreatePolicy`, `AlterPolicyChange`, `AlterPolicyRename`, `DropPolicy`; `ALTER POLICY` is one codec returning either). Roles are `Grantee` nodes read by `publicOrRole` of `codecs/grant.ts` (`PUBLIC` or `roleSpec`; `GRANT` reads its list with the same reader). Printing is canonical: `PERMISSIVE` and `FOR ALL` are read and not kept, `RESTRICT` too. `FOR INSERT … USING` and `FOR SELECT | DELETE … WITH CHECK` are parse errors with PostgreSQL's 42601 messages (`only WITH CHECK expression allowed for INSERT`, `WITH CHECK cannot be applied to SELECT or DELETE`); the encoder refuses them too. The command tag is `CREATE | ALTER | DROP POLICY`.
+
+**Model** (`model/policies.ts`; core `policies`, sorted by table then name, names unique per table). `identity` is `{ schema of the table, name }`, `target` the table. `definition` keys: `command` (`select`, `insert`, `update`, `delete`; absent for `ALL`), `restrictive: true` (absent for `PERMISSIVE`), `roles` (absent for `PUBLIC`), `using` and `check` (absent when not written). The expressions are resolved as a table `CHECK` is (`calls` at the `check` position, typed by the ADR 0057 helper over the table) and then `resolveQuery`, so subqueries and calls are stored qualified; the names resolve over `SELECT expr FROM table`, so the table is in scope bare or qualified and a subquery sees it. Enum labels in the expressions follow `ALTER TYPE … RENAME VALUE` (`mapEnumLiterals`).
+
+**Planner decision: `roles` as written** (Decisions 2.3 and 15.1). Role names are folded unless quoted; `CURRENT_ROLE` and `CURRENT_USER` are both recorded as `CURRENT_USER` (PostgreSQL resolves both to the current role, so the model does not tell them apart); `SESSION_USER` as `SESSION_USER`; the list is deduplicated and sorted, because PostgreSQL uses `polroles` as a set; a list that holds `PUBLIC` is `PUBLIC`, so `roles` is absent (the engine ignores the other roles with a warning), and so is a role written `"public"`, which the engine reads as `PUBLIC` too (checked natively). Unlike `OWNER TO CURRENT_USER`, which leaves the owner absent because the creating role is the default owner, a policy's role word is no default (absent means `PUBLIC`), and replay does not know the running role, so the word is the faithful record. Roles are checked since PGP-02-3 (`UndeclaredRole`, see Role references).
+
+**Checks** (PostgreSQL 18.7, native test `tests/native/policies.ts`), the first one reported. The table must be a table or a partitioned table: a view, a materialized view or a sequence is `WrongObjectKind` (42809, `"v" is not a table`), a missing table `UndeclaredTable`, an external table `ExternalTriggerTarget` and a temporary one `NotModelledYet` (as for rules). `DuplicatePolicy` (42710, `policy "p" for table "t" already exists`), also for a `RENAME` onto a taken name or its own; `UndeclaredPolicy` (42704, `policy "p" for table "t" does not exist`) for `ALTER` and for `DROP` without `IF EXISTS`, which has no effect on a missing policy and on a missing table. `ALTER POLICY` with `USING` on an `INSERT` policy, or `WITH CHECK` on a `SELECT` or `DELETE` one, is `IncompatibleChange` (a replay refusal, since the command comes from the model) with the 42601 words of `AlterPolicy`: `only WITH CHECK expression allowed for INSERT`, `only USING expression allowed for SELECT, DELETE` (not the `CREATE` wording). Aggregates and window functions are `IncompatibleChange` (`… are not allowed in policy expressions`, `callPlacementProblem`); a set-returning function outside a subquery is `SetReturningFunctionCall` (a built-in one whose overloads all return sets, `setReturningCall`, or a declared one). `ALTER POLICY` replaces the parts it names only; `TO PUBLIC` removes `roles`. Names are checked by `resolveDataStatement`, the types by `analyseQuery`.
+
+**Dependencies** (Decision 2.6; `model/alterations.ts`, the helpers that views and rules use: `ruleReadersOf`, `removeRules`, `carryRules` and `columnDependents` now take policies too). Dropping the table drops its policies; renaming or moving it, its columns, or its schema rewrites the stored expressions and moves the policy (`retargetPolicies`, `dropPoliciesOn`). The relations, columns (the table's own included), functions and types the expressions read are dependencies: a drop without `CASCADE` is `DependentObject` (`policy p on table t depends on table u | view v | sequence q | function f(integer) | column c of table u`), `CASCADE` drops the policy only (`dropTables`, `removeViews`, `releaseSequence`, `dropFunctions`, `dropColumn`, `dropTypes`). A type change of a column a policy reads is `IncompatibleChange` with PostgreSQL's 0A000 `cannot alter type of a column used in a policy definition` (any policy that reads the column, on its table or another). Renames and moves of tables, views, sequences, functions, types, domains and schemas follow (`rewritePolicy`, `rewriteRule`'s twin; `FunctionDependent` and `TypeUser` gain `policy`).
+
+**Write-back.** `fromDatabaseSchema` writes `CREATE POLICY` after the rules, so after its table and every relation, function and type its expressions read; the roles are written as recorded, `CURRENT_USER` and `SESSION_USER` as the keywords. `canonicalDatabaseSchema` keeps the policies sorted; `extract` puts a policy with its table.
+
+**Known limits.** (1) The type of an expression is not checked to be `boolean` (PostgreSQL: 42804 `argument of POLICY must be type boolean`). (2) `nextval` in an expression is refused as in every declaration expression (`UnsupportedSequenceFunction`), though PostgreSQL accepts it. (3) Ended: roles are checked since PGP-02-3, and `COMMENT ON POLICY` and the policy forms that name a role are modelled. (4) A set-returning built-in is found by name: an overload of the same name declared in a schema off the search path is not told apart.
+
+**Breaking changes.** `PostgresqlStatementMembers` gains `ALTER_POLICY`, `DROP_POLICY` and `POLICY`, and `Statement` the policy statements; `fromDatabaseSchema` and `lowerMigration` no longer refuse `policies` (`UnsupportedPolicy` is gone); `Structure`, `TypeStructure` and the replay state gain `policies`; `FunctionDependentKind` gains `policy`; `GRANT` and `CREATE POLICY` share `publicOrRole` and `encodeGrantee`; `retargetRules` and `dropRulesOn` are generic over rules and policies.
+
+## Policies in a migration (PGO-10-4)
+
+ADR 0061 Decision 2.5. `policyOperations` (`migration/policies.ts`, called by `lowerMigration`) works on the `policies` procedures, as `ruleOperations` does for rules:
+
+- **Phases.** Drops go in phase 2c with the rules, before anything that could change what the policy reads or is on; writes go in phase 12a after the rules, so after the table, its row-security properties (phase 9d, `SetRowSecurity`, `SetForceRowSecurity`), and every relation, column and function the expressions read. Row security needs no order of its own: PostgreSQL accepts a policy on a table without it.
+- **Statements.** `CreatePolicy` is `CREATE POLICY`; `DropPolicy` is `DROP POLICY name ON t` (never `IF EXISTS` or `CASCADE`), none when its table is dropped in the migration; `AlterPolicy` is `ALTER POLICY` with only what changed: `TO` (a removed list is `TO PUBLIC`), and a new or changed `USING` or `WITH CHECK`.
+- **Drop and create.** What `ALTER POLICY` cannot do (`AlterPolicy`, policy.c): a changed command or `PERMISSIVE`/`RESTRICTIVE`, and a removed `USING` or `WITH CHECK`. The same applies when the policy's table is dropped and created again, a relation it reads is dropped, recreated or seeds the view closure (`viewDrops`, `viewSeeds`), a function it calls is dropped or recreated, or it names (by column name, conservatively) a column of its table that the migration drops or retypes.
+- **Enum rebuilds.** A kept policy that reads a rebuilt enum is refused as a rule is.
+- **Changed.** `UnsupportedPolicy` is gone from PostgreSQL's lowering (its fixture `unsupported/unsupported-policy` with it); `MigrationOperation` gains `CreatePolicy`, `AlterPolicy` and `DropPolicy`; the native catalog snapshot gains `policies` (`pg_policies`).
+- **Tests.** `tests/policy-migrations.test.ts`; fixtures `migrations-driver-pending/policy-create`, `policy-alter`, `policy-recreate` and `policy-with-row-security` (the driver still refuses policies and row-level security) run natively up and down.
+
+## Extended statistics (ADR 0061 Decision 14.2, PGO-12-2, PGO-12-2-b)
+
+Codec `codecs/statistics.ts` (`CreateStatistics`, `AlterStatistics*`, `DropStatistics`), model `model/statistics.ts` (core `statistics`, sorted by schema then name), replay in `database.ts` (`createStatistics`, `alterStatistics`, `dropStatistics`), tests `tests/statistics.test.ts` and `tests/native/statistics.ts` (names, `pg_statistic_ext` and `pg_get_statisticsobjdef` compared with the written-back replay, every message below).
+
+**Syntax.** `CREATE STATISTICS [IF NOT EXISTS] [[schema.]name] [(kind, …)] ON term, … FROM [ONLY] table`: a term is `stats_param` of `gram.y`, as for an index (`index_elem`): a column, an expression in parentheses or a `func_expr_windowless` without them (`lower(c)`, `COALESCE(…)`, `CAST(…)`, `CURRENT_DATE`, `TRIM(…)`, the XML and JSON constructors). `bareTerm` (`codecs/expression/bare-term.ts`) is the one predicate of both readers; the encoder writes a bare form without parentheses and any other expression with them, so each node has one written form. A call with `OVER`, `FILTER` or `WITHIN GROUP`, a `::` cast and an operator are not bare. `ONLY`, `*` and an alias are read and not kept (the engine ignores the alias, and an expression reads the table by its own name). A kind other than `ndistinct`, `dependencies` and `mcv` is a parse error (42601, `unrecognized statistics kind "x"`). `ALTER STATISTICS` has `IF EXISTS` only before `SET STATISTICS`, as `gram.y` does; `ALTER … OWNER TO` takes a role as `ALTER SEQUENCE` does.
+
+**Model.** `identity` is `{ schema, name }` (names are unique per schema, whatever the table), `target` the table. `definition` keys: `columns` (column names in the order of the table, `stxkeys`; a column in parentheses is a column), `expressions` (resolved by `calls` at the `check` position, in written order, the table's qualifier taken off so that `t.a + 1` and `a + 1` are one expression), `postgresql:kinds` (a subset in the order `ndistinct`, `dependencies`, `mcv`; absent when all three apply, which is the default), `postgresql:owner` (ADR 0061 Decision 2.3) and `postgresql:statisticsTarget` (0 to 10000, as `statisticsEntry` clamps; absent at `DEFAULT` and -1). Both keys are absent from the comparison of `CREATE STATISTICS IF NOT EXISTS` with an existing object.
+
+**Names.** A given unqualified name goes to `public` (the first schema of the search path), whatever the table's schema; an omitted name to the table's schema, derived as `ChooseExtendedStatisticName` does: `table_term_term_stat`, a term being the column or `expr` (also for `(a)`), the terms stopping at 63 bytes (`columnsAddition`), `makeObjectName`, and `stat1`, `stat2`… while the name is taken by statistics of that schema (`derivedStatisticsName`). `ALTER STATISTICS` and `DROP STATISTICS` find unqualified names in `public`.
+
+**Checks** (PostgreSQL 18.7, `statscmds.c`; the first one reported). The table is a table, a partitioned table or a materialized view (typed as `CREATE INDEX` types it): a view, sequence or index is `WrongObjectKind` (42809, `cannot define statistics for relation "v"`), a missing one `UndeclaredTable`, an external one `ExternalTriggerTarget`, a temporary one `NotModelledYet` (as for policies). A named statistics in a missing schema is `UndeclaredNamespace`; an existing name is `DuplicateStatistics` (42710), or with `IF NOT EXISTS` no effect when the object is the same (same table, columns, expressions and kinds) and `IgnoredIfNotExists` otherwise (the engine skips the statement before it reads the terms, so one that would be refused also gives `IgnoredIfNotExists`). More than 8 terms, columns and expressions together, is refused first: `IncompatibleChange` with PostgreSQL's 54011 message (`cannot have more than 8 columns in statistics`; a program limit has no code of its own, ADR 0061 Decision 14.2 (a)). Then in order, per term: a system column is `IncompatibleChange` (0A000), an unknown column `UndeclaredColumn`, a column whose type has no default btree operator class `IncompatibleChange` (0A000, `column "j" cannot be used in statistics because its type json has no default btree operator class`), a repeated column or expression `DuplicateColumn` (42701), a qualifier of another table `UndeclaredTable` (42P01), a subquery `IncompatibleChange` (0A000), an aggregate or window function `IncompatibleChange` (`callPlacementProblem`, `… are not allowed in statistics expressions`), a set-returning function `SetReturningFunctionCall`, an expression of such a type among several terms `IncompatibleChange` (0A000, `expression cannot be used in multivariate statistics because its type json has no default btree operator class`; a single expression needs none). `hasDefaultBtreeClass` (`model/operator-classes.ts`) decides it as `lookup_type_cache` does: a domain follows its base type, an array its element type, enums, ranges and composite types have a class, a base type declared with `INPUT` none; `cidr` and the `reg*` types use `inet` and `oid`; an extension type is taken to have one, and a composite type is not searched for fields without one (PostgreSQL's `record_cmp` check). The engine takes volatile and stable functions (`random()`, `now()`, `CURRENT_DATE`) in statistics expressions, so no immutability check is made (native tests). Fewer than two columns with no expression, and kinds on a single expression, are `IncompatibleChange` (42P17, 0A000). `ALTER`: a missing object is `UndeclaredStatistics` (42704, `statistics object "s.x" does not exist`, as written), a missing schema `UndeclaredNamespace` (3F000); `IF EXISTS` (only `SET STATISTICS`, and `DROP`) skips both. A target below -1 is `IncompatibleChange` (22023); above 10000 it is 10000. `RENAME TO` and `SET SCHEMA` onto a taken name are `DuplicateStatistics` (a rename onto its own name too); a move to the schema it is in has no effect. A `DROP` list drops all of its objects or none.
+
+**Lifecycle** (native tests). Dropping a table, partition or materialized view drops its statistics; dropping a column that a statistics object reads (as a column or in an expression) drops the whole object, `CASCADE` or not. Table, column and schema renames follow (`rewriteStatistics`, `retargetStatistics`, `carryRules`); a table that moves schema leaves its statistics in their schema; `ALTER SCHEMA … RENAME TO` renames the schema of the statistics too; `DROP SCHEMA` refuses a schema that holds statistics (`statistics object s.x`) and `CASCADE` drops them with the tables, even those of another schema. A retyped column keeps its statistics, whose expressions are not typed again (as for index expressions).
+
+**Write-back.** `fromDatabaseSchema` writes `CREATE STATISTICS schema.name [(kinds)] ON columns, (expressions) FROM schema.table` after the policies, then `ALTER STATISTICS … SET STATISTICS n` and `OWNER TO` when recorded. `diff` and `generate`: see "Statistics in a migration".
+
+**Dependencies of expressions.** The functions, types and enum labels an expression names are dependencies, through the walkers of policies: `functionDependents` has a `statistics` kind (`statisticsExpressions`), `typeUsers` a `statistics` owner, and `mapEnumLiterals` maps the expressions as it does policies. `DROP FUNCTION`, `DROP ROUTINE`, `DROP TYPE`, `DROP SCHEMA` and `DROP EXTENSION` without `CASCADE` are `DependentObject` (2BP01, `statistics object public.st depends on …`; the engine's detail leaves the schema off when it is on the search path), and with it drop the statistics. `ALTER FUNCTION`/`ROUTINE` and `ALTER TYPE` rename and move rewrite the expression, `RENAME VALUE` the labels, and `ALTER SCHEMA … RENAME` the schema in it (native tests).
+
+**Open.** Comments on statistics are PGO-12-5 and PGO-12-6.
+
+**Breaking changes.** `PostgresqlStatementMembers` gains `ALTER_STATISTICS`, `DROP_STATISTICS` and `STATISTICS`, and `Statement` the statistics statements; `fromDatabaseSchema` no longer refuses `statistics`; `Structure` and the replay state gain `statistics`.
+
+**Driver** (PGO-12-7). `canonicalDatabaseSchema` keeps `statistics`, sorted, with `postgresql:owner` and with each expression reduced to `null` (presence only, as a check's). `restoreDefinitions` takes `ExtractDefinitions.statistics` (`pg_get_statisticsobjdef`) and restores the expressions; `schemaParts` puts `ALTER STATISTICS` in the part of the `CREATE STATISTICS` it follows. See the driver's DEVELOPMENT.md, "Statistics".
+
+## Statistics in a migration (PGO-12-4)
+
+ADR 0061 Decisions 2.5 and 14.2. `statisticsOperations` (`migration/statistics.ts`, called by `lowerMigration`) works on the `statistics` procedures as `policyOperations` does for policies:
+
+- **Phases.** Drops go in phase 2c after the policies, before anything they read can go or change; writes go in phase 12a after the policies, so after the table, its columns, the functions and the types the expressions use.
+- **Statements.** `CreateStatistics` is `CREATE STATISTICS` followed by `SET STATISTICS n` and `OWNER TO` when recorded (`statisticsSyntax`, the write-back's own); `DropStatistics` is `DROP STATISTICS s.n` (never `IF EXISTS` or `CASCADE`), none when the table is dropped in the migration; `AlterStatistics` is `SET STATISTICS n | DEFAULT` for a changed or removed target and `OWNER TO role | CURRENT_USER` for a changed or removed owner.
+- **In place or not.** Only the target and the owner are in place. Terms, kinds, or another table are a drop and a create (the object keeps its name). So is a statistics object whose table is dropped or created again (also a materialized view rebuilt), that reads a column the migration drops (PostgreSQL drops the whole object with the column), or that calls a function the migration drops or creates again (`DROP FUNCTION` is `RESTRICT`).
+- **Renames follow.** `applyRenames` (`renameStatistics`) gives statistics the renamed table and column names; a table that changes schema leaves them in theirs; `ALTER SCHEMA … RENAME` pairs them with the objects of the schema (`schema-renames.ts`). Nothing is written for them.
+- **Retype.** `ALTER COLUMN TYPE` rebuilds statistics that read the column and keeps their owner and terms, not their target (PostgreSQL 18.7, native fixture `statistics-retype`); a recorded target is written again right after.
+- **Enum rebuilds.** A kept statistics object that reads a rebuilt enum is refused as a policy is.
+- **Changed.** `UnsupportedStatistics` is gone from PostgreSQL's lowering (its fixture `unsupported/unsupported-statistics` with it); `MigrationOperation` gains `CreateStatistics`, `AlterStatistics` and `DropStatistics`; the native catalog snapshot gains `statistics` (`pg_statistic_ext`: definition, target, owner).
+- **Tests.** `tests/statistics-migrations.test.ts`; fixtures `migrations/statistics-create`, `-alter`, `-recreate`, `-function`, `-matview`, `-retype`, `-rename`, `-move` and `-schema-rename` (moved from `migrations-driver-pending` by PGO-12-7: they apply through the driver too).
+
+## Row security in data flows (PGO-10-3)
+
+ADR 0061 Decisions 12.2, 12.3 and 8.2; tests in `tests/row-security-flows.test.ts`.
+
+**Which tables.** A table with `postgresql:rowSecurity` (forced or not, same flows). `resolveDataStatement` finds them among the tables a statement reads and the one it writes, through views, subqueries and the policies' own reads (`DataResolution.rowSecurity`, by table key; descendants and partitions of a secured table get its entry). A statement on no such table runs the old path: `dataFlow` returns `unsecuredFlow`'s flows untouched.
+
+**Policies that apply** (`policiesFor`, roles ignored, `PERMISSIVE` and `RESTRICTIVE` alike, those for `ALL` included). A table read as a source or in a subquery: `SELECT` policies. The written table: those of the command (`UPDATE`, `DELETE`; `INSERT` for its checks; each action's command for `MERGE`, which also reads its target), plus `SELECT` as in rowsecurity.c when the statement reads existing rows (a column of the target in its reads, `RETURNING`, `ON CONFLICT`, `MERGE`). `ON CONFLICT DO UPDATE` adds `UPDATE`. A subquery that reads the target without naming a column of it (`count(*)`) does not add `SELECT` policies to the matched rows: the command's policies and default deny still filter them.
+
+**Flows.** `secured` (`model/data-flow.ts`) wraps each flow whose `rows.sources` has a secured table: `Total` becomes `Filtered` by an `OpaqueCondition` over the reads of the `USING` of the applicable policies (none for default deny), `Filtered` gets it `And`ed, other shapes become `Opaque`, except `MayMultiply` on an `UPDATE` or `DELETE`, which keeps its own question. The matched target of an `UPDATE` or `DELETE` uses the policies of its command, every other source those of `SELECT`. A read through a view is already `Opaque`. `TRUNCATE` flows are not touched; foreign-key checks and actions add no flow of their own, so none is filtered. `INSERT`, `UPDATE` and `MERGE` writes keep `mayAbort: true` (a row failing `WITH CHECK` is 42501 at run time).
+
+**Reads and calls.** The `USING` and `WITH CHECK` of the applicable policies are read as part of the statement (columns of the table and relations their subqueries read, recursively, so a secured table read by a policy brings its own) and join `runCalls`: a volatile function in a policy gives `sideWrites: "every table"`.
+
+**Limit (Decision 12.3).** Replay does not know the role that runs a migration. A superuser, a `BYPASSRLS` role or, without `FORCE`, the table's owner sees every row, so the checks may ask an extra question (rows treated as filtered that are all written) but never miss one. Only the rows and reads are modelled: the `WITH CHECK` result is never decided statically.
+
+## Extensions: CASCADE, UPDATE, SET SCHEMA, DROP (PGO-11-2)
+
+ADR 0061 Decisions 13.1, 13.2, 13.5, 13.6 and the planner decisions 2 to 7; members are PGO-11-3.
+
+- **Catalog.** `ExtensionEntry` has `relocatable` and `defaultVersion` (PostgreSQL 18.7 control files; `vector` by hand, with the rest of its entry). `tests/native/…` `the extension catalog entry of X matches the server` asserts both against `pg_available_extensions` and `pg_available_extension_versions`. Every catalog extension is relocatable, so the 0A000 refusal of `SET SCHEMA` is tested with an injected `lookup` (`setExtensionSchema`).
+- **Codecs.** `CreateExtension.cascade` (any position among `SCHEMA`/`VERSION`, printed last; a repeat is a redundant option). `DECLARE EXTERNAL EXTENSION … CASCADE` is still refused. `ALTER EXTENSION` is one codec returning `AlterExtensionUpdate` (`version` absent without `TO`) or `AlterExtensionSetSchema`; `ADD` and `DROP` are `AlterExtensionMember` (PGO-11-3, below). `DropExtension` is `{ extensions: { name, quoted? }[], ifExists?, cascade? }`. `FROM old_version` stays a parse error.
+- **Unlisted extensions** are accepted and recorded; `UnknownExtension` is gone. They provide nothing (`extensionByName(...)?` everywhere), so `DROP EXTENSION` of one cannot see dependents (Decision 15.3).
+- **CASCADE on create** declares the catalog's required extensions (`requiredExtensions`) not yet declared, in the same schema, unpinned; `extensionPositions` counts them as declared at that statement. No catalog entry requires another, so only unit tests with an injected lookup reach the closure.
+- **UPDATE without TO** pins `defaultVersion` (catalog) or removes the pin (unlisted).
+- **SET SCHEMA** (`setExtensionSchema`) follows PostgreSQL's order, checked natively: extension (42704), schema (3F000), already there (no change, even when not relocatable), then relocatability (0A000 `extension "x" does not support SET SCHEMA`). The model's types, calls and function keys named through the extension are requalified (`movedTo`, only those of the extension, not every name in the schema). Limits: `DECLARE EXTERNAL` objects that use its types keep the old schema (Decision 13, planner item 6); members are PGO-11-3.
+- **DROP EXTENSION** (`dropExtensions`): a list drops all or none (`saved` restores the structure, now shared in `alterations.ts`); `IF EXISTS` skips a name no statement declares, not an external one. Listed extensions may require one another. `CASCADE` also drops the managed extensions that require a dropped one, the indexes that use its access methods or operator classes, the **columns** of its types (not their tables), the functions that name its types, the views that use it, and the policies and rules that use it, each through the helper of its own `CASCADE` (`dropIndexes`, `dropColumn`, `removeViews`, `dropFunctions`). Any other user (a constraint, a default, a trigger, a domain, an external object) is `DependentObject` "…and DROP EXTENSION … CASCADE does not drop it in this model": PostgreSQL drops those, the model does not yet. A cascade that would leave a table without columns is `IncompatibleChange` (the model has no zero-column table). Data flow: `ColumnDropped` and `TableDropped` steps (`extensionDropLosses`, from `ReplayState.extensions`).
+- **Tests.** `tests/extensions.test.ts`, `tests/schema-extension-changes.test.ts`; native `tests/native/extensions.ts` compares the catalog and `pg_extension` of the replay written back, for CASCADE, lists, `IF EXISTS`, `RESTRICT`, `SET SCHEMA` and `UPDATE`.
+- **Breaking changes.** `UnknownExtension` is gone. `CreateExtension` gains `cascade`. `DropExtension` has `extensions` instead of `name`. `AlterExtensionUpdate.version` is optional; `AlterExtensionSetSchema` is new and `alterExtension` is `Codec<AlterExtension>`. `ExtensionEntry` gains `relocatable` and `defaultVersion`. `updateExtension` takes an optional version; `TypeUser` gains `view`; `ReplayState` gains `extensions`.
+
+### Extension members (PGO-11-3)
+
+ADR 0061 Decisions 13.3, 13.6, 13.7 and 15.2; code in `model/extension-members.ts`. Checked natively on PostgreSQL 18.7 (`tests/native/extension-members.ts`, `tests/extension-members.test.ts`).
+
+- **Codec.** `AlterExtensionMember { action: "ADD" | "DROP", name, member }`, with `member` one of the 29 member kinds of PostgreSQL 18's `ALTER EXTENSION` grammar (`ExtensionMember`). It reuses `routineReferenceCodec` (functions, procedures, routines and the aggregate signature) and the type codec.
+- **Key.** `postgresql:memberOf` (`memberOfKey`, `model/identity.ts`) holds the extension's name: in the `options` of schemas, tables, views (materialized ones included) and enums, in the `definition` of sequences, functions (procedures and aggregates), types, domains, collations and event triggers. It is absent for a free object, and `DROP` removes it (an empty `options` of a view or enum goes too). The writers of every kind accept it; renames and moves keep it (`enum-renames.ts` now keeps the other fields of an enum).
+- **Checks** (`changeMember`), in PostgreSQL's order: the extension (`UndeclaredExtension`, also when external), the object (`Undeclared<Kind>`; `WrongObjectKind` for a table that is a view and the like; an external table is `Undeclared…` because the model cannot make it a member), `ADD SCHEMA` of the extension's own schema, then `ADD` of a member of any extension and `DROP` of a non-member of this one, both `IncompatibleChange` (55000). A type or function that the catalog provides for a declared extension in that schema is a member of it: `ADD` is 55000. **Limit:** `DROP` of such a catalog member is `NotModelledYet`; a limit of the model (no external type other than enums), not a PostgreSQL refusal; the message says so (ADR 0061 Decisions 13.3 and 15.3, decided 2026-12-18). A later fix would likely add a dialect bag to core `DatabaseExtension`. The kinds of Decision 15.2 are modelled by PGC-09-5 ([below](#extension-members-of-the-catalog-kinds-pgc-09-5)).
+- **Effects.** `DROP EXTENSION` drops the members first (`dropMembers`, through the helpers of each kind's `DROP … CASCADE`, in the order event triggers, views, functions, tables, sequences, types, collations, schemas), so a user that is itself a member does not hold the extension back; a non-member that depends on one refuses (`DependentObject`) or, with `CASCADE`, goes. `SET SCHEMA` moves the members in the old schema (`moveMembers`, through `moveTable`, `moveView`, `moveSequence`, `relocate`, `relocateType` and `movedCollation`); a member in another schema is `IncompatibleChange` (0A000, as PostgreSQL), and so is moving into a member schema (55000). A statement that **names** a member in a `DROP` is `DependentObject` (2BP01, `cannot drop table t because extension e requires it`); a `CASCADE` that only reaches a member drops the whole extension and its members, as PostgreSQL does (`lostMembers`, run after each statement only once a member exists, so schemas without members pay nothing). `DROP SCHEMA … CASCADE` drops the extensions in the schema with `CASCADE`. Data flow: `DropExtension` now reports the member tables as dropped, `AlterExtensionSetSchema` renames the member tables.
+- **OR REPLACE.** `CREATE OR REPLACE FUNCTION | PROCEDURE | AGGREGATE` keeps `postgresql:memberOf` (`keptByReplace`), as PostgreSQL does; views keep it through `viewOptionKeys`.
+- **Cascade rule.** `lostMembers` cascades to an extension only when a lost member's object is gone from the state; a member still present without the key is a replay bug and does not drop the extension.
+- **Write-back.** `fromDatabaseSchema` writes `ALTER EXTENSION e ADD kind object` for every member after all the objects (`memberStatements`), by extension and kind; a member of an extension the model does not declare fails with `EncodeError`. A relation or type member also makes its row type and array type members in PostgreSQL (`pg_depend` rows `type t`, `type t[]`); the model keeps one key on the relation or type.
+- **Messages.** Objects are described as PostgreSQL does (`table t`, `function f(integer,text)` for procedures and aggregates too; `public` is left out).
+- **Breaking changes.** `ExtensionStructure` gains optional `collations` and `namespaces`; `ReplayState` gains `collations` and `namespaces`; `ExtensionDrop` gains `collationUsers`; `dropExtension` takes `collationUsers` and cascades; `setExtensionSchema` takes an out list of moved relations; `relocate` and `notManaged` are exported. `DROP EXTENSION` without `CASCADE` reports its member tables as dropped in the data flow.
+
+### Extension members of the catalog kinds (PGC-09-5)
+
+ADR 0073 Decision 2.7 on ADR 0061 Decision 13.3; code in `model/extension-members.ts`, `extension-member-drops.ts`, `extension-member-moves.ts` and `extension-structure.ts` (the slots). Checked natively on PostgreSQL 18.7 (`tests/native/extension-members.ts`: `pg_depend` rows of deptype `e`, SQLSTATE and message of each refusal, and the catalog written back), unit tests in `tests/extension-members.test.ts`. The 32 `ALTER EXTENSION … ADD | DROP` forms of the roadmap read modelled in the coverage report.
+
+- **Key.** `postgresql:memberOf` in the `definition` of an access method, cast, conversion, operator, operator family, operator class (inside its family), language, text search object, transform, wrapper and server, and in the table `options` of a foreign table. `CREATE OR REPLACE LANGUAGE | TRANSFORM` keep it, renames and moves keep it (the model values are spread), a `DROP` removes the object with it. The slots of `extension-structure.ts` (`Slot`, `mapOf`) read the operator classes out of their families (key: family key, `\u0001`, class key) and `setItem` writes them back.
+- **Locate.** The kinds are found by `resolveComment` (PGC-09-3), the same lookups `COMMENT ON` uses, through the `resolve` callback of `changeMember`: a missing object is its `Undeclared<Kind>` code; a built-in one is the same code with "<object> is built in, which no schema file declares" (Decision 14.4, a known limit: PostgreSQL accepts it); an object that a declared catalog extension provides is a member of it (`ADD` is `IncompatibleChange` "already a member", `DROP` the `NotModelledYet` limit of Decision 13.3). `TABLE` naming a foreign table and `FOREIGN TABLE` naming a table are `WrongObjectKind` (42809). Labels are `getObjectDescription`'s, checked natively: `operator ===(integer,integer)`, `access method am`, `cast from obj_enum to integer`, `text search configuration c`, `operator class c for access method btree`, `foreign-data wrapper w`, `transform for integer language plpgsql`; a name in the default schema is left unqualified.
+- **Lost members.** The `DROP` statements of the kinds are in `dropTags`: a statement that names a member is `DependentObject` (2BP01, `cannot drop <label> because extension e requires it`); a cast or transform is named by its statement tag alone. A cascade that only reaches a member drops the extension.
+- **DROP EXTENSION** (`dropMembers`) drops the members in this order, each through the helper of its kind's `DROP … CASCADE`: event triggers; casts, transforms and conversions; views; foreign tables, servers, wrappers (`removeServer`, `removeWrapper`); text search objects (`dropTextSearchUses`); operator classes and families (`dropClassUses`), operators (`dropOperators`), access methods (`dropAccessMethodDependents`); languages with the functions written in them; then functions, tables, sequences, types, collations and schemas as before. A non-member that depends on a member refuses (`DependentObject`) or, with `CASCADE`, goes. The comments and security labels of a dropped member go through `forgetSlot`. A member foreign table reports no `TableDropped` step: a foreign table holds no local data (ADR 0073 Decision 9.5), as for `DROP SCHEMA`.
+- **SET SCHEMA** (`moveMembers`) moves the schema-qualified members in the old schema: conversions, operators (with the uses and the family members that name them), operator families and classes, text search objects (`moveTextSearchObject`, shared with `ALTER TEXT SEARCH … SET SCHEMA`) and foreign tables (as tables). Casts, transforms, languages, access methods, wrappers and servers live in no schema and stay. A member in another schema is refused as before.
+- **Write-back.** `modelObjects` lists the kinds after the objects (order key `8`); `withoutMembership` lowers them too (the classes through their family).
+- **Breaking changes.** `ExtensionStructure` gains `accessMethods` (a mutable `Map`, also in `Structure`) and `languages`; `changeMember` takes a `resolve` callback; `memberOf` and `bagName` moved to `extension-structure.ts`; `moveTextSearchObject` replaces the inline move of `alterTextSearch`.
+
+### Generate for extension members and moves (PGO-11-4)
+
+- **Membership** (`migration/extension-members.ts`, `planMembers`). `diff` sees `postgresql:memberOf` as a change of the object. The lowering reads the models and procedures without it (`withoutMembership`), drops the procedures that then change nothing (`ReplaceFunction`, `ReplaceView`, `AlterCollation`, `AlterNamespace`, …), and `finish` adds `AlterExtensionMember` operations: releases (`DROP`) first, additions last. A release is written for a kept object that stops being a member, a removed member of a kept extension, a member kept free when its extension is dropped, and a member the plan drops and creates again (which is then added again). A member that the after model removes with its dropped extension loses its own drop operation: only `DROP EXTENSION` removes it (PostgreSQL refuses the drop, 2BP01). Models without members take the unchanged path.
+- **Moves.** `MoveExtension` is `SetExtensionSchema`, after creates and updates (phase 2b). Before lowering, the members in the old schema and the catalog types, functions and operator classes are read as moved (`followed`), and the drop and create (or rename) procedures that then match are removed. A catalog extension with `relocatable: false` is `UnsupportedExtensionChange` (`extensionMoveDiagnostics`); an unlisted one is written and PostgreSQL decides. The down migration is the reverse move. Known gap: an index on a catalog operator class of a moved extension fails in `fromDatabaseSchema` (the operator class is written without its schema), as before this task.
+- **Tests.** `tests/extension-migrations.test.ts`; fixtures `migrations-driver-pending/extension-{member-add,member-drop,drop-with-members,set-schema}`, applied up and down natively; the catalog snapshot gains `extensionMembers` (`pg_depend`, deptype `e`).
+- **Breaking changes.** `MigrationOperation` gains `SetExtensionSchema` and `AlterExtensionMember`; the `UnsupportedExtensionChange` message of a move changed; `memberStatements` is built on `modelObjects`.
+
+### Generate for catalog members (PGC-09-6)
+
+`planMembers` covers the kinds of PGC-09-5 (languages, access methods, transforms, conversions, operators, families and classes, casts, text search objects, wrappers, servers, foreign tables) with the rules above.
+
+- **Alter procedures.** `AlterLanguage`, `AlterOperator`, `AlterConversion`, `AlterTextSearchObject`, `AlterForeignData`, `AlterCast`, `AlterAccessMethod`, `AlterTransform`, `AlterOperatorFamily` and `AlterOperatorClass` join `pairedTags`: a change of membership alone leaves them equal and they are dropped.
+- **Drops.** A lowered drop names the object by its syntax, so `catalogDrop` finds the member of the before model it removes (`DropOperator` by name and operand types when the name is overloaded). A member removed with its dropped extension loses that drop; a member the plan drops and creates again (rebuilt access method, text search object or class) is released first and added last.
+- **Tests.** `tests/extension-migrations.test.ts` (one pair of cases per kind); fixtures `migrations-driver-pending/extension-member-catalog-{add,drop}` and `extension-drop-with-catalog-members`, applied up and down natively; the driver's `ALTER EXTENSION` allowlist test in `libs/postgresql-driver/tests/script.test.ts` (no change to `script.ts`: the leading key words already allow every form).
+
+### plpgsql present by default (PGO-11-5)
+
+ADR 0061 Decision 13.4; messages checked natively on PostgreSQL 18.7 (`tests/native/extensions.ts`, fixture `migrations-driver-pending/extension-plpgsql-drop`, `tests/extensions.test.ts`).
+
+- **Model.** `defaultExtension` (`model/extensions/declarations.ts`) is `{ name: "plpgsql" }`, with no schema, because core `validateDatabase` refuses an extension in an undeclared namespace and `pg_catalog` never is; `extensionSchema` reads it as `pg_catalog`. Replay's initial state and `emptyDatabaseSchema` hold it; a dropped `plpgsql` is absent. No core change.
+- **Replay.** `CREATE EXTENSION plpgsql` while present is `DuplicateExtension` (`IF NOT EXISTS`: no effect); after a drop it records the default entry, and with a `SCHEMA` other than `pg_catalog` it is `IncompatibleChange` (0A000). `ALTER EXTENSION plpgsql SET SCHEMA pg_catalog` is a no-op, any other schema `does not support SET SCHEMA`. `DROP EXTENSION plpgsql` is `DependentObject` (2BP01, `function f() depends on language plpgsql`) while a `plpgsql` function or procedure exists; `CASCADE` drops them. `isDeclaredExtension` looks `plpgsql` up like any extension.
+- **Planner decision (do not reinterpret).** `CREATE [OR REPLACE] FUNCTION | PROCEDURE … LANGUAGE plpgsql` while `plpgsql` is absent is `UndeclaredExtension` (`missing` `["extension","plpgsql"]`), with PostgreSQL's 42704 `language "plpgsql" does not exist` and hint `Use CREATE EXTENSION to load the language into the database.`. Other language names stay as written (Decision 7.4); `DO` stays `OpaqueStatement`.
+- **Generate and write-back.** `extensionOperations` writes nothing while the default entry is on both sides; a drop is `DROP EXTENSION plpgsql` after what uses it, a return is `CREATE EXTENSION plpgsql` before it. `SCHEMA` is left out by name, with or without a pinned `VERSION` (PostgreSQL refuses `SCHEMA public`, 0A000); other extensions keep `SCHEMA schema ?? public`. Language users are labelled as `getObjectDescription` does (`functionLabel` in `model/extension-members.ts`: `function f() depends on language plpgsql`, `function s.f()` outside `public`, procedures too). Native test: "plpgsql is refused as PostgreSQL refuses it (Decision 13.4)" (drop with a routine, `SCHEMA public`, a routine after the drop). `fromDatabaseSchema` never writes the entry, writes `DROP EXTENSION plpgsql` first when the model lacks it, and writes a comment on it.
+- **Breaking changes.** Every PostgreSQL model's JSON, snapshot and fingerprint holds the default entry. `BuiltinExtension` is gone; `builtinExtension` is `defaultExtension`.
+
+## External roles, databases and tablespaces (ADR 0074, PGP-02)
+
+`DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE name` (ADR 0074 Decisions 3.1, 8.1, 8.2): `DeclareExternalRole`, `DeclareExternalDatabase` and `DeclareExternalTablespace`, `{ _tag, name }`, built by `nameDeclarationRule` in `codecs/declare-external.ts` under the keys `DECLARE_ROLE`, `DECLARE_DATABASE` and `DECLARE_TABLESPACE`. Rejected clauses (`… in an external declaration is not supported yet`): ROLE `WITH`, `IN ROLE`, `IN GROUP`, `LOGIN`, `PASSWORD`; DATABASE `WITH`, `OWNER`, `TEMPLATE`, `ENCODING`; TABLESPACE `OWNER`, `LOCATION`, `WITH`; `IF NOT EXISTS` for all. The statements are outside the syntax coverage count.
+
+Replay (`declareExternalCluster` in `database.ts`): every declaration is written to `externals.roles | databases | tablespaces` as `{ name }`, so `validateDatabase` reports `DuplicateExternal` for a name declared twice. They count for the whole replay wherever they are declared; role and tablespace references resolve against them (below). Seeded externals (`model/seeded-externals.ts`) work as for publications: a declaration of the document shadows the seeded name. Reserved names are `IncompatibleChange` with PostgreSQL 18.7's messages (42939) and are not recorded: a role `public`, `none` (`role name "public" is reserved`) or `pg_…` (the same, then `Role names starting with "pg_" are reserved.`); a tablespace `pg_…` (`unacceptable tablespace name "pg_x"`, then `The prefix "pg_" is reserved for system tablespaces.`). A database has no reserved name. `DuplicateRole | Database | Tablespace` (declared and created) come from the `CREATE` statements. `externalStatements` writes them after the other externals: roles, databases, tablespaces, each by name. Tests: `tests/declare-external-cluster.test.ts`.
+
+## Role references (ADR 0074 Decision 3.2, PGP-02-3)
+
+One resolver, `resolveRole` in `model/roles.ts`, and one list of the references of each statement, `roleReferences` (same file): every `OWNER TO` (tables and foreign tables, views, materialized views, sequences, schemas, routines, types, domains, collations, event triggers, statistics, operators, operator classes and families, conversions, languages, text search configurations and dictionaries, wrappers, servers, publications, subscriptions), `CREATE SCHEMA … AUTHORIZATION`, the `OWNED BY` of `ALL IN TABLESPACE`, the roles of `CREATE | ALTER POLICY … TO` and the role of `CREATE | ALTER | DROP USER MAPPING FOR`. `checkRoles` in `database.ts` runs after each statement and reports `UndeclaredRole` (`<verb>: role "x" does not exist`, the verb as the sibling `UndeclaredServer` messages build it) or, for `none`, `IncompatibleChange` (`role name "none" is reserved`). Resolution order: `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER`, `USER` (the migration role, as recorded today); `public` (accepted for a policy and a user mapping, `role "public" does not exist` elsewhere); `none`; a predefined role (`builtinRoles()`); an external role (seeded, or declared anywhere in the replayed statements); a role of `environment.roles`. The model keeps what it kept (owners, policy roles, user mapping keys), so generated migrations do not change. An external role is a use (`uses.role`, `ExternalUse.externals.roles`); predefined roles, `PUBLIC` and the role words are not. The language service hides an `UndeclaredRole` whose role the document does not declare (`declaredNames().roles`).
+
+**Order and limits.** A statement already refused is not checked for its roles (PostgreSQL looks the object up first); a user mapping statement is checked first (it reads its role before its server), and `DROP USER MAPPING IF EXISTS` skips a missing role. `ALTER … IF EXISTS` on a missing object with an undeclared role is refused although PostgreSQL skips it (sound before exact). Tests: `tests/role-references.test.ts`; the other tests declare their roles with `withRoles` (`tests/declared-roles.ts`, which declares the roles a text names), and `workflow.ts` `modelOf` does the same for the migration fixtures. A schema file written back by `fromDatabaseSchema` carries the `DECLARE EXTERNAL ROLE` lines of the model's externals; native tests strip them before the engine runs the text (`withoutDeclarations`).
+
+**Breaking changes.** An undeclared named role in the places above was recorded as written and is now `UndeclaredRole`; `builtinCatalog` has `rolesRows`. The real-world corpus report counts 85 more statements as `UndeclaredRole`: dumps name their owners and declare none.
+
+## Tablespace references (ADR 0074 Decision 8.3, PGP-02-4)
+
+One resolver, `resolveTablespaces` in `model/tablespaces.ts`, and one list of the references of each statement, `tablespaceReferences` (same file): the `TABLESPACE` of `CREATE TABLE` (temporary, `AS` and partition forms included), `CREATE INDEX` and `CREATE MATERIALIZED VIEW`; the `USING INDEX TABLESPACE` of column and table `PRIMARY KEY`, `UNIQUE` and `EXCLUDE` constraints, in `CREATE TABLE` and `ALTER TABLE ADD`; `SET TABLESPACE` of `ALTER TABLE | INDEX | MATERIALIZED VIEW`; and both names of `ALL IN TABLESPACE`. `checkTablespaces` in `database.ts` runs after each statement, before `checkRoles`, and reports the first reference that fails. Order: every name is looked up (`pg_default` and `pg_global`, an external tablespace seeded or declared anywhere in the replayed statements, then `environment.tablespaces`), `UndeclaredTablespace` is `<verb>: tablespace "x" does not exist`; then `pg_global` is `IncompatibleChange`: `only shared relations can be placed in pg_global tablespace`, or `cannot move relations in to or out of pg_global tablespace` for `ALL IN TABLESPACE` (both without a verb, as PostgreSQL words them). A statement already refused is not checked. The model keeps what it kept (`pg_default` absent), so generated migrations do not change. An external tablespace is a use (`uses.tablespace`, `ExternalUse.externals.tablespaces`); `pg_default` and `pg_global` are not. The language service hides an `UndeclaredTablespace` whose tablespace the document does not declare (`declaredNames().tablespaces`). Tests: `tests/tablespace-references.test.ts`; `tests/declared-roles.ts` (`withRoles`) declares the tablespaces of a replay test's statements.
+
+### Diagnostic codes of Decision 13.1 and the driver preflight (PGP-02-5)
+
+Planner decision: "The codes of ADR 0074 Decision 13.1 are replay diagnostics (`DiffDiagnostic.code`), not lowering codes: `MigrationDiagnosticCode` (`migration/plan.ts`) lists the codes lowering raises, and lowering raises none of them, so it is unchanged. PGP-02 raises `UndeclaredRole`, `UndeclaredTablespace` and `UnmanagedClusterObject` (core); `DuplicateRole` and `UndeclaredParameter` arrive with PGP-03, `UndeclaredDatabase`, `DuplicateDatabase` and `DuplicateTablespace` with PGP-04, `ExternalObjectPrivilege` with PGP-05, with the statements that raise them, so no code exists that nothing raises. The language service's precondition pattern already matches `Undeclared…` and `Duplicate…`." Amended at PGP-03-1: UndeclaredDatabase arrives with PGP-03 (ALTER ROLE … IN DATABASE, decision D5 of "Roles and membership"), DuplicateDatabase and DuplicateTablespace with PGP-04.
+
+The driver (`libs/postgresql-driver/src/externals.ts`) checks external roles, databases and tablespaces by name (`pg_roles.rolname`, `pg_database.datname`, `pg_tablespace.spcname`; `role r is missing`), after publications in `inOrder`.
+
+**Breaking changes.** A tablespace other than `pg_default` was recorded as written and is now `UndeclaredTablespace` unless declared; `pg_global` is `IncompatibleChange`.
+
+## Roles and membership (ADR 0074 Decision 4, PGP-03)
+
+### Planner decisions (PGP-03-1)
+
+D1. Targets that replay did not create. `ALTER ROLE | USER | GROUP` (attributes, `SET`, `RESET`, `RENAME TO`), `DROP ROLE | USER | GROUP`, membership `GRANT` and `REVOKE`, `ALTER GROUP … ADD | DROP USER`, `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` resolve their target with `resolveRole` (`model/roles.ts`) like any role reference. They make only the refusals PostgreSQL makes: a missing role is 42704 `UndeclaredRole`; a predefined role, `public`, `none` and the role words follow ADR 0074's refusal table. So an external role, a predefined role where PostgreSQL accepts it, and the migration role (`CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER`, `USER`) are accepted targets. Their attributes, settings and comments are not known and are not kept. The statement records its `environment.changes` entry and what later checks need: memberships (D3), and for `DROP` and `RENAME TO`, that the old name no longer resolves after the statement while the new name does. An external declaration counts for the whole replay, so the cluster state records an external role dropped or renamed away and `resolveRole` refuses it after that statement, as the engine would. A `CREATE ROLE` of that name afterwards is not `DuplicateRole`. `DuplicateRole` (Decision 13.3) is for a name that resolves at the statement. Reason: ADR 0074's refusal table lists only a missing role for `ALTER` and `DROP ROLE`, and invariant 1 makes refusals mirror PostgreSQL's. The "is external, which another tool owns" rule of ADR 0073 Decision 17 and `ExternalObjectComment` guard objects of the managed database. Roles are cluster objects outside it, and `UnmanagedClusterObject` already refuses these statements in schema files.
+
+D2. Cluster state. `environment.roles` holds the roles the cluster state has at the end of replay: roles created by replay, and the new name of a renamed external role, with an empty definition. Each definition holds the attributes PostgreSQL stores (`postgresql:` keys: superuser, createdb, createrole, inherit, login, replication, bypassrls, connection limit, valid until as written). A password is `"set"` or `"null"` and its text is never kept. The definition also holds settings per database (D5), the comment and security labels (D9). Attributes not known are never invented. `resolveRole`'s `environment` scope reads this state at the statement instead of today's empty `environmentRoles` in `database.ts`. Every environment statement records one `environment.changes` entry. The kind is `role` and the action is `create`, `alter` or `drop`. The name is the role as the model records it: a folded name, or `CURRENT_USER` for the role words. A rename is `alter` of the old name. Membership `GRANT` and `REVOKE`, `ALTER GROUP` and `COMMENT` or `SECURITY LABEL ON ROLE` are `alter` of the granted role, group or target. `ALTER ROLE ALL … SET | RESET` records `{ kind: "parameter", action: "alter", name }`, with the parameter as stored, or `ALL` for `RESET ALL`. The new replay state joins `ReplayCopy` in `database.ts`.
+
+D3. Memberships. Replay keeps every membership in its state, whatever the roles' origin (created, external, predefined, or the migration role as `CURRENT_USER`), as `pg_auth_members` does: role, member, grantor, admin, inherit and set. Created roles show theirs in their `environment.roles` definition. Defaults: `ADMIN` false, `SET` true, `INHERIT` the member's `INHERIT` attribute when the member is a role replay created, otherwise recorded as unknown. The grantor is the resolved `GRANTED BY` role, otherwise the migration role. `REVOKE` without `GRANTED BY` matches the migration role's grants. A `REVOKE` that matches no membership is accepted with no change, since PostgreSQL only warns. The migration role is one node (`CURRENT_USER`) of the membership graph for cycle checks. A named role is never assumed to be it (ADR 0074 Decision 3.3, known limit). `DROP ROLE` removes the dropped role's memberships silently, as PostgreSQL does.
+
+D4. Implicit `ADMIN` membership (Decision 4.1). A role that the migration role creates gets no implicit membership in replay. Whether the migration role is a superuser (no membership) or a `CREATEROLE` role (an `ADMIN` membership granted by the bootstrap superuser) is not known (Decision 12.1). No check of replay depends on it: a cycle needs a named member, and a `REVOKE` of a missing membership only warns. A role created after a switch to a role of the cluster state known not to be a superuser gets the membership PostgreSQL records (admin true, inherit and set false, grantor the bootstrap superuser recorded as the migration role; PGP-07-4).
+
+D5. `IN DATABASE`. A database name resolves through one resolver, `resolveDatabase` in a new `model/databases.ts`, which PGP-04 reuses. The order is `template0`, `template1`, `postgres`, an external database (seeded or declared anywhere in the replayed statements), then `environment.databases` (empty until PGP-04; ended by PGP-04-5). Otherwise it is `UndeclaredDatabase`: `<verb>: database "x" does not exist` (3D000), with the verb as the role and tablespace messages build it. An external database is recorded as a use (`uses.database`, which `model/external-uses.ts` gains as it has `role` and `tablespace`). The migration's own database has no known name: name it with `DECLARE EXTERNAL DATABASE`.
+
+D6. Role settings (Decision 4.2). The parameter name goes through `resolveSetting` (`model/function-settings.ts`, the one copy). An unknown name is `UndeclaredParameter` (42704 `unrecognized configuration parameter "x"`). An invalid custom name keeps PostgreSQL's message as `IncompatibleChange`. A dotted name is accepted as written. `role` and `session_authorization` are accepted. The function `SET` keeps its own code: ADR 0061 is unchanged. The refusal by the parameter's context (55P02 messages of ADR 0074's refusal table: `internal`, `postmaster`, `sighup`, `backend`, `superuser-backend`) needs each setting's `pg_settings.context`. The generated built-in catalog gains it, regenerated from PostgreSQL 18.7 and checked by `tests/native/builtin-catalog.ts`. `SET transaction_deferrable` is refused with PostgreSQL's 25001 message (`IncompatibleChange`), whatever the value. Whether `RESET` is checked by context is checked natively and mirrored. Values are recorded as written, and `FROM CURRENT` as from-current (its value is not known). `RESET ALL` removes the settings of that role and database scope. Settings are kept for roles replay created, per database or none. For other targets only the change is recorded. `ALTER ROLE ALL` takes settings and never attributes, as PostgreSQL's grammar has it.
+
+D7. `DROP ROLE` dependents (Decision 4.4). One helper in `model/roles.ts` lists a role's dependents. In PGP-03 these are the owners of every model object that keeps `postgresql:owner` (schemas included) and policy targets. User mappings count if PostgreSQL 18.7 lists them as dependents: check natively and mirror. PGP-04 adds database and tablespace owners, PGP-05 privileges and PGP-06 default privileges, through the same helper. The message is the package's `DependentObject` form: `<verb>: role "x" cannot be dropped because some objects depend on it (<first dependent as PostgreSQL's detail line words it, e.g. owner of table t>)`. A list drops all or none.
+
+D8. Renames follow (Decision 3.4). One helper in `model/roles.ts` renames every reference to a role: owners of every kind, schema owners, policy roles, user mapping keys, memberships (roles, members and grantors) and the cluster-state entry. A schema model that never renames a role is unchanged, so generated migrations do not change.
+
+D9. `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` (Decision 4.5). They resolve their role (D1). They are kept in the created role's `environment.roles` definition; `COMMENT … IS NULL` or `''` removes the comment. For other roles only the change is recorded. The provider rule of `SECURITY LABEL` is the one the other kinds use (`model/security-labels.ts`). `DATABASE`, `TABLESPACE` and `LARGE OBJECT` keep their `NotModelledYet` until PGP-04 and PGP-05. Ended by PGP-04-7 and PGP-05-3.
+
+D10. Parse scope and interim state. PGP-03-2 parses every PGP-03 form. Statement-level `GRANT` and `REVOKE` parse only role membership in PGP-03. Forms with `ON …` stay unparsed until PGP-04 and PGP-05, and the `CREATE SCHEMA` element `grantRule` is unchanged. Membership grantees take no `GROUP`: the engine refuses `GRANT r TO GROUP g`, and PGP-09 adds its rejection probe. `PUBLIC` parses as the role name `public`, which replay refuses with `UndeclaredRole` (`role "public" does not exist`). Until the PGP-03 task that models a form lands, replay answers `NotModelledYet` for it with `<statement>: … is not modelled yet`. Each of PGP-03-3, PGP-03-4, PGP-03-5 and PGP-03-6 removes the interim refusal of its forms, and none is left when PGP-03 closes. The driver allows the leading words `GRANT` and `REVOKE` as a whole (Decision 11.1), because finalize's parse is the full check. The interim refusals are ended by PGP-03-6, the unparsed `ON` forms by PGP-04 and PGP-05.
+
+### Parse (PGP-03-2)
+
+Codecs: `codecs/role.ts` (`CreateRole`, `AlterRole`, `AlterRoleRename`, `AlterRoleSetting`, `AlterGroupMembers`, `DropRole`) and `codecs/grant.ts` (`GrantRole`, `RevokeRole`). Keys: `ROLE`, `USER`, `GROUP` under `CREATE`, `ALTER` and `DROP`, and `STATEMENT_GRANT`, `STATEMENT_REVOKE`. `USER` is shared with the user mappings: one codec per verb reads the mapping when it reads, else the role. Kept fields: the written `kind` (`ROLE`, `USER`, `GROUP`), `WITH`, the options in written order (conflicting or repeated ones are read; replay refuses them), `ENCRYPTED`, `IN ROLE` vs `IN GROUP`, `ROLE` vs `USER`, `TO` vs `=` of `SET` (the function `SET` value type), the membership `WITH` options as written. `RESTRICT` is read and not kept. A password is kept as written in the AST and never in the model. `ALTER ROLE ALL` is `all: true` with no `role`. A membership role list reads `SELECT`, `REFERENCES` and `CREATE` as role names, as PostgreSQL's `privilege_list` does; grantees are `role_spec` and `PUBLIC` is the role `public`. Rejected: `ALTER ROLE IF EXISTS`, `SYSID`, `IN ROLE`, `ROLE`, `ADMIN` and `USER` options of `ALTER ROLE`, `ALTER ROLE ALL` and `IN DATABASE` without `SET` or `RESET`, `SET` and options of `ALTER GROUP`, `GRANT r TO GROUP g`, and every `GRANT` and `REVOKE` with `ON` (a named "not supported" parse error). Replay (ended by PGP-03-6): `roleNotModelled` reported `NotModelledYet` and changed nothing. Breaking changes: the `CREATE`, `ALTER` and `DROP` "expected" lists name `GROUP` and `ROLE`; `ROLE` statements no longer fail to parse.
+
+### Role objects (PGP-03-3)
+
+`CREATE ROLE | USER | GROUP`, `ALTER` with attributes and `RENAME TO`, and `DROP … [IF EXISTS]` are modelled. `model/role-statements.ts` holds the cluster state (`ClusterState`, part of `ReplayCopy`: changes, memberships, removed external names, roles) and `createRole`, `alterRole`, `renameRole`, `dropRole`; `environmentOf` writes `environment.changes` and `environment.roles` (`postgresql:` keys; memberships of a created role, on either side, under `postgresql:memberships`). `roleScope` is what `resolveRole` reads. `model/roles.ts` holds `roleDependents` (D7) and `renameRoleReferences` (D8); user mappings are dependents, as on 18.7. `addMembership` (cycles, `pg_database_owner`) is shared with PGP-03-4. A refused statement changes nothing.
+
+Order of checks, as PostgreSQL 18.7 (`tests/native/roles.ts`):
+
+- `CREATE`: `public`, `none`; conflicting options; connection limit; `pg_` prefix; duplicate; `IN ROLE`, then `ADMIN`, then `ROLE` lists.
+- `ALTER`: `pg_` target; conflicting options; connection limit; missing role.
+- `RENAME TO`: role word, `public` or `none`; missing role; `pg_` old, then new name; duplicate.
+- `DROP`: per role, role word or missing role; then per role, predefined or first dependent.
+
+`CREATE ROLE … IN ROLE | ROLE pg_database_owner` is `IncompatibleChange` (0A000, `cannot have explicit members`, `cannot be a member of any role`). `VALID UNTIL` text is not checked.
+The coverage report moved from 2986 to 3178 modelled probes and from 221 to 24 blocked by setup: 77 role probes, and 115 probes of earlier roadmaps (the rest is PGP-07's).
+
+**Breaking changes.** These statements no longer answer `NotModelledYet`; `environment` is now written.
+
+### Membership (PGP-03-4)
+
+`GRANT`, `REVOKE` and `ALTER GROUP … ADD | DROP USER` are modelled (`changeRoleMembership` and `alterGroupMembers` in `model/role-statements.ts`), all or none. As on PostgreSQL 18.7 (`tests/native/roles.ts`):
+
+- Resolution order: `GRANTED BY`, members, then each granted role. `ALTER GROUP` resolves the group first and refuses a predefined one, as `ALTER ROLE` does.
+- A re-grant changes only the options written; a repeated option takes its last value.
+- A cycle check also sees the built-in memberships of `pg_monitor`.
+- `REVOKE` and `DROP USER` without `CASCADE` answer `dependent privileges exist` when the member, left without admin option, is the grantor of other grants of the role.
+- A role that is the grantor of a membership between other roles cannot be dropped (`privileges for membership of role m in role r`).
+
+**Known limits.** The grantor's right to grant or revoke is not checked (`permission denied to grant privileges as role`, `ADMIN option cannot be granted back to your own grantor`): it depends on superuser status, which replay does not know. A grant without `GRANTED BY` records the migration role as grantor (D3), while PostgreSQL records the bootstrap superuser for a superuser; so revoking the migration role's own admin membership can be `DependentObject` here and accepted there.
+
+**Breaking changes.** These statements no longer answer `NotModelledYet`.
+
+### Role settings (PGP-03-5)
+
+`ALTER ROLE | USER … SET | RESET` is modelled: `alterRoleSetting` (`model/role-statements.ts`), with the parameter rules in `model/role-settings.ts` and `IN DATABASE` through `model/databases.ts`. A created role keeps `postgresql:settings`, a list of `{ database?, name, value }` sorted by database and name; a value is the text `pg_db_role_setting` holds or `{ fromCurrent: true }`. As on PostgreSQL 18.7 (`tests/native/roles.ts`):
+
+- Order: role, database, value count, name, context.
+- `RESET` and `TO DEFAULT` are checked by context, and `seed`, `transaction_deferrable`, `transaction_isolation` and `transaction_read_only` "cannot be reset", only when the role has settings in that scope. For other targets replay does not know, and accepts.
+- `seed`, `ssl_renegotiation_limit` and `is_superuser` are hidden from `pg_settings` and known here only; a function `SET` is unchanged.
+
+**Known limits.** An unknown name in `RESET` is refused (ADR 0074's refusal table), while PostgreSQL accepts it when the role has no setting in that scope. Values are not checked.
+
+**Breaking changes.** These statements no longer answer `NotModelledYet`. `settingsRows` holds `name\tcontext`.
+
+### Comments, labels and driver (PGP-03-6)
+
+`COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` are modelled (D9): `resolveComment` resolves the role, and `commentOnRole` and `labelRole` (`model/role-statements.ts`) write `postgresql:comment` and `postgresql:securityLabels` (`{ provider?, label }` sorted by provider) on a created role. PostgreSQL reads a plain name there, so `none`, `public` and a quoted word for the running role are missing roles. The driver allowlist takes `CREATE|ALTER|DROP ROLE|USER|GROUP`, `GRANT`, `REVOKE` and both statements on roles (`tests/allowlist-forms.native.test.ts`).
+
+**Breaking changes of PGP-03.**
+
+- Role and membership statements parse, and are replayed instead of failing to parse; `CREATE`, `ALTER` and `DROP` "expected" lists name `GROUP` and `ROLE`.
+- Replay writes `environment.changes` and `environment.roles`.
+- `settingsRows` of the built-in catalog holds `name\tcontext`.
+- `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` no longer answer `NotModelledYet`, and `COMMENT ON ROLE … IS ''` parses, encoding as `IS NULL`.
+- The driver runs the role statements, leading `GRANT` and `REVOKE`, and comments and labels on roles, which it refused.
+
+## Databases, tablespaces, ALTER SYSTEM and cluster privileges (ADR 0074 Decisions 8 and 9, PGP-04)
+
+### Planner decisions (PGP-04-1)
+
+E1. Targets that replay did not create. `ALTER` and `DROP DATABASE`, `ALTER` and `DROP TABLESPACE`, `GRANT` and `REVOKE` on them, `COMMENT ON` and `SECURITY LABEL ON` them follow D1 of the roles section. An external database or tablespace, the cluster's own databases (`postgres`, `template0`, `template1`), `pg_default` and `pg_global` are accepted targets wherever PostgreSQL accepts them. Their attributes, settings, comments and labels are not known and not kept; the statement records its `environment.changes` entry and what later checks need (E3, E4, E8). The cluster state records a name dropped or renamed away, per kind, and the resolver refuses it after that statement; a later `CREATE` of that name is not a duplicate. `DuplicateDatabase` and `DuplicateTablespace` are for a name that resolves at the statement (`postgres` and a declared external included). Reason: the same rule as roles; the refusal table of ADR 0074 lists only a missing name, and invariant 1 makes refusals mirror PostgreSQL's.
+
+E2. Cluster state. `environment.databases` and `environment.tablespaces` hold what replay created, the new name of a renamed object it did not create (empty definition), and an object it did not create on which it knows privileges (E8; the definition holds only those). `environment.parameters` holds one entry per parameter with an `ALTER SYSTEM` value or known privileges. Definitions use `postgresql:` keys; what is not known is absent, never invented. The owner is under `postgresql:owner`, absent for the migration role. Every statement records one `environment.changes` entry per named object: kind `database`, `tablespace` or `parameter`, action `create`, `alter` or `drop`; a rename is `alter` of the old name; `GRANT`, `REVOKE`, `COMMENT` and `SECURITY LABEL` are `alter`; `ALTER SYSTEM RESET ALL` is `alter` of parameter `ALL`. The new state joins `ClusterState`, so `ReplayCopy` copies it.
+
+E3. System tablespaces and their rename. PostgreSQL accepts `ALTER TABLESPACE pg_default RENAME TO x` (native check 12), and the tablespace stays the default one. Replay keeps the current name of `pg_default` and of `pg_global`. After the rename, `pg_default` no longer resolves (`UndeclaredTablespace`) and `x` names the default tablespace. When a system tablespace has been renamed, replay applies a statement with each tablespace name that denotes it read as `pg_default` or `pg_global`, so a relation placed in `x` records no tablespace, as today, and `ALL IN TABLESPACE x` moves the relations that record none. Names are resolved on the statement as written. The schema model is therefore the same with and without the rename. Reason: PostgreSQL stores the tablespace by OID, and the model's absent value means that OID, not the name.
+
+E4. `DROP TABLESPACE`. `pg_default` and `pg_global`, under any name, are refused (42501, `permission denied for tablespace x`). A tablespace used by an object of the model (table, index, constraint index, materialized view, index of a materialized view) or by a database of the cluster state is refused with PostgreSQL's message, `IncompatibleChange` for 55000 (`tablespace "x" is not empty`), `DependentObject` for 2BP01 (what PostgreSQL answers when a relation without storage, a partitioned table or index, names it; checked natively). This applies to an external tablespace too. Objects of other databases are not known.
+
+E5. Databases. A created database keeps its owner, tablespace, connection limit, allow-connections and template flags (with PostgreSQL's defaults), and the encoding (canonical name), strategy, locale, provider, rules, collation version and OID as written when written. A tablespace not written is the template's when replay knows it, otherwise absent. Refusals that the text of the statement alone decides are mirrored (`IncompatibleChange` with PostgreSQL's message, each checked natively): repeated options, connection limit, OID, unknown encoding, strategy or locale provider, and options that contradict the written provider. What depends on the template's contents or on the host (locale names, encoding and locale agreement, databases in use, the current database) is not mirrored. The owner in `CREATE DATABASE` is a plain name to PostgreSQL, not a role specification. `REFRESH COLLATION VERSION` removes a recorded version: the new one is the host's. `DROP DATABASE` refuses a template: a created one with `IS_TEMPLATE true`, and `template0` and `template1` until `IS_TEMPLATE false`; an external database's flag is not known and it is accepted.
+
+E6. Database settings. `ALTER DATABASE d SET | RESET` uses `roleSetting` (`model/role-settings.ts`), the one copy of the parameter rules (D6). PostgreSQL stores `ALTER ROLE ALL IN DATABASE d SET` and `ALTER DATABASE d SET` in the same row, so both write the settings of the created database `d`. A rename of a database renames it in the settings of roles (`IN DATABASE`), and a drop removes those settings.
+
+E7. `ALTER SYSTEM`. The name is checked as D6 checks it (`UndeclaredParameter`, also for `RESET` of an unknown name). The parameters it cannot take (context `internal` and those PostgreSQL keeps out of its configuration file) are one curated list, checked natively over every setting of the built-in catalog; the message is `parameter "x" cannot be changed`. The value is recorded as written in the parameter's entry; `TO DEFAULT` and `RESET` remove it, `RESET ALL` removes all. `FROM CURRENT` and `TIME ZONE` are not part of its grammar.
+
+E8. Privileges on databases, tablespaces and parameters (Decision 8.4). One access-list helper, `model/access-lists.ts`, holds the rules of Decision 5.3 (items `(grantee, privilege, grantable, grantor)`, defaults per kind and owner, grant, revoke with `CASCADE`, grant options, owner change); PGP-05 reuses it for the objects of the database. A created object's list is complete: it starts from PostgreSQL's default, a list equal to the default is absent, and an empty list is kept. For an object replay did not create, and for a parameter, only the items replay granted are known: `GRANT` adds them, `REVOKE` removes them, and a `REVOKE` that matches none changes nothing, as in PostgreSQL. The known items are what `DROP ROLE` needs. Lists compare as sets and are stored sorted. `PUBLIC` is recorded as `public`. The grantor is the owner of a created object, whoever runs the statement (native check 6: PostgreSQL records the owner for the owner, a superuser and a member of the owner), and the migration role for other targets; the case where the migration role holds only a grant option is a known limit. `GRANTED BY` accepts the words for the running role and refuses a named role (0A000 `grantor must be current user`): a named role is never assumed to be the migration role. After a role switch, the grantor and `GRANTED BY` follow H5.
+
+E9. Stricter than PostgreSQL. `REVOKE … ON PARAMETER` of an unknown name and `COMMENT ON DATABASE` of a missing database only do nothing or warn in PostgreSQL. Replay refuses them (`UndeclaredParameter`, `UndeclaredDatabase`), because Decision 1.4 refuses a name the model cannot resolve. Known limits, like `RESET` of an unknown name.
+
+E10. Parse scope and interim state. PGP-04-3 parses every PGP-04 form. The object privilege statements are `GrantPrivileges` and `RevokePrivileges`, whose target union holds DATABASE, TABLESPACE and PARAMETER in PGP-04; every other `ON` target stays a named rejection until PGP-05 extends the union. The `Grant` schema element of `CREATE SCHEMA` is unchanged until PGP-05. `ALTER DATABASE d [WITH] TABLESPACE t` is another spelling of `SET TABLESPACE` and reads to the same node. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGP-04 closes. The unparsed `ON` targets are ended by PGP-05-3. The refusals of the driver (Decisions 8.5 and 9.2) are read from the parsed statement, as `transactionRefusal` does.
+
+### Parse (PGP-04-3)
+
+Codecs and nodes (keys):
+
+- `codecs/database.ts`: `CreateDatabase` (`DATABASE`); `AlterDatabase`, `AlterDatabaseRename | Owner | Tablespace | RefreshCollationVersion | Setting` (`ALTER_DATABASE`); `DropDatabase` (`DROP_DATABASE`).
+- `codecs/tablespace.ts`: `CreateTablespace` (`TABLESPACE`); `AlterTablespaceRename | Owner | Options` (`ALTER_TABLESPACE`); `DropTablespace` (`DROP_TABLESPACE`).
+- `codecs/alter-system.ts`: `AlterSystem` (`ALTER_SYSTEM`).
+- `codecs/grant.ts`: `GrantPrivileges`, `RevokePrivileges`, read under `STATEMENT_GRANT` and `STATEMENT_REVOKE` when `ON` follows the list, else role membership. `target` is `{ kind: DATABASE | TABLESPACE | PARAMETER, names }`.
+
+`codecs/settings.ts` holds the setting clause of `ALTER ROLE`, `ALTER DATABASE` and `ALTER SYSTEM`.
+
+Kept: database options in written order with repeats, each value as `number`, `string`, `identifier` (boolean words included) or `default`; `GROUP role`; every privilege word on any target. Dropped: `=` and `WITH` of database options, `WITH` and repeats of `(FORCE)`, `RESTRICT`; `TEMP` is `TEMPORARY`; `[WITH] TABLESPACE t` is `SET TABLESPACE t`.
+
+Rejected: an unknown database option, by name (`LOCATION` included, which PostgreSQL accepts and ignores with a warning); `ALTER SYSTEM SET … FROM CURRENT` and `TIME ZONE`; column privileges and every other `ON` target, by name (ended by PGP-05-3). `ALTER DATABASE d SET tablespace = x`, which PostgreSQL reads as an unknown setting, is a parse error.
+
+Replay (ended by PGP-04-7): `NotModelledYet`, nothing changed.
+
+Breaking changes: these statements no longer fail to parse; the `CREATE`, `ALTER` and `DROP` "expected" lists name `DATABASE` and `TABLESPACE`, `ALTER` also `SYSTEM`; a `GRANT` or `REVOKE` with another `ON` target now names that target; `RoleSetting` moved to `codecs/settings.ts` (same export).
+
+### Tablespaces (PGP-04-4)
+
+`CREATE`, `ALTER` and `DROP TABLESPACE` are modelled: `model/tablespace-statements.ts`, checked natively by `tests/native/tablespaces.ts`. A refused statement changes nothing.
+
+State, in `ClusterState`: `tablespaces` (a created one with `postgresql:owner`, `postgresql:location` and `postgresql:options`; a renamed one replay did not create with an empty definition), `removedTablespaces` (external names dropped or renamed away) and `systemTablespaces` (current names of `pg_default` and `pg_global`). `environment.tablespaces` lists the first. `model/tablespaces.ts` holds the resolver, `visitTablespaces` (every place the model holds a tablespace: renames and `DROP` use it) and `withSystemNames` (after a system tablespace is renamed, statements apply with its new name read as the system name; names resolve as written).
+
+Order of checks:
+
+- `CREATE`: owner; `pg_` prefix; duplicate; options.
+- `OWNER TO`: role; missing tablespace. `SET`, `RESET`: missing; options.
+- `RENAME TO`: missing; `pg_` new name; duplicate.
+- `DROP`: missing (`IF EXISTS` skips it); system tablespace; a partitioned table or index in it (`DependentObject`); any other use (`is not empty`).
+
+`RESET` checks no name and refuses a value, as PostgreSQL does.
+
+Limits: the location is not checked; a use by another database is known only for databases of the cluster state and those a statement moved.
+
+Breaking changes: these statements no longer answer `NotModelledYet`; `environment.tablespaces` is written; a real storage parameter of `nan` (tables and columns too) is now refused.
+
+### Databases (PGP-04-5)
+
+`CREATE`, `ALTER` and `DROP DATABASE` are modelled: `model/database-statements.ts`, checked natively by `tests/native/databases.ts`. A refused statement changes nothing.
+
+State, in `ClusterState`: `databases` (a created one with `postgresql:allowConnections`, `connectionLimit`, `isTemplate`, `owner`, `tablespace`, `settings`, and as written `encoding` (canonical), `strategy`, `locale`, `lcCollate`, `lcCtype`, `builtinLocale`, `icuLocale`, `icuRules`, `localeProvider`, `collationVersion`, `oid`; a renamed one replay did not create with an empty definition), `removedDatabases`, and `databaseFacts`, outside `environment`: the template flag and tablespace that statements set on a database replay did not create, for `DROP DATABASE` and `DROP TABLESPACE`. `environment.databases` lists the first. `ALTER DATABASE d SET` and `ALTER ROLE ALL IN DATABASE d SET` write the same `postgresql:settings` (E6).
+
+Order of checks:
+
+- `CREATE`: each option in written order (repeated; `OID`); encoding; locale provider; `IS_TEMPLATE`, `ALLOW_CONNECTIONS`, `CONNECTION LIMIT`; owner; template; strategy; `BUILTIN_LOCALE`, `ICU_LOCALE`, `ICU_RULES` against a written provider; tablespace; duplicate name; `OID` in use.
+- `ALTER` options: repeated; the three values; missing database. `DEFAULT` sets the default. In `CREATE` it is as if not written, except `OID DEFAULT`, which PostgreSQL refuses.
+- `OWNER TO`: role; database. `SET TABLESPACE`: database; missing tablespace; `pg_global`. `SET | RESET`: database, then as for a role. `RENAME TO`: missing; duplicate.
+- `DROP`: missing (`IF EXISTS` records the change); template.
+
+`OID` in use is refused although ADR 0074's refusal table does not list it: the cluster state decides it.
+
+Limits: locale names, encoding and locale agreement, a missing locale of a provider, a provider not written, databases in use and the current database are not checked. An `OID` of a database replay did not create is not known. The owner of such a database is not kept, so `DROP ROLE` accepts its role.
+
+Breaking changes: these statements no longer answer `NotModelledYet`; `environment.databases` is written; `ALTER ROLE ALL IN DATABASE` on a created database changes its definition.
+
+### ALTER SYSTEM (PGP-04-5)
+
+Modelled in `model/system-settings.ts`. State: `ClusterState.parameters`, listed in `environment.parameters` with `postgresql:value`, the text `postgresql.auto.conf` holds. `TO DEFAULT` and `RESET` remove it, `RESET ALL` all of them.
+
+Order of checks: value count; name (`UndeclaredParameter`, also for `RESET`); whether the configuration file can hold it (context `internal` and one list, checked natively over every built-in setting).
+
+Limits: values are not checked, nor rewritten as some check hooks rewrite them; a value with a newline is accepted.
+
+Breaking changes: no longer `NotModelledYet`; `environment.parameters` is written.
+
+### Privileges on databases, tablespaces and parameters (PGP-04-6)
+
+`GRANT` and `REVOKE ON DATABASE`, `TABLESPACE` and `PARAMETER` are modelled, checked natively by `tests/native/cluster-privileges.ts`. A refused statement changes nothing.
+
+- `model/access-lists.ts`: PostgreSQL's rules over items `{ grantee, privilege, grantable, grantor }`, with no knowledge of replay. Its `kinds` table holds per kind the privileges in PostgreSQL's order, what `PUBLIC` holds by default (absent: no default known) and the noun of the message; PGP-05 adds rows.
+- `model/cluster-privileges.ts`: `postgresql:privileges` of a cluster definition. `model/privilege-statements.ts`: the statements.
+
+Lists (E8): of a created database or tablespace, complete (absent is the default, `[]` is nothing granted); of anything else and of parameters, only what replay granted, absent when empty. `OWNER TO` of a created object moves the old owner's items. A role rename follows, and `DROP ROLE` names `privileges for database d`, `tablespace t` or `parameter p`.
+
+A parameter has one entry, named as `ALTER SYSTEM` names it while it has a value, else in lower case as `pg_parameter_acl` holds it.
+
+Order of checks: `GRANTED BY` (role; current user), every target, every grantee, the privileges, then each list (grant option to `PUBLIC`; dependents).
+
+Limits (E8, E9):
+
+- The grantor is the owner of a created object, else the migration role, also where the migration role only holds a grant option. Dependent grants, and so `dependent privileges exist`, come from a switched role only (PGP-07-4).
+- A grant option held through a membership does not keep dependent grants.
+- `REVOKE` on an unknown parameter is refused, though PostgreSQL ignores it.
+
+Breaking changes: these statements no longer answer `NotModelledYet`; `environment.databases`, `tablespaces` and `parameters` can hold objects with only `postgresql:privileges`.
+
+### Comments, labels and driver (PGP-04-7)
+
+`COMMENT ON` and `SECURITY LABEL ON DATABASE | TABLESPACE` are modelled as on roles: `model/cluster-annotations.ts` writes `postgresql:comment` and `postgresql:securityLabels` on a created role, database or tablespace; for another target only the change is recorded (E1). A missing name is `UndeclaredDatabase` (E9) or `UndeclaredTablespace`. `LARGE OBJECT` is refused since PGP-05-3. Driver allowlist and refusals: [driver record](../postgresql-driver/DEVELOPMENT.md#databases-tablespaces-and-alter-system-pgp-04-7).
+
+Coverage at close (2026-12-23): 0 defects; `pnpm coverage:syntax --check` took 3.56 s at load 16 to 18, over the 3 s budget on a loaded machine (not measured idle).
+
+**Breaking changes of PGP-04.**
+
+- The database, tablespace, `ALTER SYSTEM` and cluster privilege statements parse; `CREATE`, `ALTER` and `DROP` expected lists name `DATABASE` and `TABLESPACE`, `ALTER` also `SYSTEM`; a `GRANT` or `REVOKE` with another `ON` target names that target.
+- Replay writes `environment.databases`, `tablespaces` and `parameters`.
+- `COMMENT ON` and `SECURITY LABEL ON DATABASE | TABLESPACE` no longer answer `NotModelledYet`, and `COMMENT ON DATABASE | TABLESPACE … IS ''` parses, encoding as `IS NULL`.
+- A real storage parameter of `nan` is refused.
+- The driver runs the forms it newly allows and names the reason when it refuses the others.
+
+## Privileges and large objects (ADR 0074 Decisions 5 and 10, PGP-05)
+
+### Planner decisions (PGP-05-1)
+
+F1. Core list. `DatabaseSchema.privileges` holds `DatabasePrivileges { target, items }`, one per target whose access list is not PostgreSQL's default. `target` is a `CommentTarget` of kind `table`, `view`, `column`, `viewColumn`, `sequence`, `enum`, `type`, `domain`, `function`, `language`, `foreignDataWrapper`, `server` or `namespace`. An item is `{ grantee, privilege, grantable, grantor }`, the shape of `AccessItem` in `model/access-lists.ts`, with one definition, in core. `items: []` is kept: everything was revoked, which is not the default (native check 1 of ADR 0074). An absent entry is the default. The list is absent when it has no entry. Items compare as sets. The change is added, removed or changed per target, paired across renames as security labels are, and gives one procedure, `SetPrivileges { target, before?, after? }`, where an absent side is the default. Core never interprets a role or a privilege.
+
+F2. No new code. ADR 0074 Decision 13 lists every new code. SQLite, MySQL, MariaDB and DuckDB refuse a model with `privileges` and a `SetPrivileges` procedure with `EncodeError`, as SQLite refuses the cluster state. The only new replay code is `ExternalObjectPrivilege`.
+
+F3. Replay state. An access list is an entry of the replay's `comments` map, as a security label is (`model/label-slots.ts`): slot `["privileges", ...slot of the object]`, value the JSON of the items. It then follows renames, moves, drops, snapshots and rollbacks through the helpers that already move comments and labels (`moveSlot`, `forgetSlot`, `moveComments`, `forgetProvided`, `pruneLabels`). Kinds that labels do not have (wrappers, servers, identity sequences, the row types of relations, built-in objects) are added to those helpers. Reason: one mechanism, already exercised by every statement that moves or drops an object.
+
+F4. Targets. A name resolves in this order: an object of the model; an object that a managed extension provides, as for labels (ADR 0073 Decision 13.5), relations included; a built-in function, type or language of the generated catalog. Identity sequences and the row type of a table or view are accepted, as PostgreSQL accepts them; they go and move with their column or relation. An external object, an object of an external extension, an object in an unmanaged schema and a system relation of `pg_catalog` or `information_schema` are `ExternalObjectPrivilege`: the managed scope does not hold them (ADR 0024). An index or a composite type `ON TABLE`, and a name of another kind, are `WrongObjectKind`; an array or multirange type is `IncompatibleChange` with PostgreSQL's message; a missing name is the `Undeclared<Kind>` of ADR 0074's refusal table. A temporary relation is treated as `COMMENT ON` treats it.
+
+F5. Owner and grantor. The owner of an access list is the object's recorded owner, `CURRENT_USER` when none is recorded, `pg_database_owner` for the `public` schema when none is recorded. The bootstrap superuser, who owns built-in objects, is recorded as the migration role, as in D4. The grantor is the owner (native check 6: PostgreSQL records the owner for the owner, a superuser and a member of the owner), except under a switched role (H5); the case where the migration role holds only a grant option is a known limit. `GRANTED BY` follows E8. Only a switched role makes a grant that depends on another (PGP-07-4). A grant option held through a membership does not keep dependent grants: a known limit.
+
+F6. Defaults. `model/access-lists.ts` gains one row per kind, from native check 1 of ADR 0074. A column's default is the empty list, for the owner too. A built-in or extension object whose initial list differs (`pg_init_privs`) has that list as its default, generated from PostgreSQL 18.7 in the built-in catalog and in the extension catalog, with the bootstrap superuser as the owner. An extension's tables, views and sequences are listed in its entry, for privileges only. For an extension the catalog does not list, the built-in default is assumed (Decision 5.4). A `public` schema dropped and created again keeps the default of the predefined `public`, because the model marks it predefined by its name: a known limit.
+
+F7. Relations and columns. `ON [TABLE]` takes tables, partitions, foreign tables, views, materialized views and, as PostgreSQL does, sequences. A column privilege is an entry of its column. A table-level `REVOKE` also revokes the same privileges on the relation's columns; a column-level `REVOKE` leaves the table-level privilege (native check 7).
+
+F8. `ALL … IN SCHEMA` is expanded at the statement to what the schema holds then: the kinds of native check 8, identity sequences, and the relations and routines that the catalog lists for the managed extensions installed in the schema. What the catalog does not list (type input and output functions, the objects of an unlisted extension) is a known limit. `FUNCTIONS`, `PROCEDURES` and `ROUTINES IN SCHEMA pg_catalog` expand to the built-in catalog. `TABLES` and `SEQUENCES` of `pg_catalog`, anything of `information_schema`, and an unmanaged schema are `ExternalObjectPrivilege`.
+
+F9. Schema element. PostgreSQL's `CREATE SCHEMA` takes the whole object-privilege `GRANT`, so the element is `GrantPrivileges` and the separate `Grant` node goes. Elements run last, after the triggers, in written order. A name written without schema that the elements create is qualified by the new schema.
+
+F10. Lifecycle. `CREATE OR REPLACE` keeps the list; a drop removes it, a dropped column its entry. After each statement, a target whose owner changed gets its list rewritten as `aclnewowner` does (`replaceAccessRole`), in one place, whatever statement changed the owner; a default list stays the default. `ALTER ROLE … RENAME TO` renames grantees and grantors, and `DROP ROLE` names `privileges for <object>` as PostgreSQL does.
+
+F11. Generate. Phase 12e, after the security labels and before `DROP SCHEMA`. For each target of either model, lowering computes the list that the migration leaves (the before list, moved by an `OWNER TO` of the plan; the default of the after owner for an object the plan creates, or drops and creates again) and writes the statements that turn it into the wanted one: `REVOKE`, `REVOKE GRANT OPTION FOR`, then `GRANT` and `GRANT … WITH GRANT OPTION`, one statement per grantee, privileges in PostgreSQL's order. So an owner change that already gives the wanted list writes nothing, and a list that is equal on both sides is still corrected after an owner change. A list with a grantor other than the owner cannot be written, because a migration grants as the owner: `EncodeError`, naming the object. `fromDatabaseSchema` writes the same statements from the default, last. `FunctionRecreated` no longer says that privileges and ownership are lost: with Decision 5.6 it is the one text that changes in migrations that use no privilege.
+
+F12. Driver. As for owners, privileges are not live state the driver reads until PGP-08: `canonicalDatabaseSchema` drops `privileges`, and the fingerprint does not cover them. Fixtures that change only privileges stay in `migrations-driver-pending` until then. Ended by PGP-08-3.
+
+F13. Large objects. Role names are checked first, then `ALTER LARGE OBJECT`, `GRANT` and `REVOKE ON LARGE OBJECT`, `COMMENT ON` and `SECURITY LABEL ON LARGE OBJECT` answer `OpaqueStatement` with the message of Decision 10.2. The OID is kept as text.
+
+F14. Load order. `GRANT` and `REVOKE` need the relation, type or schema they name (`schema-dependencies.ts`, ADR 0062 invariant 12). `ALL … IN SCHEMA` needs its schema only: it covers the objects of the documents loaded before it, a limit the README states.
+
+### Parse and large objects (PGP-05-3)
+
+Nodes:
+
+- `codecs/grant.ts`: `GrantPrivileges`, `RevokePrivileges`, now also the `GRANT` element of `CREATE SCHEMA` (F9). `target.kind` is a word of PostgreSQL's `privilege_target`, with `names`, `schemas` (`ALL …`), qualified `objects` (`TABLE`, `SEQUENCE`, `DOMAIN`, `TYPE`), `routines` or `oids`. `privileges` is `"ALL"`, `{ columns }` for `ALL (…)`, or a list.
+- `codecs/large-object.ts`: `AlterLargeObject { oid, role }` (`ALTER_LARGE`).
+
+Kept: whether `TABLE` was written (`tableKeyword`); routine argument lists, modes and names; a column list on every privilege word but `ALTER SYSTEM`, on every target, as PostgreSQL's grammar takes it. An unreserved target word followed by `TO`, `FROM`, `,` or `.` is a relation name. Dropped: `PRIVILEGES`, `RESTRICT`, the `+` of an OID; `TEMP` is `TEMPORARY`.
+
+Rejected (checked natively, `tests/native/cluster-privileges.ts`): an empty column list, `ALTER SYSTEM (…)`, `ALL TYPES IN SCHEMA`, a membership or `REVOKE` as a schema element.
+
+Replay: large objects answer `OpaqueStatement` after their roles (F13, `model/large-objects.ts`). Every other target but `DATABASE`, `TABLESPACE` and `PARAMETER`, and the schema element, was `NotModelledYet` (ended by PGP-05-6). A column list on a cluster object is `IncompatibleChange`, `column privileges are only valid for relations`. Load order follows F14.
+
+**Breaking changes.**
+
+- The `Grant` node and `grantRule` are gone; `privileges` and `PrivilegeTarget` changed shape.
+- Column lists on `DATABASE`, `TABLESPACE` and `PARAMETER`, and every other target, parse instead of failing by name; `ALTER` expected lists name `LARGE`.
+- `COMMENT ON` and `SECURITY LABEL ON LARGE OBJECT` answer `OpaqueStatement`, not `NotModelledYet`.
+- The command tag of an object privilege statement is `GRANT` or `REVOKE` (was `GRANT PRIVILEGES`).
+
+### GRANT and REVOKE on objects (PGP-05-5)
+
+Modelled on every named target but those of the cluster and large objects; `ALL … IN SCHEMA` and the
+`CREATE SCHEMA` element follow in PGP-05-6. Checked natively by `tests/native/object-privileges.ts`.
+
+- `model/object-privileges.ts`: target resolution (F4), the column rules (F7) and the change of each
+  list. It shares `GRANTED BY`, grantees and the list change with `model/privilege-statements.ts`.
+- `model/object-access.ts`: owner and default list per object (F5, F6), built-in and extension
+  routines by signature.
+- A list is the slot `["privileges", ...object]` of the replay's `comments` map (F3,
+  `model/label-slots.ts`). Slot kinds that comments do not have: `rowType`, `identitySequence`,
+  `sequenceColumn`, `builtin`, and `table`, `view`, `sequence`, `column` and `foreignDataWrapper` under
+  `provided`. What no drop removes by slot is pruned after each statement.
+- `model/privilege-writing.ts`: the fold into `privileges` and `accessStatements(model, target,
+  before, after)`, for PGP-05-7 to export and reuse. `fromDatabaseSchema` writes column lists last.
+
+Order of checks: `GRANTED BY`, every target's existence, every grantee, the privileges of the target
+kind, then each object in turn: its kind (not a sequence, an index, array type, untrusted language),
+its privileges and columns. This is where PostgreSQL raises each.
+
+Limits:
+
+- The grantor is the owner (F5); a role holding only a grant option is recorded as the owner too,
+  except a switched role (PGP-07-4).
+- Ended by PGP-05-6: `OWNER TO`, role renames and drops did not move or check these lists, and
+  column privileges on an identity column's sequence were `NotModelledYet`.
+- A missing relation in a schema no statement creates is `ExternalObjectPrivilege` (F4), where
+  PostgreSQL says the schema does not exist.
+- Replay runs no `ROLLBACK` or `SAVEPOINT`; lists are restored with comments where replay undoes a
+  refused action.
+
+Breaking changes: these statements no longer answer `NotModelledYet`; `fromDatabaseSchema` writes
+`privileges` instead of refusing them; `label-slots.ts` exports `readAttachedSlot` and
+`pruneAttached` in place of `pruneLabels`.
+
+### Expansions, owners and roles (PGP-05-6)
+
+Every privilege statement is modelled. Checked natively by `tests/native/object-privileges.ts`.
+
+- `ALL … IN SCHEMA` (F8) is expanded in `model/object-privileges.ts` into the subjects of named
+  targets. In `pg_catalog`, routines are the built-in catalog's plus those of extensions installed
+  there; `pg_temp` expands to nothing.
+- Schema elements (F9): `GRANT`s run last. A relation or row type written without schema is
+  qualified when an element creates it (serial and identity sequences included), else it is
+  `public`'s.
+- Owners (F10): `listOwners` and `followOwners` compare each list's owner before and after a
+  statement, only when a list is recorded. An owned sequence has its table's owner
+  (`sequenceOwner`). `ALTER TABLE … OWNER TO` rewrites a recorded sequence owner, and lowering no
+  longer writes `ALTER SEQUENCE … OWNER TO` for it. `ALTER SEQUENCE … OWNED BY NONE` records the
+  table's recorded owner on the released sequence.
+- Roles: a rename renames grantees and grantors; `DROP ROLE` adds `privileges for …` lines.
+- Column privileges on identity sequences are modelled (slot kind `identitySequence:<column>`).
+
+Limits:
+
+- `ALL … IN SCHEMA` misses what the extension catalog does not list (type input and output
+  functions, unlisted extensions), and external and temporary objects.
+- `ALTER SCHEMA public OWNER TO CURRENT_USER` records no owner, which reads as
+  `pg_database_owner`.
+- `DROP ROLE` names owners first, then lists by object kind and order in the replay. PostgreSQL
+  orders by OID, so with several dependents its first line may differ.
+
+Breaking changes: `GRANT` schema elements, `ALL … IN SCHEMA` and identity sequence column
+privileges no longer answer `NotModelledYet`; `DROP ROLE` is refused for a role these lists name.
+
+### Generate (PGP-05-7)
+
+Phase 12e (`migration/privileges.ts`, F11) writes `GRANT` and `REVOKE` from the two models, not from
+`SetPrivileges`: before lists are renamed with the plan, moved by owner changes, and replaced by the
+default for created and recreated objects. The statements of a relation come first, and the column
+grants a table-level `REVOKE` takes away are written again. A `GRANT` on an identity sequence that
+the tail re-creation adds again follows its `ADD GENERATED` (PGP-06-6). Every drop-and-create path already wrote
+`OWNER TO` for a recorded owner. Fixtures `migrations/privileges-*` (moved by PGP-08-3) apply up and down
+natively; the catalog snapshot compares the access lists (`accessLists`). The before lists of a
+dropped table, view or sequence are discarded, because another relation may take its name (PGP-05-8).
+
+Coverage at close: 89.9%, modelled 89.4%. `GRANT` 94 of 94 probes modelled (4 refused by design),
+`REVOKE` 64 of 64 (3 refused), `ALTER LARGE OBJECT` and the `LARGE OBJECT` forms of `COMMENT ON` and
+`SECURITY LABEL` refused by design, the `GRANT` schema element modelled.
+
+**Breaking changes of PGP-05.**
+
+- Core has the `privileges` list, its changes and `SetPrivileges`; other dialects refuse them.
+- The `Grant` node is gone; `privileges` and `PrivilegeTarget` changed shape, and every `GRANT` and
+  `REVOKE` target parses and is modelled or, for large objects, refused with `OpaqueStatement`.
+- `fromDatabaseSchema` writes the lists and migrations grant and revoke to reach them
+  (`MigrationOperation` gains `GrantPrivileges` and `RevokePrivileges`).
+- `DROP ROLE` is refused for a role a list names.
+- Changed message: `FunctionRecreated` ends "its owner and privileges are written again as the schema
+  files declare them".
+
+## Default privileges (ADR 0074 Decision 6, PGP-06)
+
+### Planner decisions (PGP-06-1)
+
+G1. Core list. `DatabaseSchema.defaultPrivileges` holds `DatabaseDefaultPrivileges { role, schema?, objects, items }`, one per role, schema (absent: every schema) and object kind. `objects` is `tables`, `sequences`, `functions`, `types`, `schemas` or `largeObjects`. `items` are `DatabasePrivilegeItem`s, compared as a set. `role` is a role as access items name it: `CURRENT_USER` is the migration role. An entry holds what `pg_default_acl` holds (native check 3 of ADR 0074): without `schema`, the whole list, the role's own items included; with `schema`, only the added items. An entry without `schema` that equals the built-in default, and one with `schema` that is empty, are absent; `items: []` without `schema` is kept (everything was revoked). The list is absent when it has no entry. A change is added, removed or changed per entry and gives one procedure, `SetDefaultPrivileges { role, schema?, objects, before?, after? }`, where an absent side is the default. Core interprets no role and no privilege.
+
+G2. No new code. SQLite, MySQL, MariaDB and DuckDB refuse a model with `defaultPrivileges` and a `SetDefaultPrivileges` procedure with `EncodeError`, as they refuse `privileges` (F2).
+
+G3. Replay state. The entries are a map of the replay state of their own, keyed by role, schema and kind, copied and restored with the other maps. They are not slots of `comments`: they are attached to no object. Dropping a schema removes its entries, without `CASCADE`, and renaming it renames them. `ALTER ROLE … RENAME TO` renames the role, the grantees and the grantors. `DROP ROLE` is refused for a role that an entry belongs to (`owner of default privileges on new relations belonging to role r`) or names (`privileges for default privileges on new relations belonging to role r`), with ` in schema s` added for an entry of a schema.
+
+G4. The statement. The grantor of every item is the target role, so no dependent grant exists and `CASCADE` changes nothing. Checks run in PostgreSQL's order, checked natively. A schema resolves as `GRANT … ON SCHEMA` resolves it (F4): a missing one is `UndeclaredNamespace`, an external, unmanaged or system one is `ExternalObjectPrivilege`. Column lists, a repeated `FOR ROLE` or `IN SCHEMA`, and `IN SCHEMA` with `ON SCHEMAS` are `IncompatibleChange` with PostgreSQL's messages.
+
+G5. Which entries apply. PostgreSQL selects them by the owner of the new object at its creation (native check 3). Replay does the same with the owner it records at the creation: the migration role for every creation, the named role for `CREATE SCHEMA … AUTHORIZATION r`. The list is the entry without schema, or the built-in default when there is none, merged with the entry of the object's schema; it is recorded when it is not the default (F1). A later `OWNER TO` moves it (F10).
+
+G6. Which objects. What PostgreSQL gives default privileges, checked natively per creation: tables, partitions, views, materialized views, foreign tables and `CREATE TABLE AS` (`tables`); sequences, serial and identity sequences included (`sequences`); functions, procedures and aggregates (`functions`); enum, composite, range and base types and domains (`types`); schemas (`schemas`). A row type, a shell type and a multirange type take none; the type that completes a shell takes the entries in effect then, and loses what was granted on the shell. `CREATE OR REPLACE` of an existing object keeps its list. Objects that `CREATE EXTENSION` creates are a known limit: replay gives them their initial privileges only, because whether the migration role or the bootstrap superuser owns them depends on the extension and on the role's attributes, which only the server knows.
+
+G7. Generate. The changed entries are written before every creation of the plan: those without `schema` before `CREATE SCHEMA`, those with `schema` just after the schemas exist. An entry of a schema that the plan drops gets no statement. Phase 12e then starts, for each object that the plan creates or creates again, from the list that the after entries of the role owning it at its creation give it (G5), moved to its after owner: the migration role, except for the identity sequence of a kept table, which the table's owner at that moment owns (the before owner in phase 9, the after owner in the tail re-creation). It visits every such object when the after model has entries: an object whose wanted list is the default then gets `REVOKE`s. `FOR ROLE` is written for a named role only.
+
+G8. Writing a model. `fromDatabaseSchema` writes the entries last, after the access lists, so they affect no object it writes. `schemaParts` puts them in a last part of their own, `99-default-privileges`.
+
+G9. Load order and driver. `ALTER DEFAULT PRIVILEGES` needs only the schemas it names (`schema-dependencies.ts`, as F14). It affects the objects of the documents loaded after it: a limit the README states. `canonicalDatabaseSchema` drops `defaultPrivileges` until PGP-08, as it drops `privileges` (F12), and fixtures of default privileges stay in `migrations-driver-pending`. Ended by PGP-08-4.
+
+### ALTER DEFAULT PRIVILEGES (PGP-06-3)
+
+- Node `AlterDefaultPrivileges { clauses, action, objects }` (`codecs/default-privileges.ts`).
+  `clauses` are `ForRoles` and `InSchemas` as written; `action` is a `GrantPrivileges` or
+  `RevokePrivileges` without target. `USER` reads as `ROLE` and `ROUTINES` as `FUNCTIONS`.
+- State: the entries, a map of their own (`model/default-privilege-entries.ts`); the statement is
+  `model/default-privileges.ts`. Checked natively by `tests/native/default-privileges.ts`.
+- Checks, per PostgreSQL: repeated clause, grantees, privileges, then for each role: the role, and
+  for each schema its existence, `IN SCHEMA` against the kind, and the grant option.
+- Write-back: `defaultPrivilegeEntryStatements` (`model/privilege-writing.ts`) turns one entry from
+  one list into another, for PGP-06-5.
+
+Limits:
+
+- A `DROP ROLE` detail line names the migration role `CURRENT_USER`.
+
+Breaking changes: `ALTER DEFAULT PRIVILEGES` parses; `ALTER` expected lists name `DEFAULT`;
+`fromDatabaseSchema` writes `defaultPrivileges` instead of refusing them; the `AccessKind` list
+gains `LARGE OBJECT`; `schemaParts` has a `99-default-privileges` part.
+
+### Applied at creation (PGP-06-4)
+
+- `creationAccess` (`model/default-privileges.ts`) computes the list of a new object, for PGP-06-5
+  too.
+- Replay, only when entries exist: around a statement that can create an object, the objects that did
+  not exist before take that list (`beforeCreation`, `applyAtCreation`). `ALTER TABLE` counts when it
+  adds a column or an identity; a sequence of a column it drops and adds again is new.
+- Engine facts, checked natively by `tests/native/default-privileges.ts`: partitions, materialized
+  views, `CREATE TABLE AS`, aggregates, procedures, composite, range and base types, and serial and
+  identity sequences (also of a partitioned table) take the entries; row and shell types do not. The
+  base type that completes a shell takes them then.
+
+Limits:
+
+- The constructor functions of a range type take the entries for functions, but the model has no
+  object for them.
+- Without entries, a `GRANT` on a shell type stays after the type is completed; PostgreSQL drops it.
+
+### Generate (PGP-06-5)
+
+- `MigrationOperation` gains `AlterDefaultPrivileges`. `defaultPrivilegeOperations`
+  (`migration/privileges.ts`) writes it from the two models, ordered by `defaultPrivilegesKey`:
+  entries without schema after the drop guards, before `CREATE SCHEMA`, those of a schema right after.
+  A renamed schema keeps its entries; a dropped one takes them along.
+- Phase 12e starts each created object from `creationAccess` of the after entries of its creating
+  role (G7), moved to its owner, and visits every such object when the after model has entries. Row
+  and shell types and extension objects are left as before.
+- Statements on identity sequences that the tail re-creation creates follow its `ADD GENERATED` and
+  precede the drop of the old columns (PGP-06-6).
+- Fixtures `migrations-driver-pending/default-privileges-*` apply up and down natively; the catalog
+  snapshot compares `pg_default_acl` (`defaultAccessLists`).
+
+Limit: an entry `IN SCHEMA` of a schema that only `CREATE EXTENSION` creates is written before the
+extension.
+
+Coverage at close: 90.5%, modelled 90.0%. `ALTER DEFAULT PRIVILEGES` 40 of 40 probes modelled.
+
+**Breaking changes of PGP-06.**
+
+- Core has the `defaultPrivileges` list, its changes and `SetDefaultPrivileges`; other dialects refuse
+  them.
+- `ALTER DEFAULT PRIVILEGES` parses (`ALTER` expected lists name `DEFAULT`), and `AccessKind` gains
+  `LARGE OBJECT`.
+- `fromDatabaseSchema` writes the entries, `schemaParts` has a `99-default-privileges` part, and
+  migrations write them (`MigrationOperation` gains `AlterDefaultPrivileges`); they were refused.
+- The driver allowlist accepts `ALTER DEFAULT PRIVILEGES`, which older drivers refuse.
+
+## Owners, OWNED statements and role switches (ADR 0074 Decisions 3.2, 7 and 12, PGP-07)
+
+### Planner decisions (PGP-07-1)
+
+H1. Where the current role comes from. The role a statement runs as depends only on the text before it in its document: the role switches and `BEGIN` / `COMMIT`. Each document (a schema file, a migration) starts as the migration role. Replay therefore computes it from the statements, not from its mutable state: one module, `model/current-role.ts`, replaces the words for the running role by the name they denote, at every place where a statement names a role, before `CREATE SCHEMA` elements are expanded, and gives the role each statement runs as. A document without a switch is left as it is, the same array. Expressions (`CURRENT_USER` in a default or a policy) are values read at run time and are not touched. The migration role stays `CURRENT_USER` in the model.
+
+H2. Switches. Two values are kept, the session user and the role. `SET SESSION AUTHORIZATION r` sets the session user and clears the role; `DEFAULT` and `RESET SESSION AUTHORIZATION` restore the migration role and clear the role. `SET ROLE r` sets the role; `NONE` and `RESET ROLE` clear it. `CURRENT_USER`, `CURRENT_ROLE` and `USER` denote the role, or the session user when there is none. `SESSION_USER` denotes the session user, not the role. `LOCAL` lasts until `COMMIT`; outside `BEGIN … COMMIT` it has no effect, as PostgreSQL warns. The role is a plain name to PostgreSQL: it resolves as `resolvePlainRole` does, `UndeclaredRole` when it does not (PostgreSQL gives the message `role "x" does not exist` with 22023). An external role is recorded as a use. Whether the session may switch to the role is a privilege check, not mirrored (ADR 0074 Decision 12.1). A switch records no `environment.changes` entry: it changes no cluster object.
+
+H3. Owner at creation. An object with an owner that a statement creates while a named role is current records that role as its owner: every kind that `OWNER TO` takes, schemas without `AUTHORIZATION`, databases and tablespaces without `OWNER`. A sequence that a column owns has its table's owner. `CREATE OR REPLACE` and `IF NOT EXISTS` of an existing object keep its owner. The elements of `CREATE SCHEMA … AUTHORIZATION r` run as `r` (native check 9 of ADR 0074). Default privileges are then selected by that owner (G5), and `ALTER DEFAULT PRIVILEGES` without `FOR ROLE` is for the current role. The owner of an extension is kept in the cluster state, outside the model, because the model has no place for it; the default `plpgsql` belongs to the bootstrap superuser. Temporary relations are no objects of the model: they record no owner, and the OWNED statements do not reach them, a known limit.
+
+H4. `CREATE SCHEMA AUTHORIZATION` with a role word and no name is `OpaqueStatement` when the word denotes the migration role, and names the schema after the role when it denotes a named one (after a switch), as ADR 0074 Decision 3.2 says that a switched role has a name.
+
+H5. Grants under a switch. `GRANTED BY` accepts the current role, by name or by word, and refuses any other. The grantor of an object privilege stays the owner (F5), except when the current role is a role replay created, without `SUPERUSER`, that neither owns the object nor is a member of its owner, and holds a grant option of the list for the privilege: the grantor is then that role, as PostgreSQL records it, and dependent grants exist. For any other role, attributes are not known and the owner is recorded: a known limit. The grantor of a membership without `GRANTED BY` is the current role. A role created while a created role without `SUPERUSER` is current gets the implicit membership of D4.
+
+H6. The current role and session user cannot be dropped or renamed: `IncompatibleChange` with PostgreSQL's messages (`current user cannot be dropped`, `session user cannot be dropped`, 55006; `session user cannot be renamed`, `current user cannot be renamed`, 0A000). They apply to a named role after a switch only.
+
+H7. `REASSIGN OWNED`. Every object of the model that the listed roles own gets the new owner, as its `OWNER TO` does, access lists included (F10). The listed word for the migration role takes the objects without recorded owner, except the `public` schema without a recorded owner (its owner is `pg_database_owner`) and the default `plpgsql`. Databases and tablespaces that replay created follow in the cluster state, each with an `environment.changes` entry, so a schema file that reaches one is `UnmanagedClusterObject`; the owner of one that replay did not create is not known. Extensions follow. User mappings, policies, granted privileges and default privileges stay.
+
+H8. `DROP OWNED`. As PostgreSQL does (`shdepDropOwned`): it drops the objects of the database that the listed roles own, extensions and user mappings included, all together; it revokes with `CASCADE` every privilege granted to them, on objects of the database, databases, tablespaces and parameters; it deletes their default privileges and their items in the entries of others; it takes them out of the policies that target them and drops a policy left without role; and it drops the memberships that PostgreSQL 18.7 drops for them: those they granted, and those that name them as member or as granted role if the native check shows it (PGP-07-6: it drops only those they granted). Databases, tablespaces and what else lives in a shared catalog are not dropped. Without `CASCADE` it is refused, `DependentObject`, when an object outside the set depends on one of it (`cannot drop desired object(s) because other objects depend on them`). A change to a cluster object records its `environment.changes` entry. It gives a `TableDropped` step for each table and a `ColumnDropped` step for each column of a table that stays. `DROP OWNED BY CURRENT_USER` as the migration role takes the objects without recorded owner, as H7; replay does not refuse it although PostgreSQL refuses the bootstrap superuser (ADR 0074 Decision 7.5).
+
+H9. Both OWNED statements. Roles resolve first, each in written order (`UndeclaredRole`; `PUBLIC` is the missing role `public`); then a predefined role in the `BY` list is `DependentObject` with PostgreSQL's message. In load order they name no object, so they need none: they act on the documents loaded before them, a limit the README states.
+
+H10. Coverage harness. Setup and probe are two documents for replay, so a probe starts as the migration role even when its setup switched. `CURRENT_USER` probes of the `OWNED` forms are therefore replayed for the migration role, which is modelled too; the switched case is covered by unit and native tests in one document. No setup or probe changes.
+
+H11. Driver. `REASSIGN OWNED` and `DROP OWNED` join the allowlist. The role switches are refused before any statement runs, naming the reason: a migration runs as one role (ADR 0074 Decision 12.1).
+
+H12. Interim state. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGP-07 closes.
+
+### Parse (PGP-07-2)
+
+- `codecs/session-setting.ts`: `SetRole { scope?, role? }` (absent `role` is `NONE`),
+  `SetSessionAuthorization { scope?, role? }` (absent is `DEFAULT`), `ResetRole` and
+  `ResetSessionAuthorization`. `scope` is `LOCAL` or `SESSION` as written.
+- `codecs/owned.ts`: `ReassignOwned { roles, target }` and `DropOwned { roles, cascade? }`.
+
+Kept: role specifications as written words or folded names (`PUBLIC` as `public`). Dropped:
+`RESTRICT`; the string form of a switched role, written back as an identifier; `'none'` and
+`"none"` of `SET ROLE`, which are `NONE`.
+
+Rejected: a reserved word or an empty string as the role of a switch. The other `SET` and `RESET`
+forms parse since PGS-03-2 (see Session settings).
+
+The unnamed `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` is
+`OpaqueStatement` (H4). Replay answered `NotModelledYet` and the driver refused all six statements;
+ended by PGP-07-3 to PGP-07-7.
+
+Breaking changes: these statements no longer fail to parse; the message of another `SET` or
+`RESET` names the word that follows; the unnamed `CREATE SCHEMA AUTHORIZATION` message and code
+changed.
+
+### Current role and owners at creation (PGP-07-3)
+
+- `model/current-role.ts` reads the switches and `BEGIN` / `COMMIT` of each document, names the role
+  words at every position that names a role, and keeps each statement's role beside the array
+  (`runningRole` in `documents.ts`). It runs before `CREATE SCHEMA` elements are expanded; elements
+  run as `AUTHORIZATION`'s role. `replayAfter` replays the statements as written when it falls back
+  to the combined replay, so the switches are applied once.
+- Replay only checks a switch's role. While a named role is current, what a `CREATE` statement adds
+  and leaves without owner gets that role (`ownCreated`, `model/roles.ts`), before default
+  privileges are applied. An object that completes a shell keeps the shell's key, so it records the
+  current role where it is completed (`createType`, `createOperator`; PGP-07-8). `CREATE … IF NOT
+  EXISTS` compares without that owner.
+- Extension owners are `ClusterState.extensionOwners`, outside the model's `environment`.
+- Engine facts, checked natively by `tests/native/current-role.ts`: H2 and H6 hold as written
+  (`LOCAL` and `SET SESSION AUTHORIZATION` clearing the role included, messages and order too); a
+  serial or identity sequence added to another role's table is the table owner's and takes that
+  role's default privileges.
+
+Limits:
+
+- `DROP ROLE` names extensions after the other owned objects.
+- Completing another role's shell type (`CREATE TYPE` of a base, range or composite type over a
+  shell) is PostgreSQL's 42501 `must be owner of type …` (`TypeCreate`); replay does not check the
+  ownership (ADR 0074 Decision 12.1), so it is not refused.
+
+Breaking changes: the role switches no longer answer `NotModelledYet`; `CREATE SCHEMA …
+AUTHORIZATION r` elements record `r` as owner and read `CURRENT_USER` as `r`; `DROP ROLE` and
+`ALTER ROLE … RENAME TO` are refused for the current role and session user.
+
+### Grants under a switched role (PGP-07-4)
+
+H5, checked natively by `tests/native/current-role.ts`.
+
+- Object, column, cluster and `ALL … IN SCHEMA` grants: `selectGrantor`
+  (`model/privilege-statements.ts`). A current role that replay created without `SUPERUSER`, not a
+  member of the owner, is the grantor of the privileges it holds a grant option for (the relation's
+  options count for its columns); the others are left, as `select_best_grantor` does. Holding none,
+  the statement is recorded with the owner.
+- A holder cannot get its own grant option back: `grant options cannot be granted back to your own
+  grantor` (`check_circularity`).
+- `GRANTED BY` after a switch accepts the current role only.
+- Memberships without `GRANTED BY`, per granted role: the current role, or the nearest role it
+  inherits an admin option from (`select_best_admin`); the migration role (the bootstrap superuser)
+  for a created superuser.
+- `CREATE ROLE` by a created role without `SUPERUSER` adds the implicit membership of D4.
+- A list with a grantor other than the owner is still an `EncodeError` to write.
+
+Limits:
+
+- Grant options held through a membership are not used, where PostgreSQL records the role that holds
+  them. A member of the owner is recorded as the owner, also where it holds a direct option, which
+  PostgreSQL would use.
+- A current role without any grant option, which PostgreSQL only warns or refuses, changes the list
+  as the owner (ADR 0074 Decision 12.1).
+- `createrole_self_grant` is not read.
+- `ADMIN option cannot be granted back to your own grantor` stays unchecked (PGP-03-4).
+
+Breaking changes: `GRANTED BY` the switched role is accepted, and `GRANTED BY` the migration role's
+words is refused after a switch.
+
+### REASSIGN OWNED (PGP-07-5)
+
+`model/owned.ts` (H7, H9), for `DROP OWNED` too: role resolution, the predefined-role refusal and
+the objects a set of roles owns (`ownedObjects` of `model/roles.ts`). Checked natively by
+`tests/native/owned.ts`.
+
+- Follows: the recorded and default owner of every object that has one, recorded sequence owners (as
+  `ALTER TABLE … OWNER TO`), managed extensions, the access lists of these objects (F10), and the
+  owner and list of the databases and tablespaces replay created, each changed one with an
+  `environment.changes` entry.
+- Stays: user mappings, policy roles, items granted to the old role on others' objects, default
+  privileges, memberships and the default `plpgsql`.
+- `diff` and `generate` are unchanged: they write the `OWNER TO` statements.
+
+Limits:
+
+- Objects the model does not hold are not seen: members of extensions (their lists keep their
+  grantor), temporary and external objects, large objects, and databases and tablespaces replay did
+  not create.
+- The `public` schema given to the migration role records no owner, which reads as
+  `pg_database_owner`, as after `ALTER SCHEMA public OWNER TO CURRENT_USER`.
+- The bootstrap superuser is not refused (ADR 0074 Decision 7.5).
+
+Breaking changes: `REASSIGN OWNED` no longer answers `NotModelledYet`.
+
+### DROP OWNED (PGP-07-6)
+
+`dropOwned` in `model/owned.ts` (H8, H9), all or none. Checked natively by `tests/native/owned.ts`.
+
+- **Goes:** the objects of the database the listed roles own, their extensions and user mappings,
+  with what depends on them as PostgreSQL drops it silently (indexes, constraints, triggers, rules,
+  policies and statistics of a dropped table, partitions, owned sequences). Schemas and extensions
+  go as their own `DROP … CASCADE`; `cascadeResidents` takes a predicate that `DROP SCHEMA` shares.
+- **Then, per role:** the privileges the owner of the target granted it, with what depends on them
+  (objects, columns, databases, tablespaces, parameters); its default privileges and its items in
+  those of others; its place in policies (a policy left without role goes); the memberships it
+  granted. Changed databases, tablespaces, parameters and granted roles record an
+  `environment.changes` entry.
+- **Stays:** databases, tablespaces and subscriptions (shared catalogs).
+- **Engine facts (18.7), following H8:** memberships that name the role as member or as granted role
+  stay; a privilege granted to it by a role other than the owner of the target stays, unless that
+  grantor is listed too; a partition of another role goes with its parent without `CASCADE`.
+- **Refusals:** an undeclared role; a predefined role; a member of an extension that stays
+  (`cannot drop … because extension … requires it`, also with `CASCADE`); without `CASCADE`, a
+  dependent outside the set (`cannot drop desired object(s) because other objects depend on them`,
+  naming the first).
+- **Flows:** `TableDropped` per table (foreign tables excepted) and `ColumnDropped` per column of a
+  table that stays (`dropOwnedLosses`; `dropLosses` in `model/alterations.ts` is shared with
+  `DROP SCHEMA` and `DROP EXTENSION`). Locks are those of `DROP TABLE` of the same tables.
+
+Limits:
+
+- What the cascade cannot drop (a domain constraint that calls a dropped function, a used
+  collation) refuses, with `CASCADE` too, as for `DROP SCHEMA`.
+- Objects the model does not hold are not seen, as for `REASSIGN OWNED`; the bootstrap superuser is
+  not refused (ADR 0074 Decision 7.5).
+
+Breaking changes: `DROP OWNED` no longer answers `NotModelledYet`.
+
+### Close (PGP-07-7)
+
+The driver allowlist takes `REASSIGN OWNED` and `DROP OWNED` and refuses the four role switches ([driver](../postgresql-driver/DEVELOPMENT.md#owned-statements-and-role-switches-pgp-07-7)). Fixed at close: `OWNER TO` an owner word on a domain, operator class or operator family recorded the word as the owner (Decision 7.1); `REASSIGN OWNED` to the migration role removed the empty `options` of a table or schema, which the model writer refuses.
+
+Coverage at close: 90.5% modelled; 3516 of 3989 probes modelled, 15 refused by design, 2 not modelled (`CREATE TABLE … AS EXECUTE`), 9 blocked by setup (`DETACH PARTITION … FINALIZE`, `IMPORT FOREIGN SCHEMA`, `WHERE CURRENT OF`), 0 defects. `OWNED, ALTER SYSTEM, LARGE OBJECT` (27 / 27), the six role-switch forms (15 / 15) and the 47 earlier-roadmap forms are modelled.
+
+**Breaking changes of PGP-07.**
+
+- `SET ROLE`, `SET SESSION AUTHORIZATION`, their `RESET` forms, `REASSIGN OWNED` and `DROP OWNED` parse and are replayed; the message of another `SET` or `RESET` names the word that follows.
+- `CREATE SCHEMA AUTHORIZATION` with a role word and no name is `OpaqueStatement` for the migration role.
+- The elements of `CREATE SCHEMA … AUTHORIZATION r` record `r` as their owner.
+- After a switch, `GRANTED BY` accepts the current role only, and the current role and session user cannot be dropped or renamed.
+- The driver allowlist takes `REASSIGN OWNED` and `DROP OWNED`, and refuses the role switches with their own reason.
+- `OWNER TO` an owner word on a domain, operator class or operator family records no owner.
+
+## Introspection, extract, drift and replay databases (ADR 0074 Decisions 3.1, 3.3 and 11, PGP-08)
+
+### Planner decisions (PGP-08-1)
+
+J1. Live state. Owners, access lists and default privileges become state the driver reads. `canonicalDatabaseSchema` keeps `postgresql:owner` on every kind, `privileges` and `defaultPrivileges`; `inspectDatabase` gives the same values. This ends the interim of F12 and G9.
+
+J2. The migration role. A live role name equal to `current_user` reads as `CURRENT_USER`: an owner is then absent, a grantee, grantor or default privileges role is `CURRENT_USER`. PUBLIC is `public`, as replay writes it. The model and the fingerprint never hold the name of the connected role, so two sessions with different migration roles read the same snapshot.
+
+J3. Derived owners. A sequence that a column owns has its table's owner: neither the canonical model nor `inspect` records an owner on it. When `OWNED BY NONE` releases it, replay records the table's recorded owner, with or without an access list (this removes the limit of PGP-05-6 and PGP-07-3). The owner of the `public` schema is absent when it is `pg_database_owner` or the migration role, as the fingerprint already reads it. The owner of an extension is not in the model and is not read.
+
+J4. Access lists. A NULL list is the default and gives no entry. A stored list is compared as a set with the default of its kind and owner (`acldefault`), or with `pg_init_privs` for a built-in object or an extension member that has a row there; an equal list gives no entry, an empty stored list that is not the default gives `items: []`. The default of `public` is `pg_database_owner=UC, PUBLIC=U`; when the migration role owns `public`, its items read as those of `pg_database_owner`. Built-in objects and extension members have their live owner read as `CURRENT_USER`, as F5 and F6 record it. Read: tables, partitioned tables, foreign tables, views, materialized views, their columns, sequences (owned and identity ones included), schemas, routines, types and domains, row types of relations, languages, wrappers and servers.
+
+J5. The migration role on `public`. An item of the `public` schema whose grantee is the migration role is not state: `canonicalDatabaseSchema` and `inspect` both leave it out, then compare the rest with the default. Reason: a migration role that does not own the database needs `CREATE` on `public` before the first migration, which the environment gives it (`GRANT CREATE ON SCHEMA public TO app`), while an owner or a superuser needs nothing. Reading the item would make the snapshot differ between environments (ADR 0074 Decision 11.3, roadmap invariant 5) and would make `apply` refuse every such database before its first migration. Known limit: a `GRANT … ON SCHEMA public TO CURRENT_USER` written in the schema files runs but is not compared.
+
+J6. Scope. Objects of managed schemas, and database-wide objects the scope holds, are read with their owner and list (ADR 0073 Decision 17.1). Members of an extension are read when the model holds the extension, as security labels are. Default privileges `IN SCHEMA` of a managed schema are read for every role, and entries without schema for the migration role, since they decide the lists of what migrations create. Two things outside the managed schemas are read only when the model holds them or the script changed them: lists of built-in objects, and entries without schema of other roles. `HeldObjects` holds their keys; `executeUp` compares their key and list before and after the script, so a changed list enters the scope even when the object already had a list. After the last migration of a run the scope also takes the keys the desired model holds, because a list the database already had is not changed by the script that sets it (`withHeldLists`); so "the model" here covers the snapshot and, after the last migration, the desired model. `extract` reads all of them.
+
+J7. Fingerprint. The entries that have `role` keep it. A new entry `owners` (kind, schema, name, role) covers the kinds without one: tables, foreign tables, plain views, enums, other types, domains, collations. New entries `privileges` (one row per object or column whose list J4 reads) and `defaultPrivileges` (one row per entry), with the items as one canonical sorted text, no OID and no name of the connected role. All are in `laterEntries` and have their shape in `differences.ts`.
+
+J8. Extract. It writes the owners, lists and entries with the existing writers, and `DECLARE EXTERNAL ROLE` for each named role that owners, items, default privileges and user mappings name, except the predefined roles and the extracting role; `DECLARE EXTERNAL TABLESPACE` for each tablespace other than `pg_default`. An item whose grantor is not the owner of its object cannot be written (F11): it is an `unsupported` omission of kind `privileges granted by <grantor>` naming the object, the object and its other items are written. So `compact` refuses such a list through its existing omission rule. The read-back check compares external roles, external tablespaces, lists and entries.
+
+J9. Tablespaces. The tablespace of tables, partitions and plain indexes is read into the model, as that of materialized views and key indexes already is, absent for `pg_default`; the fingerprint shows it; `extract` no longer lists it as an omission.
+
+Breaking change (PGP-08-5): replay gives a partition that writes no `TABLESPACE` its parent's, and a new partition in the default tablespace under such a parent is written with `TABLESPACE pg_default` ([driver record](../postgresql-driver/DEVELOPMENT.md#tablespaces-adr-0074-pgp-08)).
+
+J10. Replay databases. `replay` creates each external role that the replay server lacks with `CREATE ROLE`, inside the rolled-back transaction; when the session is not a superuser it also runs `GRANT r TO CURRENT_USER WITH INHERIT TRUE, SET TRUE`, because PostgreSQL gives the creator only the admin option and `OWNER TO r` needs `SET`. A role that cannot be created is refused by the existing stand-in message, naming it. An external tablespace or database that the replay server lacks is refused, naming it, because neither can be created in a transaction block. A supplied replay database that holds a default privileges entry or a list on `public` that J4 and J5 read is not empty and is refused.
+
+J11. Cluster statements in a prefix. `adopt` runs them in the replay transaction. On the target's own server a `CREATE ROLE` that the target already ran fails with 42710: the message then says that the role belongs to the server and that `--replay-database` on another server replays it. `compact` refuses, before it connects, a range whose replayed model has `environment.changes`, naming each object, its action and its migration (ADR 0074 Decision 11.5).
+
+J12. Known limits, for the README. Objects that `CREATE EXTENSION` creates while default privileges are in effect get items replay does not record (G6): verification reports them, and a `REVOKE` in the same migration settles it. A named role that is in fact the migration role reads as the migration role (ADR 0074 Decision 3.3). Changing the migration role of an existing database makes the objects of the former one read as owned by a named role.
+
+### Owners (PGP-08-2)
+
+J1 to J3, J7 and J8 for owners; how the driver reads them is in [the driver's DEVELOPMENT.md](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08). `canonicalDatabaseSchema` keeps every owner but that of a sequence a column owns, and drops `pg_database_owner` from `public`. `ALTER SEQUENCE … OWNED BY NONE` records the table's recorded owner with or without an access list. `@uncutsql/postgresql` exports `builtinRoles`. Checked natively by `libs/postgresql-driver/tests/owners.native.test.ts`; the fixture `types-owner` is applied by the driver.
+
+### Access lists (PGP-08-3)
+
+J1, J2, J4 to J8 for access lists; F12's interim is over. `canonicalDatabaseSchema` keeps `privileges` (J5 on `public`), and `defaultPrivileges` since PGP-08-4. `@uncutsql/postgresql` exports `sortAccessItems`, `sameAccess`, `builtinSignature`, `typeOfLabel` and `extensionRelation`. How the driver reads them: [the driver's DEVELOPMENT.md](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08). Checked natively by `libs/postgresql-driver/tests/privileges.native.test.ts`; every `privileges-*` fixture moved to `migrations`.
+
+### Default privileges (PGP-08-4)
+
+J1, J2, J6 to J8 and J12; G9's interim is over. `canonicalDatabaseSchema` keeps `defaultPrivileges`, ordered by key with sorted items. How the driver reads them: [the driver's DEVELOPMENT.md](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08). Checked natively by `libs/postgresql-driver/tests/default-privileges.native.test.ts`; every `default-privileges-*` fixture moved to `migrations`.
+
+Engine fact: `DROP OWNED BY` several roles in one statement can fail with `could not find tuple for default ACL` when two of them appear in one entry; one statement per role works.
+
+### Close (PGP-08-6)
+
+J10 and J11 are in [the driver's Replay and Compact](../postgresql-driver/DEVELOPMENT.md#replay-adr-0032-decisions-1-and-2). Native tests of the acceptance criteria:
+
+- Extract round trip: "extract writes each named owner's declaration once and reads back" (`owners`), "extract writes GRANT and REVOKE and reads back" (`privileges`), "extract writes default privileges, reads back and is adopted" (`default-privileges`).
+- Drift: "apply reports a grant added by hand as drift, naming the object" (`privileges`).
+- Two migration roles: "two sessions with different migration roles read the same snapshot" (`default-privileges`).
+- Replay and compact: `libs/postgresql-driver/tests/replay-roles.native.test.ts`.
+
+Breaking changes of PGP-08, besides PGP-08-5 above:
+
+- Owners, access lists and default privileges are state: models, fingerprints and drift checks differ from earlier ones, `extract` writes them and `adopt` compares them ([driver record](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08)).
+- `compact` refuses a range with environment statements, and `adopt` and `compact` refuse missing external tablespaces and databases and a supplied database with privileges of its own.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
@@ -4199,3 +6249,602 @@ The measured 14.94× is above the original 12× bound and within the raised 20×
 `O((D + E) log D)`, and `D log D` alone predicts about 15.5 for these sizes
 (`501 · ln 501 / (51 · ln 51)`), so the measured value fits the design's cost. SLO-02 recorded a ratio
 above 12 on each of its two runs, and this run agrees. The existing medians are within budget.
+
+## Transactions (ADR 0075 Decisions 3 and 4, PGS-02)
+
+### Parse (PGS-02-3)
+
+`src/codecs/transaction.ts` reads every `TransactionStmt`, the transaction forms of `SET` and `SET CONSTRAINTS`; `tests/transaction-statements.test.ts` covers them.
+
+- AST: `Begin { modes? }`, `Commit { chain? }`, `Rollback { chain? } | { to }`, `Savepoint { name }`, `Release { name }`, `SetTransaction { modes } | { snapshot }`, `SetSessionCharacteristics { local?, modes }`, `SetConstraints { constraints: "ALL" | QualifiedName[], mode }`, `PrepareTransaction`, `CommitPrepared` and `RollbackPrepared { gid }`. A mode is its canonical text, in written order.
+- Kept: mode order and repeats; `SET LOCAL SESSION CHARACTERISTICS` (`local`: on PostgreSQL 18.7 the defaults end with the transaction).
+- Dropped: `WORK`, `TRANSACTION`, `SAVEPOINT` as noise words, `AND NO CHAIN`, `SESSION` and `LOCAL` before `SET TRANSACTION`; `START TRANSACTION`, `END` and `ABORT` become `BEGIN`, `COMMIT` and `ROLLBACK`; modes are joined by `, `.
+- Refused at parse as on the engine: `SET LOCAL TRANSACTION SNAPSHOT`, `SET LOCAL CONSTRAINTS`, `ABORT TO`.
+- Interim replay (ended by PGS-02-4, PGS-02-6 and PGS-02-7): the new tags, `BEGIN` with modes and `COMMIT AND CHAIN` are `NotModelledYet`.
+- Breaking: `Begin` and `Commit` moved from `codecs/session-data.ts`; the `commit` codec also reads `COMMIT PREPARED` (type `Codec<CommitStatement>`); the parse refusals "… is not supported yet" of `SAVEPOINT`, `ROLLBACK` and of `BEGIN` and `COMMIT` options are replaced by syntax errors or replay diagnostics.
+
+### Replay (PGS-02-4)
+
+`src/model/transactions.ts` reads from the statements, per position: whether a transaction is open, the start or savepoint a statement reaches, whether its state is saved and whether it is undone (T1). The walk, the flows, the current role, the scans, the envelope and the language service use it.
+
+- **Saved and restored:** every container of `ReplayCopy` (`containers` in `replayWalk`, which also gives `copy`; a missing field does not type), the declared extensions, the cluster state, what the seeded externals remember, and `attached`, `listed` and `membersSeen`. Containers are refilled in place. A document without a rollback saves nothing. The guard is `apps/syntax-coverage/tests/rollback.test.ts`.
+- **Kept:** diagnostics, data statements told to `onDataStatement`, and uses of externals: the engine runs the undone statements.
+- **Flows:** an undone statement gives a `StructureFlow` without steps that keeps its costs.
+- **Envelope** (T6): it starts at the first `BEGIN` whose transaction is not rolled back and ends at its first `COMMIT` without `AND CHAIN`.
+- **Limits:** the scans of a whole document skip undone statements, so a message about a name of an undone part may say "not declared" where it would say "declared later", and a `DECLARE EXTERNAL` there serves only the statements after it. The language service restores temporary tables only; other names of an undone part may stay known.
+- **Left for later tasks** (ended by PGS-02-5, PGS-02-6 and PGS-02-7): the 25P01 refusals (until then `SAVEPOINT` and `AND CHAIN` outside a transaction are `UnmatchedTransaction`), and `NotModelledYet` for `BEGIN` with modes, `SET TRANSACTION`, `SET SESSION CHARACTERISTICS`, `SET CONSTRAINTS` and two-phase commit.
+- **Breaking:** `COMMIT` or `ROLLBACK` without a transaction and `BEGIN` inside one are now `UnmatchedTransaction`.
+
+### Block rules (PGS-02-5)
+
+In every document (ADR 0075 Decision 4; `transactionRules` in `database.ts`; `tests/transaction-rules.test.ts`, `tests/native/transactions.ts`):
+
+- `InTransactionBlock` in an open transaction: the forms of `blockedForms` (`model/transactions.ts`), where later milestones add theirs. PostgreSQL gives this refusal first, so it replaces the statement's other diagnostics; for `ALTER` and `DROP SUBSCRIPTION` (`checkedFirst`) the object and state refusals come first.
+- `UnmatchedTransaction` (25P01) outside one: `LOCK`, `SAVEPOINT`, `RELEASE`, `ROLLBACK TO`, `COMMIT AND CHAIN`, `ROLLBACK AND CHAIN`.
+- `StatementAfterCommit` after the envelope for every statement that is not a step (`isStep`), unless it is unmatched.
+- `NewEnumValueUsed` applies in any open transaction.
+- The language service shows the two new codes.
+- **Breaking:** `InTransactionBlock` replaces `ConcurrentlyInTransaction` and `StatementAfterCommit` replaces `DataStatementAfterCommit`, now for structural statements too; documents without `COMMIT` or `BEGIN … COMMIT` are now checked; `LOCK TABLE` outside a transaction is refused; the 25P01 messages are PostgreSQL's.
+
+### Modes and SET CONSTRAINTS (PGS-02-6)
+
+`tests/transaction-modes.test.ts`; `tests/native/transactions.ts` compares the refusals with PostgreSQL 18.7.
+
+- **Modes** are read from the statements (`model/transactions.ts`): each position says whether it runs read-only and why a `SET TRANSACTION` is refused. `defaultModes` is the one entry point for what sets the session defaults; PGS-03 adds `default_transaction_*` there.
+- **Read-only** (`model/read-only.ts`): every `Statement` tag has an entry. A utility statement is refused before its other diagnostics, the block refusal included; a write or a row lock only when it has no other one. The identity position copy is refused as `setval()`.
+- **`SET CONSTRAINTS`** (`model/set-constraints.ts`): constraints of managed, temporary and external tables and of domains, and constraint triggers.
+- `commandTag` now gives PostgreSQL's tag for objects named by several words.
+- **Limits:** replay accepts a row lock through a temporary view over a permanent table (the view's query is not kept), which the engine refuses; it refuses a write that a `DO INSTEAD NOTHING` rule turns into nothing, which the engine accepts; an external declaration cannot state deferrability, so `SET CONSTRAINTS … DEFERRED` accepts its constraints.
+- **Breaking:** `BEGIN` with modes, `SET TRANSACTION`, `SET SESSION CHARACTERISTICS` and `SET CONSTRAINTS` are no longer `NotModelledYet`; new codes `ReadOnlyTransaction` and `UndeclaredConstraint`.
+
+### Two-phase commit (PGS-02-7)
+
+`tests/transactions.test.ts`, `tests/native/transactions.ts` (the embedded server runs with `max_prepared_transactions=10`; the tests skip on a server with 0).
+
+- **Holds** are read from the statements (`model/transactions.ts`): which `COMMIT PREPARED` applies which `PREPARE TRANSACTION` (`applies`, `committedBy`), and the duplicate, unknown and stale gid refusals. A gid is stale once a structural statement stands after its `PREPARE TRANSACTION`, another `COMMIT PREPARED` of structural changes included. Structural: every statement outside `nonStructural`, so `DECLARE EXTERNAL` and temporary object DDL too.
+- **State:** `PREPARE TRANSACTION` saves the state reached, when a `COMMIT PREPARED` applies it, and restores the start. Applying it leaves the temporary objects alone and keeps the materialized views populated or emptied in between. Holds are per document, so `ReplayCopy` has none.
+- **Session:** `SET` and `SET ROLE` survive `PREPARE TRANSACTION` and `SET LOCAL` ends, as at `COMMIT` (PostgreSQL 18.7).
+- **Temporary objects** (`usesTemporaries`): the transaction created or named one. `REINDEX` of a temporary table or of one of its indexes counts, and so does `ANALYZE` without a table list when a temporary table exists.
+- **Flows:** the held statements give structure flows without steps that keep their costs; `COMMIT PREPARED` gives their flows. Whole-document scans count them as declared once committed (`isDiscarded`).
+- **Limits:** a temporary sequence reached only through `nextval` is not seen as used; a gid over 200 bytes is not refused.
+- **Breaking:** the three statements are no longer `NotModelledYet`; none of PGS-02 is left.
+
+### Planner decisions (PGS-02)
+
+T1. Where the transaction state comes from. Whether a transaction is open at a statement, which savepoints exist, what a rollback undoes and which gid is held depend only on the transaction statements of the document, not on the structure. One module, `model/transactions.ts`, reads them from the statements, as `model/current-role.ts` does for the role, and every reader uses it: the replay walk, the block rules, the current role, the scans made before the walk. The rules that need the structure (a partitioned target, a slot name) stay in the walk. State is per document; each document starts with no transaction.
+
+T2. Saving and restoring. The walk saves its state at a `BEGIN`, a `SAVEPOINT` or an `AND CHAIN` only when a later statement of the document restores or holds it, so a generated migration, which never rolls back, copies nothing. Restoring refills the live containers in place, because helpers keep references to them. Everything `ReplayCopy` holds is restored, except the diagnostics already reported and the data statements already told (`dataFacts`). `DECLARE EXTERNAL` inside an undone part is undone like the rest. The scans made over the whole document before the walk (declared relations, functions, extensions, types) skip the statements a rollback undoes. Prepared statements are not restored (PGS-04-3).
+
+T3. Undone flows. The flows of undone statements become structure flows without steps that keep their costs, as in SQLite (`rolledBack` in `libs/sqlite/src/data-flow.ts`). The PostgreSQL package has its own copy of this helper: core's public API does not change for it. `onDataStatement` still reports every data statement.
+
+T4. End of a document. A transaction left open at the end of a document is not a diagnostic and its changes stay, as today and as in SQLite (ADR 0073 Decision 12.6).
+
+T5. `PREPARE TRANSACTION` without an open transaction is `UnmatchedTransaction`. PostgreSQL only warns, as it does for `COMMIT` and `ROLLBACK`, and ADR 0075 Decision 3.4 refuses those: the statement ends a transaction that is not open, and accepting it would let a later `COMMIT PREPARED` look for a gid that never existed.
+
+T6. The envelope and `StatementAfterCommit`. The envelope is what it is today: the first `BEGIN` of a document and the first statement after it that commits (`COMMIT` or `END`) without `AND CHAIN`. A document whose first transaction ends another way (`ROLLBACK`, `PREPARE TRANSACTION`) has its envelope at its first later `BEGIN` that commits. After the envelope only the steps of ADR 0075 Decision 14 are accepted; every other statement, structural ones included, is `StatementAfterCommit`. Of the forms parsed today the steps are `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`, `COMMENT ON INDEX` and `ALTER TABLE … DETACH PARTITION … CONCURRENTLY`; PGS-06 and PGS-09 added the others. Replay decides by the kind of statement; the driver checks the exact form of a step. A `COMMIT`, `ROLLBACK`, `RELEASE` or `ROLLBACK TO` without its start after the envelope is `UnmatchedTransaction` only: one statement gives one of the two codes.
+
+T7. `InTransactionBlock` applies whenever a transaction is open at the statement, with or without a later `COMMIT`; so does `NewEnumValueUsed`, whose labels are forgotten when the transaction ends or when the `ADD VALUE` is undone.
+
+T8. `READ ONLY`. A statement is refused in a read-only transaction when PostgreSQL refuses it (`ClassifyUtilityCommandAsReadOnly` and `ExecCheckXactReadOnly`): every `CREATE`, `ALTER`, `DROP`, `COMMENT`, `GRANT`, `REVOKE`, `TRUNCATE`, `REFRESH` and the like, on temporary objects too, and a write or a row locking clause on a table that is not temporary. Writes to temporary tables, `LOCK`, `ALTER SYSTEM`, `PREPARE`, session and transaction statements are accepted. A query that calls a routine that may write, `nextval` and `setval` included, is accepted: whether it writes is known only at run time. The identity position copy, which always runs `setval`, is refused.
+
+T9. `SET TRANSACTION` after the transaction's first query refuses a change of the isolation level, `[NOT] DEFERRABLE` whether or not it changes anything, and `READ WRITE` when the transaction is read-only; `READ ONLY` is accepted at any time. In a savepoint it refuses the same three, and `RELEASE` and `ROLLBACK TO` give the parent's read-only state back. The statements that take no snapshot (`PlannedStmtRequiresSnapshot`: transaction, `SET`, `RESET`, `LOCK` and `SET CONSTRAINTS`) do not count as a query.
+
+T10. `SET CONSTRAINTS … DEFERRED` refuses a constraint that is not deferrable; `IMMEDIATE` accepts it, as PostgreSQL does. The names are those of `pg_constraint`: constraints of tables and domains, and constraint triggers. An unqualified name is searched in the temporary schema, then in the schemas of the search path, and the first schema that has it wins; a missing schema of a qualified name is `UndeclaredNamespace`.
+
+T11. Two-phase commit. `PREPARE TRANSACTION` of a transaction that used temporary objects is `IncompatibleChange` (0A000), as in PostgreSQL. Session state follows the engine: what `COMMIT` would keep of the session stays, and the structure is restored. A statement is structural, for ADR 0075 Decision 3.7, when it is neither a data statement nor a session, transaction or operational one. A gid is free again after `COMMIT PREPARED` or `ROLLBACK PREPARED`. Holds are per document.
+
+T12. Codes. `InTransactionBlock`, `StatementAfterCommit` and `ReadOnlyTransaction` are replay diagnostics, not lowering codes: `MigrationDiagnosticCode` is the union of the codes `generate`'s lowering raises and stays unchanged, as decided for ADR 0074's codes. The language service shows the three codes at their statement.
+
+T13. Interim state. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGS-02 closes (ended by PGS-02-7).
+
+## Session settings (ADR 0075 Decision 5, PGS-03)
+
+### Planner decisions (PGS-03)
+
+S1. AST. Three statement families: `SetSetting { local?: true, name, value }`, `ResetSetting { name }` and `ResetAllSettings`, `ShowSetting { name }` and `ShowAllSettings`. The value is a list of words, strings and numbers, `DEFAULT`, `FROM CURRENT`, or, for the time zone only, an interval. `SESSION` is a noise word and is dropped, as in the transaction forms. Spellings of one parameter give one node, because PostgreSQL's grammar does the same: `SET TIME ZONE` is the parameter `TimeZone` (`LOCAL` and `DEFAULT` are `DEFAULT`), `SET SCHEMA 'x'` is `search_path`, `SET NAMES` is `client_encoding`, `SHOW TIME ZONE`, `SHOW TRANSACTION ISOLATION LEVEL` and `SHOW SESSION AUTHORIZATION` are the parameters `TimeZone`, `transaction_isolation` and `session_authorization`. The canonical print is `SET [LOCAL] name TO …`, except the interval, which only `SET [LOCAL] TIME ZONE INTERVAL …` can write.
+
+S2. The role through its parameter. `SET [LOCAL] role TO x`, `SET [LOCAL] session_authorization TO x`, their `DEFAULT` forms and `RESET role` or `session_authorization` give the role-switch nodes of ADR 0074, because PostgreSQL gives them the same effect. A `set_config` of these two parameters with constant arguments switches the role too.
+
+S3. Where the settings come from. The value of a setting at a statement depends only on the statements before it in its document, so one module, `model/session-settings.ts`, reads them from the statements, as planner decision T1 of PGS-02 does for transactions, and every reader uses it. Two layers per setting, the session value and the `LOCAL` one, follow the rules `model/current-role.ts` already applies to the role; the two share one helper. `SET LOCAL` outside a transaction has no effect, as in PostgreSQL. `RESET ALL` leaves the role, `seed` and the `transaction_*` parameters.
+
+S4. `set_config`. The change applies after the statement that calls it: PostgreSQL has read the statement's names already. With constant arguments it is `SET` or `SET LOCAL` (a `NULL` value is `DEFAULT`) when the call runs exactly once: an item of the output list of a `SELECT` without `FROM`, `WHERE`, grouping, `HAVING`, `LIMIT`, `OFFSET` or set operation, not inside `CASE`, `COALESCE` or a subquery. Anywhere else replay cannot know whether it runs (ADR 0075 Decision 1.4), so it is treated as a computed call: refused with `OpaqueStatement` when the name is computed or is a setting of Decision 5.4, accepted otherwise. A setting changed inside a routine's body is a known limit.
+
+S5. Values. Checked against `pg_settings` of PostgreSQL 18.7 (type, bounds, unit, enum values), read as PostgreSQL reads them: unit suffixes, boolean prefixes, hexadecimal and fractional integers. `pg_settings.enumvals` leaves out the hidden spellings PostgreSQL accepts; they are listed by hand next to the catalog and checked natively. A string parameter is checked when its check depends on the text or the model only: list syntax, `DateStyle`, `client_encoding`, `default_tablespace`, `temp_tablespaces`, `default_table_access_method`, `default_text_search_config`. Time zone names and locales depend on data installed on the server: any text is accepted, a known limit.
+
+S6. `transform_null_equals`. ADR 0075 Decision 5.6 said that every setting outside its lists has no structural effect. That is wrong for this one: PostgreSQL applies it when it analyses a statement, so a view or a check written after it stores another expression. It takes the rule of `standard_conforming_strings`, which also changes how later text is read: `on` is refused by design with `OpaqueStatement`.
+
+S7. `search_path`. Names are resolved by rewriting the statement, not by passing a path to every resolver: with a path other than the start value, each name written without a schema is qualified by the schema PostgreSQL would take, before the statement is read, and the model is the one the qualified statement gives. With the start value the statement is the same object, so nothing changes for documents that do not set the path. Lookup order: `pg_temp`, `pg_catalog`, then the listed schemas that exist; a listed `pg_temp` or `pg_catalog` takes its listed place; `"$user"` and missing schemas are skipped. Functions and operators are chosen by signature among the candidates of the whole path, an earlier schema hiding the same signature of a later one. A name found nowhere is qualified by the first listed schema, never read from `public`, so the usual `Undeclared…` diagnostic is given. Creation takes the first listed schema that exists; without one it is `UndeclaredNamespace`, "no schema has been selected to create in". The elements of `CREATE SCHEMA` see the new schema first, then the current path. Texts that PostgreSQL resolves when it reads them (`nextval('s')`, `regclass` and `regconfig` constants) are qualified too; the string body of a routine is not.
+
+S8. Whole-document scans. The scans made before the walk need the schema a statement creates in. It depends on the schemas that exist at that point, which the statements give (`public`, `CREATE`, `DROP` and `ALTER SCHEMA`, external declarations), so created names are qualified before the scans; references, which need the structure, are qualified in the walk. `replayAfter` replays the combined document when the probe sets the path.
+
+S9. `session_replication_role`. One function answers whether a trigger, rule or internal foreign-key trigger in a given state fires in a given role: `origin` and `local` fire the enabled and `always` ones, `replica` the `replica` and `always` ones. The role is the one at the statement, as PostgreSQL decides when the event is queued. A foreign key whose triggers were set `ENABLE REPLICA` or `ENABLE ALWAYS` therefore still acts under `replica`.
+
+S10. Settings of Decision 5.5. The driver does not set them, so their start value is PostgreSQL's built-in one (`boot_val`): `DateStyle` `ISO, MDY`, `IntervalStyle` `postgres`, `extra_float_digits` `1`, `bytea_output` `hex`, `xmloption` `content`, `array_nulls` `on`. `TimeZone` and the `lc_*` settings have no known start value: any `SET` of one counts as different. A value that depends on a setting that differs keeps its shape and loses its domain, so no fit is proven from it.
+
+S11. Transaction parameters. `default_transaction_read_only`, `default_transaction_isolation` and `default_transaction_deferrable` go through `defaultModes` of `model/transactions.ts`, as `SET SESSION CHARACTERISTICS`; `transaction_read_only`, `transaction_isolation` and `transaction_deferrable` are `SET TRANSACTION`, with its refusals. They cannot be reset (55P02 in PostgreSQL is `IncompatibleChange`). `transaction_timeout` is an ordinary setting without effect in replay (Decision 5.6).
+
+S12. Interim state. Until the task that models a setting lands, setting it to a value other than its start value is `NotModelledYet`; none is left when PGS-03 closes (ended by PGS-03-9). The driver's allowlist does not change before PGS-08: it refuses every `SET`, `RESET` and `SHOW` (ended by PGS-08-3).
+
+### Parse (PGS-03-2)
+
+`codecs/session-setting.ts`:
+
+- `SetSetting { local?, name, value }`: `value` is a list of `{ kind: "identifier" | "number" | "string", value }`, `"DEFAULT"`, `"FROM CURRENT"` or `{ kind: "interval", value, fields?, precision? }` (`TimeZone` only).
+- `ResetSetting { name }`, `ResetAllSettings`, `ShowSetting { name }`, `ShowAllSettings`.
+- `SetRole`, `SetSessionAuthorization`, `ResetRole`, `ResetSessionAuthorization`, also from the parameters `role` and `session_authorization` (S2). `SET role FROM CURRENT` stays a `SetSetting`.
+
+Names are folded unless quoted; `timezone`, `role` and `session_authorization` in any case give one spelling. `SET XML OPTION` is `xmloption` and `SET NAMES` alone is `DEFAULT`, as in PostgreSQL's grammar. `MINUTE` alone is an accepted interval field, as PostgreSQL's grammar accepts it.
+
+Dropped: `SESSION` (kept by the role switches), `=` (printed `TO`), a `+` sign. `SET TIME ZONE` (except an interval), `SCHEMA`, `NAMES`, `XML OPTION`, `RESET TIME ZONE` and the three `SHOW` phrases print by parameter name.
+
+Refused: `SET role` or `session_authorization` with several values or an empty name; an interval field other than `HOUR`, `HOUR TO MINUTE` or `MINUTE`; an unquoted key word as a `TIME ZONE` value. Parameter names and values are not checked yet (ended by PGS-03-3).
+
+The driver refuses all of them as `not allowed in a migration`, and the role parameters with the role-switch reason.
+
+Breaking changes: these statements no longer fail to parse (`The SET <word> statement … is not supported yet` is gone); `codecs/session-role.ts` is gone; grammar rules `setRole` and `resetRole` are `setSetting` and `resetSetting`, beside the new `showSetting`; `PostgresNames` gains `identifier`.
+
+### Parameters (PGS-03-3)
+
+`sessionSettingRefusal` (`model/setting-values.ts`) checks a parameter statement in PostgreSQL's order: the number of values (`settingText`), the name (`parameterName`), the context (`contextRefusals`, `SET` and `RESET`), the reset of `seed` and `transaction_*`, then the value. A dotted name has no row and takes any value. The parameters `pg_settings` hides (`is_superuser`, `role`, `seed`, `session_authorization`, `ssl_renegotiation_limit`) and the enum spellings `enumvals` omits are hand-written tables there. An integer constant written in another base or with `_` reaches the setting in decimal, as the lexer reads it.
+
+A statement that passes changes no object and lowers to a structure flow without steps. `standard_conforming_strings` and `transform_null_equals` are compared after `parameterValue` with their start value: another value is `OpaqueStatement`. `FROM CURRENT` changes nothing and is accepted.
+
+**Unchecked string values** (S5; `uncheckedStrings` in the native test): `TimeZone`, `application_name`, `default_table_access_method`, `default_tablespace`, `default_text_search_config`, `dynamic_library_path`, `extension_control_path`, `lc_messages`, `lc_monetary`, `lc_numeric`, `lc_time`, `local_preload_libraries`, `output_plugin_libraries`, `search_path`, `session_preload_libraries`, `temp_tablespaces`, `timezone_abbreviations`. Free text, or data of the server, or (`default_*`, `temp_tablespaces`) a model check that comes with the task that models the setting.
+
+**Known limits.** Also unchecked: the resource manager names of `wal_consistency_checking`, and a `client_encoding` the server cannot convert to. Privileges are not checked. `ALTER ROLE`, `ALTER DATABASE`, `ALTER SYSTEM` and function `SET` still do not check values.
+
+Tests: `tests/session-settings.test.ts`, `tests/native/session-settings.ts`.
+
+Breaking changes: `SET`, `RESET` and `SHOW` of a parameter are no longer all `NotModelledYet`.
+
+### Lifetimes and set_config (PGS-03-4)
+
+- `model/setting-values.ts`: the names and values of parameters and their refusals, without state.
+- `model/setting-changes.ts`: `settingEffects` gives, once per statement, what it sets (`SET`, `RESET`, `SET SESSION CHARACTERISTICS`, a role switch, the constant `set_config` calls of a data statement) and the `set_config` refusals.
+- `model/session-settings.ts`: `layeredStates`, the session and `LOCAL` layering that the role (`current-role.ts`) shares, and `sessionSettingsOf`, the settings that differ from their start value before each statement (`null`: not known).
+- `model/transactions.ts`: `defaultModes` reads `default_transaction_*`; `transaction_*` takes the refusals of `SET TRANSACTION` in an open transaction and has no effect outside one.
+- **A `set_config` that surely runs once** (S4) is an output item, cast or collated or not, of a `SELECT` statement or of the query of a `CREATE TABLE … AS` that runs it (no `IF NOT EXISTS`, no `WITH NO DATA`). The source of an `INSERT` is not one. Elsewhere, or with an argument that is not a literal, a setting of Decision 5.4, the role, the session authorization or one of the three transaction mode parameters is `OpaqueStatement`; another one is accepted and its value is not known.
+- A materialized view's query is not read: PostgreSQL gives the settings back after it.
+- **Known limits.** A setting changed in a routine's body or in an expression of a definition (`ALTER TABLE … USING`, a default) is not read.
+
+Tests: `tests/session-settings.test.ts`, `tests/native/session-settings.ts` (the tracked values against `current_setting` before each statement).
+
+Breaking changes: a `set_config` of `search_path` with a computed argument, or one that may not run, is `OpaqueStatement`, not `NotModelledYet`; `set_config` of a parameter is checked as `SET`; `SET default_transaction_*` and `SET transaction_*` are no longer `NotModelledYet`.
+
+### search_path (PGS-03-5)
+
+- `model/statement-names.ts`: `statementNames`, exhaustive over `Statement["_tag"]`, and `nodeNames` say where each statement and node names an object, and of which kind; `qualifyNames` is the one walk, for `CREATE SCHEMA` elements and for the path. A new clause that names an object needs an entry there.
+- `model/search-path.ts`: `searchPathsOf` (the path of each statement, `undefined` at the start value), `inSearchPath` (one statement qualified against the state of the walk, or its refusal), `withCreatedNames` (S8: created names only, for the scans).
+- **In replay.** `replayWalk` qualifies a statement before it reads it and records it with `settleStatement`; whoever needs the statement at a position calls `statementAt` (`documents.ts`), not `statements[position]`. `scanEntries` answers `undefined` for a probe that runs under another path, so `replayAfter` replays the combined document.
+- **`public`** stays unwritten, the form the resolvers read as `public`, unless a temporary object has the name. A name found nowhere takes the first listed schema, `pg_catalog` for an empty path. A relation is found by any kind `pg_class` holds, composite types included.
+- **Creation in a system schema**, checked natively. `pg_temp` first: tables, `CREATE TABLE … AS`, `SELECT … INTO`, sequences and views become temporary, `UNLOGGED` is 42P16. `pg_catalog` first: relations and composite types are 42501. What the engine creates there and the model cannot hold (types, functions, temporary materialized views, anything in `information_schema`) is `NotModelledYet`.
+- **The other kinds** (PGS-03-6): see below.
+
+#### Routines, operators and the other objects (PGS-03-6)
+
+- `model/path-lookup.ts` chooses the schema. Functions and operators: the candidates of the whole path, declared, extension and catalog ones; an earlier schema hides a signature of a later one; a use accepts by arity (`accepts` of `function-calls.ts`) or by the written input types. Candidates left in several schemas are `AmbiguousFunctionCall`, since replay types no argument to choose; between `pg_catalog` and `public` the name stays unwritten and today's rule applies. A keyword form (`IN`, `LIKE`) cannot write a schema, so another schema's operator of its name is ambiguous too. The other kinds: the first schema that has the name.
+- Extension overloads of a built-in name are counted only in `pg_catalog`, as under the start value: otherwise every `=` beside `citext` would be ambiguous.
+- The commutator and negator of `CREATE OPERATOR` are of its creation schema, as PostgreSQL creates their shells there.
+- `SET CONSTRAINTS` searches the path in `model/set-constraints.ts`.
+- `information_schema` has a fixed list of relations and domains (`search-path.ts`, checked natively).
+- **Language service.** A name without schema is of the first schema of the path where the document declares it, else the first listed; a declaration is of the first listed schema that is `public` or one the document creates. Completion reads the whole document when the source sets a path. Rename edits the written text only. For the script diagnostics too, the names of a document are in the schema of their path; a creation refused for want of a schema and a rename of an unknown source record none.
+- **Load order.** A declaration is of the first listed schema. A reference gives a need in each listed schema (a need no document declares orders nothing, `sourcesOf` in `core/src/schema-order.ts`), only in the schema where this document declared the relation or type when it did.
+- **Known limits.** `NotModelledYet`: a creation in a system schema of what the model cannot hold there, and a built-in type name when a schema listed before `pg_catalog` has a type of that name, since the AST does not tell `text` from `pg_catalog.text`. Extension operator classes are not told apart by access method. `DECLARE EXTERNAL` runs nothing in PostgreSQL: its names stay as written. `withCreatedNames` does not follow `DROP OWNED`. The row type of a table resolves to its schema, where replay refuses it as it does with a written schema.
+
+Tests: `tests/search-path.test.ts`; `tests/native/session-settings.ts` (`search_path: …`): the engine gives one catalog for each statement of `tests/search-path-statements.ts` with and without schemas.
+
+Breaking changes: `SET search_path` to another value is no longer `NotModelledYet`.
+
+### session_replication_role and row_security (PGS-03-7)
+
+- `firesIn(state, role)` (`model/trigger-states.ts`) answers for user triggers, rules and foreign-key action triggers.
+- The role is `Structure.replicationRole`, which `replayWalk` sets before each statement from `sessionSettingsOf`; absent is `origin`. Its readers: `firedTriggers`, `foreignKeyActions` (side writes and the calls of rewritten rows) and `firingRules`, so the rule rewrite, the `MERGE` refusal, automatic view updates and the `NotModelledYet` of a rule reached through a view. PostgreSQL's `matchLocks` filters rules by the role at rewrite time, and a change of role resets cached plans. `hasRuleFor` takes no role: PostgreSQL sets `hasUpdate` whatever a rule's state.
+- No flow, fit question or cost assumes that a written row satisfies a foreign key, so the actions are all that follows the role. `ADD CONSTRAINT … FOREIGN KEY` still scans existing rows under `replica`, as PostgreSQL does. No flow assumes a deferrable unique key.
+- `row_security = off` changes no flow: the policy filter stays and every data flow has `mayAbort: true`.
+- Statements cannot set an internal trigger to `replica` or `always`, so those foreign-key cases are tested on a built model only.
+- The fit differential tests are not extended: the role changes no value or verdict they compare.
+
+Tests: `tests/replication-role.test.ts`; `tests/native/session-settings.ts` (`session_replication_role: …`).
+
+Breaking changes: `SET session_replication_role` and `SET row_security` to another value are no longer `NotModelledYet`; `firesOnlyOutsideOrigin` is `firesIn`; `firingRules`, `firingRulesOfAnyEvent` and `insteadRule` take the structure instead of its rules.
+
+### Creation defaults (PGS-03-8)
+
+- `withDefaultTablespace` (`model/tablespaces.ts`) and `withDefaultAccessMethod` (`model/access-methods.ts`) write the omitted clause before `replayWalk` reads the statement, which is also recorded with `settleStatement`, so model and flows are those of the written statement. `CREATE SCHEMA` elements are statements by then.
+- **Indexes replay copies** (`LIKE … INCLUDING INDEXES`, partition indexes and keys) take `Structure.indexTablespace` when the source has none, even when the partition's table has another tablespace.
+- **Checked natively.** `ALTER COLUMN … TYPE` rebuilds an index in its own tablespace, not the setting's. `ALTER TABLE | MATERIALIZED VIEW … SET ACCESS METHOD DEFAULT` reads the setting (a partitioned table clears its method). A tablespace dropped or renamed while named is the database's; a dropped method fails the next table (`UndeclaredAccessMethod`). `pg_global` is accepted by `SET` and refused for every permanent relation, views, sequences, composite types and foreign tables included.
+- `settingNames` (`model/session-settings.ts`) checks the names at the `SET` or constant `set_config`.
+- **Language service.** A tablespace or text search configuration that a setting names may be another document's, so its refusal is not shown unless the document declares the name.
+- An index on a partitioned table that writes `TABLESPACE pg_default` is now refused, with or without the setting.
+- **Known limits.** A partition takes its parent's access method only when the setting differs from `heap`; otherwise the model leaves it `heap`, whatever the parent's. A parent written `USING heap` cannot be told from one without a method. A three-part text search name gets the invalid-value message, not PostgreSQL's cross-database one.
+
+Tests: `tests/creation-defaults.test.ts`; `tests/native/session-settings.ts` (`settings: the creation defaults …`, `settings: the names …`).
+
+Breaking changes: `SET default_tablespace`, `default_table_access_method` and `default_text_search_config` are no longer `NotModelledYet`; `SET` of a missing tablespace, method or configuration is refused.
+
+### Values (PGS-03-9)
+
+`dependsOnSettings` (`model/value-settings.ts`) answers for each conversion that `converted` states. A dependent one is a `Convert` with no `domain`, `failure: "garbage"` and `mayError: true`, so nothing is proven from it. The settings reach the lowering as `Structure.valueSettings`, which `replayWalk` sets from `SessionSettings`.
+
+Each row is in `tests/value-setting-forms.ts`, run over replay by `tests/value-settings.test.ts` and over the engine by `tests/native/session-settings.ts` (`settings: the values that follow …`).
+
+| Form                                                                           | Settings                | Row                                                                                                                             |
+| ------------------------------------------------------------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `date`, `timestamp` (also arrays, ranges, domains, composites) to text         | `DateStyle`             | `date to text`, `timestamp to text`, `date array to text`, `daterange to text`, `domain over date to text`, `composite to text` |
+| `timestamptz` to text                                                          | `DateStyle`, `TimeZone` | `timestamptz to text`                                                                                                           |
+| `interval` to text                                                             | `IntervalStyle`         | `interval to text`                                                                                                              |
+| `real`, `double precision`, geometric types to text                            | `extra_float_digits`    | `double precision to text`, `real to text`, `point to text`                                                                     |
+| `bytea` to text                                                                | `bytea_output`          | `bytea to text`                                                                                                                 |
+| `money` to text, to and from `money`                                           | `lc_monetary`           | `money to text`, `numeric to money`                                                                                             |
+| Text to `date` or `timestamp`, unless ISO                                      | `DateStyle`, `TimeZone` | `ambiguous date literal`, `ambiguous typed date literal`, `text column to date`                                                 |
+| Text to `timestamptz` or `timetz` without offset (`time`: unless `hh:mm[:ss]`) | `TimeZone`              | `timestamptz literal without offset`, `timetz literal without offset`                                                           |
+| Text to `interval` with a leading sign                                         | `IntervalStyle`         | `interval literal with a leading sign`                                                                                          |
+| Text with `NULL` to an array                                                   | `array_nulls`           | `array literal with NULL`                                                                                                       |
+| Text to `xml`                                                                  | `xmloption`             | `xml literal`                                                                                                                   |
+| A default's cast of a value to text, or of `'…'::text`, at the insert          | as above, at the insert | `default converted at the insert`, `default read from text at the insert`                                                       |
+
+Independent (the same value and flow): ISO dates, offsets, unsigned intervals, arrays without `NULL`, float and bytea input, `time` and integers to text, `double precision` to `numeric`. No proven form depends on `lc_numeric`, `lc_time` or `xmlbinary` (XML constructors have no domain already), so `xmlbinary` is not in the list. Conditions compare only constants that `statesValue` accepts, which are independent. The `TimeZone` conversions of ADR 0042 and `fit-guard.ts` need no change. `ALTER COLUMN … TYPE` follows the rows above through `USING`; no retype without `USING` depends on a setting with a classification.
+
+- **Defaults.** PostgreSQL folds a literal cast (`'…'::date`) when it stores the default, and keeps a cast of a typed value for the insert (native test `settings: a literal default …`). The model does not keep when a default was stored: a literal that is not independent loses its domain once any earlier statement of the replay changed a setting it follows. `ADD COLUMN` uses the statement's own settings.
+- **Known limits.** Under a changed setting, ISO text in an array, range or composite literal is taken as dependent. Two `NotModelledYet` uses of `model/search-path.ts` (PGS-03-5: a creation in a system schema, a hidden built-in type name) are in ADR 0075 Decision 16.5's table (Z1 below).
+
+Breaking changes: `SET` and `set_config` of the settings of Decision 5.5 are no longer `NotModelledYet`; flows under them can lack a domain.
+
+Breaking changes of PGS-03: `SET`, `RESET`, `SHOW` and `set_config` are checked and applied by replay, with the refusals above; the subsections list the changed exports and messages.
+
+## Prepared statements and cursors (ADR 0075 Decisions 6 and 7, PGS-04)
+
+### Planner decisions (PGS-04)
+
+E1. AST. `Execute { name, arguments? }` shares its codec part (name and argument list) with `ExecutePrepared` of `CREATE TABLE … AS EXECUTE`. `Deallocate { name }` and `DeallocateAll`; `CloseCursor { name }` and `CloseAllCursors`, as `ResetSetting` and `ResetAllSettings`. `DeclareCursor { name, binary?, sensitivity?: "ASENSITIVE" | "INSENSITIVE", scroll?: boolean, hold?: true, query }`: options in any order; `WITHOUT HOLD` is the default and is dropped. `Fetch { cursor, direction, move?: true }`: `MOVE` is a `Fetch` with `move`. The direction is what PostgreSQL's grammar makes of it: `{ kind: "FORWARD" | "BACKWARD" | "ABSOLUTE" | "RELATIVE", count: number | "ALL" }`. No direction, `NEXT`, `FORWARD` and `1` are `FORWARD 1`; `PRIOR` and `BACKWARD` are `BACKWARD 1`; `FIRST` is `ABSOLUTE 1`; `LAST` is `ABSOLUTE -1`; `n` is `FORWARD n`; `ALL` is `FORWARD ALL`. Canonical print: `NEXT`, `PRIOR`, `FIRST`, `LAST`, `ALL` for those values, else the kind and the count, always with `FROM`.
+
+E2. Where the state comes from. Which prepared statement a name means and which cursors are open depend only on the statements of the document, as planner decision T1 of PGS-02 says of transactions. `model/prepared-statements.ts` and `model/cursors.ts` read them from the statements, and every reader uses them. Rules that need the structure (types, the shape of a cursor's query against a table) stay in the walk. State is per document. Later forms (`DISCARD ALL`, `EXPLAIN EXECUTE`) add an entry to these modules.
+
+E3. `EXECUTE` is replaced by the statement it runs before replay reads the document, one for one, so transactions, settings, `set_config`, `search_path`, read-only rules, enum label rules, rules, triggers and flows see the statement written in place. The replacement comes before the role switches and the `CREATE SCHEMA` expansion and keeps locations and document boundaries. The statement is the one written in the `PREPARE`, not the one its search path qualified: names resolve at the `EXECUTE`. What the walk needs of the `EXECUTE` (name, arguments, parameter types) is kept beside the array, as the running role is. An `EXECUTE` that names no prepared statement stays as it is and is refused.
+
+E4. Parameters and arguments. `$n` has the n-th declared type without its modifiers (PostgreSQL keeps only the type), and is untyped past the declared types. Its value is `Opaque`. The number of arguments must be the number of parameters, the larger of the declared types and the highest `$n`: otherwise `IncompatibleChange` (42601, `wrong number of parameters for prepared statement`). An argument not assignable to its parameter's type is `IncompatibleChange` (42804); one whose type is not known, or for an untyped parameter, is accepted. Arguments hold no column, subquery, aggregate, window or set-returning call, as PostgreSQL refuses them. A call in an argument that may write makes the statement's flow write every table, as a call in the statement does.
+
+E5. The result of a prepared query is fixed at its `PREPARE`: PostgreSQL refuses an `EXECUTE` whose query now gives other columns or types (0A000, `cached plan must not change result type`), so replay compares the result columns of both and gives `IncompatibleChange`. Columns that are not known at either place are not compared: a known limit.
+
+E6. `CREATE TABLE … AS EXECUTE` is `CREATE TABLE … AS` the prepared query, by the same replacement, with the parameter types and the checks of E4 and E5. A prepared statement that is not a query is `WrongObjectKind` (42809, `prepared statement is not a SELECT`). An untyped result column keeps the refusal of `CREATE TABLE … AS query`.
+
+E7. `PREPARE` and `DEALLOCATE` are not transactional: no rollback undoes either. `PREPARE` keeps checking the names of its statement; the cursor of a `WHERE CURRENT OF` in it is looked up only at the `EXECUTE`.
+
+E8. Cursor lifetimes. A cursor without `WITH HOLD` closes when its transaction ends, `AND CHAIN` and `PREPARE TRANSACTION` included. A `WITH HOLD` cursor stays open after `COMMIT` to the end of the document. A rollback closes the cursors declared in what it undoes; it does not reopen a cursor closed there, and does not move one back. `PREPARE TRANSACTION` of a transaction that declared a `WITH HOLD` cursor still open is `IncompatibleChange` (0A000), as in PostgreSQL.
+
+E9. Directions. On a `NO SCROLL` cursor, replay refuses the directions PostgreSQL refuses wherever the cursor stands (55000); one whose refusal depends on the position is accepted, `MOVE BACKWARD 0` and `MOVE BACKWARD ALL` among them. A `FETCH` or `MOVE` positions the cursor, except the directions that always leave it off a row (`ALL`, `BACKWARD ALL`, `ABSOLUTE 0`), which leave it not positioned, and `0`, which does not move it.
+
+E10. Flows. `DECLARE` gives the flows of its query. `FETCH`, `MOVE` and `CLOSE` give a structure flow without steps, unless the query calls a routine that may write: then each `FETCH` and `MOVE` gives that write again, and so does the `COMMIT` that keeps a `WITH HOLD` cursor, because PostgreSQL runs the query to its end there.
+
+E11. `WHERE CURRENT OF`. One flow on the target; rows `filtered` by an `OpaqueCondition` over the reads of the cursor's query; `mayAbort: true`, since the position and the plan are known only at run time. Refused: a missing cursor (34000, `UndeclaredCursor`); a cursor not positioned, held from an earlier transaction, or whose query cannot be a simply updatable scan of the target (24000, `IncompatibleChange`); a view as the target (0A000, `IncompatibleChange`). With a locking clause the target must be locked exactly once; without one, replay refuses only the queries PostgreSQL refuses whatever the plan. The cursor is looked up when the statement runs: not in a `PREPARE`, a `BEGIN ATOMIC` body or a rule action.
+
+E12. Limits and interim state. PostgreSQL refuses `ALTER`, `DROP` and `TRUNCATE` of a table that an open cursor reads (55006); replay accepts them, a known limit: the migration rolls back. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGS-04 closes (ended by PGS-04-5). The driver's allowlist does not change before PGS-08 (ended by PGS-08-3).
+
+### Parse (PGS-04-2)
+
+`codecs/prepared.ts` reads `EXECUTE` and `DEALLOCATE` (and the call of `CREATE TABLE … AS EXECUTE`), `codecs/cursor.ts` the cursor statements; `tests/prepare.test.ts` and `tests/cursor-statements.test.ts` cover them.
+
+- AST: as E1, with `Execute { name, arguments? }`, `Deallocate { name }`, `DeallocateAll`, `DeclareCursor`, `Fetch`, `CloseCursor { name }` and `CloseAllCursors`.
+- Dropped: `PREPARE` after `DEALLOCATE`, `WITHOUT HOLD`, repeated options and their order, the spelling of a direction, `IN` (printed `FROM`), a `+` sign.
+- Refused at parse as PostgreSQL: `SCROLL` with `NO SCROLL` and `ASENSITIVE` with `INSENSITIVE` (42P11), a data-modifying `WITH` in a `DECLARE` (0A000, ahead of the other refusals of Decision 7.1), `SELECT … INTO` there, `EXECUTE name ()`, a count beyond 32 bits.
+- Every `DECLARE` but `DECLARE EXTERNAL <kind>` is a cursor, `DECLARE external CURSOR …` included.
+- Interim replay (ended by PGS-04-3, PGS-04-4 and PGS-04-5): the new tags are `NotModelledYet`, one message per family. The driver still refuses them (ended by PGS-08-3).
+- Breaking: `DECLARE` no longer fails with "EXTERNAL (other DECLARE statements are not supported)"; `Statement` has the new tags.
+
+### Prepared statements (PGS-04-3)
+
+`model/prepared-statements.ts` reads the names of each document and replaces `EXECUTE` and `CREATE TABLE … AS EXECUTE` by the statement they run (E3, E6); `preparedUse` (`documents.ts`) keeps the arguments, the refusal and the place of the `PREPARE` beside the array. The walk keeps what each `PREPARE` fixes (parameter types without modifiers, result columns), which no rollback restores, and checks the arguments and the result at the `EXECUTE`. Argument calls reach the flows through `Structure.executeArguments`. Tests: `tests/prepared-statements.test.ts`, `tests/native/prepared-statements.ts`.
+
+Refusals: `DuplicatePreparedStatement`, `UndeclaredPreparedStatement` (always shown by the editor), `WrongObjectKind` (`CREATE TABLE … AS EXECUTE` of a non-query) and `IncompatibleChange` (arguments, `cached plan must not change result type`), with PostgreSQL's messages.
+
+Known limits:
+
+- A parameter type PostgreSQL infers from its use is not inferred: the argument of an undeclared parameter is accepted, as is a `PREPARE` PostgreSQL refuses with 42P18.
+- A string argument its parameter's type cannot read (22P02) is accepted.
+- `set_config` in an argument changes no setting in replay; one in the prepared statement does.
+- Result columns are compared where both are known. For `RETURNING` they are read over the target only, so a column that `*` adds from `FROM`, `USING` or a `MERGE` source is not compared.
+
+Breaking changes: `EXECUTE`, `DEALLOCATE` and `CREATE TABLE … AS EXECUTE` no longer give `NotModelledYet`; an `EXECUTE` or `DEALLOCATE` of a name the document did not prepare, and a second `PREPARE` of a name, are refused.
+
+### Cursors (PGS-04-4)
+
+`model/cursors.ts` (`cursorsOf`) reads from the statements and `transactionsOf`, per document and per statement: the `DECLARE` of the cursor it names, whether that cursor is positioned or held from an earlier transaction, the cursors a `COMMIT` keeps, and the refusals the statements give (E8, E9). The walk checks a `DECLARE` query as a top-level one, then the options against its locking clauses (`markedStrength`), then the name. Flows are E10: `flowLowering` keeps the flows of a query that may write by the position of its `DECLARE` and gives them again at `FETCH`, `MOVE` and the keeping `COMMIT`. Tests: `tests/cursors.test.ts`, `tests/native/cursors.ts`.
+
+Refusals, with PostgreSQL's messages: `DuplicateCursor`, `UndeclaredCursor` (always shown by the editor), `IncompatibleChange` (locking clauses, backward fetch, `PREPARE TRANSACTION`), `UnmatchedTransaction` and `ReadOnlyTransaction`.
+
+Known limit (E12): `ALTER`, `DROP` and `TRUNCATE` of a table an open cursor reads are accepted; PostgreSQL refuses them (55006) and the migration rolls back.
+
+Breaking changes: cursor statements no longer give `NotModelledYet`; the refusals above are new.
+
+### WHERE CURRENT OF (PGS-04-5)
+
+`model/current-of.ts` reads the tables of a `DECLARE` query where it is declared (`cursorScan`) and refuses a write as PostgreSQL does (`currentOfRefusal`), for each table the statement scans: the target, or its leaf partitions and children, without the partitioned tables. `cursorsOf` gives the open cursors the statement and its data-modifying CTEs name. The flow keeps the shape of the statement with a `WHERE`; without `FROM` or `USING` its rows are `filtered` by an `OpaqueCondition` over the reads of the cursor query. A rule's actions on such a statement get opaque rows and values. Tests: `tests/cursors.test.ts`, `tests/native/cursors.ts`.
+
+Refused, in this order for each table: a missing cursor (`UndeclaredCursor`); then `IncompatibleChange`: held from an earlier transaction; with a locking clause anywhere in the query, the table not locked or locked more than once; without one, a query that cannot scan it; not positioned. A view as the target is `IncompatibleChange` wherever the statement is written, `PREPARE`, `BEGIN ATOMIC` and rule actions included.
+
+- Cannot scan: the query does not read the table; a level with `DISTINCT`, `GROUP BY`, `HAVING`, an aggregate, a window or a set-returning call; `UNION`, `INTERSECT` or `EXCEPT` without being `UNION ALL`; a `MATERIALIZED` CTE, or one referenced twice without `NOT MATERIALIZED`; a subquery in an expression.
+- Accepted, though the plan may refuse it: a join, `ORDER BY`, `UNION ALL`, `LIMIT`.
+- No cursor is looked up when nothing is scanned (a partitioned table without partitions, `ONLY` of one) or under an unconditional `DO INSTEAD NOTHING` rule.
+
+Known limits: a partition PostgreSQL prunes from the cursor's plan (`WHERE` on the key) is taken as scanned; a position past the last row is a run-time refusal. Both roll the migration back.
+
+Breaking changes: `WHERE CURRENT OF` no longer gives `NotModelledYet`; the refusals above are new.
+
+## COPY (ADR 0075 Decision 8, PGS-05)
+
+### Planner decisions (PGS-05)
+
+C1. AST. `CopyFrom { schema?, name, columns?, from, options?, where? }` and `CopyTo { schema?, name?, columns?, query?, to, options? }`; exactly one of `name` and `query` in a `CopyTo`, and `query` is a `Preparable` (a query, `INSERT`, `UPDATE`, `DELETE` or `MERGE`, as PostgreSQL's `PreparableStmt`). `from` and `to` are `{ kind: "file", path }`, `{ kind: "program", command }` or `{ kind: "client" }`. PostgreSQL's grammar reads `STDIN` and `STDOUT` in both directions and corrects the word, so the parser does too and prints `FROM STDIN` and `TO STDOUT` (checked natively by the parse task; the engine decides).
+
+C2. Options. One typed record with a key per option of PostgreSQL 18, never a list of tokens. The legacy options, `COPY BINARY` and `[USING] DELIMITERS` give the same record, because PostgreSQL's grammar makes the same options of them. Canonical print: `WITH (…)`, options in one fixed order, booleans as `true` or `false`; every option written is kept, also at its default. An option given twice, in any mix of spellings, an unknown option, and an unknown `FORMAT`, `ON_ERROR` or `LOG_VERBOSITY` value have no AST and are refused at parse with PostgreSQL's message. So is `WHERE` with `TO`.
+
+C3. Every other refusal is replay's: names and option combinations, `IncompatibleChange` for the combinations, in PostgreSQL's order and with its messages (`ProcessCopyOptions`, `DoCopy`, `BeginCopyTo`, `BeginCopyFrom`).
+
+C4. `COPY table TO` is read as `SELECT columns FROM ONLY table`: PostgreSQL copies the rows of the named table, not those of its descendants. Without a list the columns are those that are not generated. `COPY (query) TO` is read as the query or data statement it runs, at its position, with that statement's names, rules, cursors, enum labels, settings and flows. A `set_config` in the output list of the query runs as in a `SELECT`.
+
+C5. `COPY … FROM` is one insert on the target, not an `INSERT` statement: PostgreSQL does not apply rewrite rules to it, and a value supplied for an identity column is always used. The listed columns, or all that are not generated, get `Opaque` values; the others their default. Rows are `Opaque`, with or without `WHERE` and `ON_ERROR`; what `WHERE` reads is read. Triggers, partition routing, and a view with an `INSTEAD OF INSERT` trigger are those of an insert; an automatically updatable view is refused like any other view.
+
+C6. `FREEZE true` is accepted only when the table was created or truncated, or got new storage, in the current subtransaction, as the transaction positions of `model/transactions.ts` tell: a released savepoint gives its work to its parent, a rollback removes it. Outside a transaction block it is always refused. Where the statements do not tell whether PostgreSQL gave the table new storage, replay accepts it.
+
+C7. Transactions. In a read-only transaction `COPY … FROM` a table that is not temporary is refused, `COPY … TO` is accepted unless its query is refused there. Both count as a query for `SET TRANSACTION`, change no structure for two-phase commit, and are `StatementAfterCommit` after the envelope.
+
+C8. Known limits. Row security: PostgreSQL refuses `COPY … FROM` a table whose policies apply to the role (0A000); the migration role has no name in replay, so replay accepts it and the migration rolls back. An open cursor makes PostgreSQL refuse `FREEZE` (25000): accepted by replay. No file is read, so `HEADER MATCH`, bad input and the number of columns are run-time refusals.
+
+C9. Interim state. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGS-05 closes (ended by PGS-05-4). The driver keeps refusing every `COPY` (ADR 0075 Decision 13.2).
+
+### Parse (PGS-05-2)
+
+`codecs/copy.ts` reads both directions; `tests/copy-statements.test.ts` covers them.
+
+- AST: as C1 and C2. Option values are those PostgreSQL reads from any spelling; `rejectLimit` is the decimal text of a positive `bigint`.
+- Dropped: `WITH`, `AS`, `USING`, the order and spelling of options, `STDIN` against `STDOUT` (PostgreSQL 18.7 accepts `TO STDIN` and `FROM STDOUT`).
+- Refused at parse with PostgreSQL's messages: those of C1 and C2, `COPY (query) FROM`, `PROGRAM` with `STDIN` or `STDOUT`, and an argument its option cannot hold (missing, not a Boolean, not a column list, a `REJECT_LIMIT` that is no positive `bigint`).
+- Left to replay: encoding names, `HEADER match` or `ON_ERROR` with `TO`, `COPY (SELECT … INTO)`, the other combinations.
+- Not read: `convert_selectively`, which PostgreSQL accepts but neither documents nor does ADR 0075 list (`option "convert_selectively" not recognized`).
+- Interim replay (ended by PGS-05-3 and PGS-05-4): `NotModelledYet`, after the read-only refusal (C7). The driver still refuses every `COPY`.
+- Breaking: `COPY` no longer fails to parse; `Statement` has `CopyFrom` and `CopyTo`.
+
+### COPY … TO and options (PGS-05-3)
+
+`model/copy.ts`; `tests/copy.test.ts` and `tests/native/copy.ts` share the scripts of `tests/copy-scripts.ts`.
+
+- The walk gives `COPY … TO` to replay and data flows as the statement it runs: `SELECT columns FROM ONLY table`, or its query. `copiedStatement` gives the query to the other readers (transaction and read-only rules, cursors, settings, call placement, `$n`). The data facts keep the `COPY` print, with the query's condition.
+- Refusals follow PostgreSQL's order: the column list, the kind of relation, the options, the query, then the `FORCE_*` columns. Their messages start with `COPY schema.table:`, or `COPY:` for a query; names inside the query are refused as in that statement. A temporary view is refused as any other view.
+- `COPY … FROM` gets the column and option checks where its target is a declared table or view, then `NotModelledYet` (C9; ended by PGS-05-4).
+- Changed messages: `COPY … TO` is no longer `NotModelledYet`.
+
+Known limits, besides C8:
+
+- The `FORCE_*` columns of a query are not checked where its columns are not known: a `RETURNING *`, or a query replay cannot type.
+- With several faults among `HEADER match`, `ON_ERROR` and `ENCODING`, the first in that order is reported, not the first written.
+- A column list on a sequence, index or composite type is not checked: the kind is refused.
+- A system catalog as `COPY` target is reported as a missing relation, as in other data statements.
+
+### COPY … FROM (PGS-05-4)
+
+`copyFrom` in `database.ts`; same tests and scripts as PGS-05-3.
+
+- `CopyFrom` is a `DataStatement` of kind `insert`, so names, triggers, partitions, foreign keys, side writes and data facts are those of an insert. `rule-rewrite.ts` does not apply to it, and it runs no policy. Its flow takes the values of an `INSERT` with the column list and no source (`copyInsert`); rows are `Opaque`.
+- Refusals follow PostgreSQL's order: the relation, `WHERE`, the column list, the read-only transaction, the options, the kind of the relation, `FREEZE`. `WHERE` refuses subqueries, aggregate, window and set-returning calls and generated columns.
+- `FREEZE`: `TransactionPosition.since` is the start of the current subtransaction. The walk records, by position, what got new storage: a created relation, the tables of a `TRUNCATE`, those with a `Rewrite` cost of an `ALTER TABLE` (`structureCosts`). A permanent relation is known by the statement that created it, so a rename keeps the record.
+- A view with an `INSTEAD OF INSERT` trigger created in the current subtransaction takes `FREEZE`, as on PostgreSQL 18.7; an older one is refused (55000), and one without a trigger is 42809.
+- Breaking changes: `COPY … FROM` is no longer `NotModelledYet`; its late refusal reads `COPY schema.table comes after COMMIT` (was `COPY FROM`); a missing relation and a sequence, index, view or materialized view target are refused; `TransactionPosition` has `since`.
+
+Known limits, besides C8:
+
+- `FREEZE` is accepted after every `ALTER COLUMN … TYPE`, also one PostgreSQL does not rewrite for, and after a data statement whose writes are not known (a declared volatile function, an `INSTEAD OF` trigger). `CLUSTER` counts as a rewrite of its tables.
+- In `WHERE`, the result type is not checked (42804), a declared set-returning function is not refused, and name errors are worded as in other data statements.
+- A column list on a sequence is not checked: the kind is refused.
+
+## Maintenance, DISCARD, LOAD and notifications (ADR 0075 Decisions 9 and 11, PGS-06)
+
+### Planner decisions (PGS-06)
+
+M1. AST. `Vacuum { options?, tables? }`, `Analyze { options?, tables? }`, `Cluster { schema?, table?, index?, verbose? }`, `Reindex { kind: "INDEX" | "TABLE" | "SCHEMA" | "DATABASE" | "SYSTEM", schema?, name?, concurrently?, tablespace?, verbose? }`, `Checkpoint`, `Discard { target: "ALL" | "PLANS" | "SEQUENCES" | "TEMP" }`, `Load { file }`, `Listen { channel }`, `Unlisten { channel? }` (absent for `*`) and the `Notify` of the rule actions, whose codec is shared. A table of `VACUUM` and `ANALYZE` is `{ schema?, name, only?, columns? }`.
+
+M2. Options are typed records, one key per option. The legacy key words give the same record, because PostgreSQL's grammar makes the same options of them. Canonical print: the parenthesized form, options in one fixed order; `ANALYSE` is printed `ANALYZE`, `TEMPORARY` is printed `TEMP`, `CLUSTER index ON table` is printed `CLUSTER table USING index`, `CONCURRENTLY` of `REINDEX` is printed after the kind. PostgreSQL takes the last of an option written twice in these statements (checked natively by the parse task), so the record holds the last. An unknown option, or a value that is not of the option's type, has no AST and is refused at parse with PostgreSQL's message; ranges and combinations are replay's.
+
+M3. Names. `VACUUM` and `ANALYZE` accept every relation that exists: PostgreSQL skips with a warning the ones it cannot process, a view among them. A missing relation or column, and a column written twice, are refused. `REINDEX DATABASE name` and `SYSTEM name` are accepted as written.
+
+M4. Transaction block. `VACUUM`, `CLUSTER` without a table, `REINDEX SCHEMA`, `DATABASE`, `SYSTEM` and `CONCURRENTLY`, and `DISCARD ALL` are refused before anything else; `CLUSTER` and `REINDEX` of a partitioned relation after the object is found (`checkedFirst`). All are accepted in a read-only transaction, as `ClassifyUtilityCommandAsReadOnly` does.
+
+M5. Steps. `VACUUM`, `ANALYZE`, `CLUSTER` and `REINDEX` are steps for replay from PGS-06 on (planner decision T6 of PGS-02): they are accepted after `COMMIT`. The driver accepts them there with PGS-09 and in the body with PGS-08; until then it refuses them (ended by PGS-08-3 and PGS-09-2).
+
+M6. Structure. For two-phase commit (T11), `CLUSTER … USING` and `REINDEX (TABLESPACE …)` are structural, since they change a property of the model; the other statements here are not. `CLUSTER … USING` runs the checks and stores the property of `ALTER TABLE … CLUSTER ON`, and `REINDEX (TABLESPACE …)` those of `ALTER INDEX … SET TABLESPACE`, through the same helpers. `generate` writes neither statement: a migration still gets `ALTER TABLE … CLUSTER ON` and `ALTER INDEX … SET TABLESPACE`.
+
+M7. Costs. `VACUUM FULL` and `CLUSTER`: `ACCESS EXCLUSIVE` and a rewrite of each table that holds rows, the leaf partitions and children the statement reaches, and every table when it names none (for `CLUSTER`, every table with a clustering index). `REINDEX` without `CONCURRENTLY`: `SHARE` on each table, `ACCESS EXCLUSIVE` on each index, and an index build of each. `REINDEX SYSTEM` touches catalogs only: no cost item. Temporary tables cost nothing.
+
+M8. `DISCARD ALL` is, for every reader, the statements PostgreSQL documents as its equivalent: the cursors and the prepared statements of the document go, every setting takes its start value, the session user and the role are reset, the temporary objects are dropped. `DISCARD TEMP` drops the temporary tables, views and sequences; a rollback brings them back.
+
+M9. Notifications. They change nothing. `PREPARE TRANSACTION` of a transaction that ran `LISTEN` or `NOTIFY` is `IncompatibleChange` (0A000), as in PostgreSQL and as E8 and T11 decide for held cursors and temporary objects; what a `ROLLBACK TO` undid does not count. `UNLISTEN` counts only after a `LISTEN` of the document that was not rolled back, in the same transaction or an earlier one: PostgreSQL ignores it in a session that never listened (`Async_Unlisten`), so `BEGIN; UNLISTEN c; PREPARE TRANSACTION 'g'` succeeds. Each document starts as a session that never listened. A payload PostgreSQL finds too long is `IncompatibleChange` (22023). A `pg_notify` call before `PREPARE TRANSACTION` is not seen: a known limit.
+
+M10. Interim state. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGS-06 closes (ended by PGS-06-5). The driver does not change before PGS-08 (ended by PGS-08-3).
+
+### Parse (PGS-06-2)
+
+`codecs/maintenance.ts` and `codecs/session-commands.ts` (with the `Notify` codec that rule actions use); `codecs/utility-options.ts` holds the option values `COPY` shares. Tests: `tests/maintenance-statements.test.ts`, `tests/session-commands.test.ts`, `tests/native/maintenance.ts`.
+
+- AST: as M1. A written `false` is kept. `INDEX_CLEANUP` without a value is `AUTO`. `bufferUsageLimit` is the text of the value.
+- Dropped: `*`, the parentheses of `ONLY (name)`, the legacy spellings, the order and spelling of options and values, all but the last of an option written twice (PostgreSQL 18.7 takes the last in all four commands).
+- Refused at parse with PostgreSQL's messages: an unknown option, and a value the option cannot hold (not a Boolean, `PARALLEL` without an integer, `TABLESPACE` or `BUFFER_USAGE_LIMIT` without a value). Forms outside the grammar fail to parse.
+- Left to replay: the ranges of `PARALLEL` and `BUFFER_USAGE_LIMIT`, option combinations.
+- Interim replay (ended by PGS-06-3 to PGS-06-5): `NotModelledYet`, one message for the maintenance statements and one for the session commands. The driver still refuses them (ended by PGS-08-3 for the forms it runs). The transaction-block rules (M4) and the steps (M5) are not applied yet (ended by PGS-06-5).
+- Breaking: these statements no longer fail to parse; `Statement` has their tags.
+
+### DISCARD, LOAD and notifications (PGS-06-3)
+
+Tests: `tests/session-commands-replay.test.ts`, `tests/native/session-commands.ts`.
+
+- `DISCARD ALL` is one entry in each reader of the session state (`isDiscardAll`, M8); none applies it in a transaction block. `DISCARD TEMP` and `ALL` empty the temporary containers, with a `TableDropped` step for each temporary table.
+- `DISCARD TEMP` stops `PREPARE TRANSACTION` only when a temporary object exists (checked natively).
+- `PREPARE TRANSACTION` refusals, in PostgreSQL's order: held cursor, temporary objects, gid in use, notifications.
+- A `NOTIFY` payload of 8000 bytes or more is `IncompatibleChange`. A rule's `NOTIFY` is not checked: PostgreSQL checks it when the rule runs.
+- Breaking: `LOAD`, `LISTEN`, `NOTIFY`, `UNLISTEN` and `DISCARD` are no longer `NotModelledYet`.
+- Limits: a `pg_notify` call and a rule's `NOTIFY` are not seen, neither for `PREPARE TRANSACTION` nor for the payload.
+- `UNLISTEN` stops `PREPARE TRANSACTION` only after a `LISTEN` of the document that was not rolled back, whatever the channel (M9).
+
+### VACUUM, ANALYZE and CHECKPOINT (PGS-06-4)
+
+`model/maintenance.ts` holds the checks. Tests: `tests/maintenance.test.ts`, `tests/native/maintenance.ts`, runs shared in `tests/maintenance-runs.ts`.
+
+- Order (checked natively): option refusals, then the transaction block of `VACUUM` (narrower than M4's "before anything else"), then every relation, then each column list.
+- Columns are checked on tables, partitioned, foreign, temporary and external ones and materialized views; the relations PostgreSQL skips have theirs unread.
+- `VACUUM FULL` costs the same with `PROCESS_MAIN false`: PostgreSQL then rewrites the TOAST table.
+- Breaking: `VACUUM`, `ANALYZE` and `CHECKPOINT` are no longer `NotModelledYet`; the message of that code is `CLUSTER and REINDEX are not supported yet` (ended by PGS-06-5).
+
+Limits:
+
+- `PROCESS_MAIN false` on a table without TOAST storage still reports a rewrite.
+- A foreign table whose wrapper has no handler is accepted by `ANALYZE`, which PostgreSQL refuses (55000).
+- The AST holds the last of an option written twice and no option order: an earlier out-of-range value is not refused, and with two out-of-range options the `PARALLEL` refusal is given.
+- A catalog relation is `UndeclaredTable` unless declared external, as for queries; so is the index of a temporary table.
+
+### CLUSTER and REINDEX (PGS-06-5)
+
+`model/index-maintenance.ts` holds the targets, checks and effects, which the costs share. Tests: `tests/maintenance.test.ts`, `tests/native/maintenance.ts`, runs shared in `tests/maintenance-runs.ts`.
+
+- Block order (checked natively), narrower than M4's "before anything else": `CONCURRENTLY` first; the tablespace lookup before the refusal of `SCHEMA`, `DATABASE` and `SYSTEM`; on a partitioned table, `CLUSTER … USING` is refused once the index name is found, before the checks of the index.
+- `REINDEX (TABLESPACE …)` moves leaf indexes, never a partitioned index. `DATABASE` moves every index; `SYSTEM` moves none and accepts `pg_global`. `pg_global` is refused only when an index is rebuilt. `CONCURRENTLY` skips exclusion indexes (refused when named by `INDEX`); a temporary table is rebuilt without it.
+- Costs: `CLUSTER` locks and rewrites tables; `REINDEX` without `CONCURRENTLY` takes `SHARE` on each table and `ACCESS EXCLUSIVE` on each index, whose lock item names the index, and builds it.
+- Breaking: `CLUSTER` and `REINDEX` are no longer `NotModelledYet`.
+
+Limits:
+
+- The language service resolves and completes the table names only; index, schema and tablespace names are reported by replay, as for `ALTER INDEX`.
+- `REINDEX DATABASE name` and `SYSTEM name` accept any name.
+- `CLUSTER` of an external table records nothing: `CLUSTER table` without `USING` is refused (its clustering index is not declared). Its indexes are not reindexed, and it costs nothing.
+- TOAST indexes are not modelled. A catalog relation is undeclared unless declared external.
+
+## EXPLAIN, LOCK, DO and CALL (ADR 0075 Decisions 10 and 12, PGS-07)
+
+### Planner decisions (PGS-07)
+
+X1. AST. `LockTable { tables, mode, nowait? }`: `tables` is a non-empty list of `{ schema?, name, only? }`, `mode` one of the eight lock modes and always present (an omitted mode is `ACCESS EXCLUSIVE`, as PostgreSQL's grammar makes it). `Explain { options?, statement }`: `statement` is what PostgreSQL's `ExplainableStmt` takes: a query, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DECLARE … CURSOR`, `CREATE TABLE … AS`, `CREATE MATERIALIZED VIEW`, `REFRESH MATERIALIZED VIEW`, `EXECUTE`. `Do { code, language? }`. `Call { schema?, name, arguments }`, whose arguments are those of a function call.
+
+X2. Prints. `LOCK TABLE [ONLY] name, … IN mode MODE [NOWAIT]`: `TABLE` and the mode are always written, `*` is dropped, so the lock `generate` writes keeps its exact text. `EXPLAIN [(option, …)] statement`: the legacy `ANALYZE` and `VERBOSE` give the same option record and print in parentheses, options in one fixed order; `ANALYSE` is `ANALYZE`; the record is typed, one key per option, the last of an option written twice wins if the engine does so. `DO [LANGUAGE l] code`, whatever the order written. An unknown option and a value its option cannot hold have no AST and are refused at parse with PostgreSQL's message; so are a `DO` without code or with an option twice. Option combinations are replay's.
+
+X3. `LOCK` names. A table, a partitioned table and a view can be locked, temporary ones included; every other relation is `WrongObjectKind` (42809, `cannot lock relation "…"`), a missing one `UndeclaredTable`. The tables are checked in order; the transaction block is checked before them. `LOCK` stays accepted in a read-only transaction and does not count as a query for `SET TRANSACTION`.
+
+X4. What `LOCK` locks. The named relation; without `ONLY`, every descendant and partition, foreign ones included; for a view, with or without `ONLY`, the tables and views its query reads at any depth, subqueries and CTEs included, each with its descendants unless the query reads it with `ONLY`, and views recursively. A foreign table, materialized view or sequence that a view reads is not locked. One function computes the set for the flows and the costs. The flow is a data flow of kind `lock` that writes nothing; its costs are one `Lock` item per permanent table or view at mode `SHARE`, `SHARE ROW EXCLUSIVE`, `EXCLUSIVE` or `ACCESS EXCLUSIVE`; weaker modes and temporary tables cost nothing. The lock `generate` writes takes the same costs, so the cost preview of a guarded parent table also names its descendants; the SQL generated does not change.
+
+X5. `EXPLAIN` without `ANALYZE` checks its statement where it stands, as PostgreSQL analyses and plans it, and has no effect: a structure flow without steps, no data statement reported, no setting, cursor, table or view changed. What PostgreSQL checks only when a statement runs is not refused: the read of a materialized view without data, the cursor of `WHERE CURRENT OF`, a write in a read-only transaction. `EXPLAIN DECLARE` needs no transaction block and looks up no cursor name; the refusals of the `DECLARE` options stay. `EXPLAIN CREATE TABLE … AS` and `CREATE MATERIALIZED VIEW` of a name in use (without `IF NOT EXISTS`) or in a missing schema are refused; their column lists, duplicate or untyped columns, `ON COMMIT`, access method, tablespace and parameters are checked only at run. The replica identity that an `UPDATE` or `DELETE` needs is checked. Confirmed natively (PGS-07-4).
+
+X6. `EXPLAIN EXECUTE` explains the prepared statement: the name, the arguments and the result type are checked as for `EXECUTE` (E4, E5). PostgreSQL evaluates the arguments even without `ANALYZE`, so a call in them that may write gives its write. The query of a prepared `SELECT` is checked again where the `EXPLAIN` stands, under `CREATE TABLE … AS EXECUTE` too (PGS-07-6). `EXPLAIN CREATE TABLE … AS EXECUTE` of a statement that is no `SELECT` is accepted: PostgreSQL refuses it only when it runs. Confirmed natively (PGS-07-4).
+
+X7. `EXPLAIN ANALYZE` is replaced by the statement it runs before replay reads the document, one for one, by the pass that replaces `EXECUTE` (E3), so transactions, settings, `search_path`, read-only rules, rules, triggers and flows see the statement written in place. `EXPLAIN ANALYZE EXECUTE` is the prepared statement. `EXPLAIN ANALYZE DECLARE` is its query, after the refusals of the `DECLARE` options; it opens no cursor. An `EXPLAIN` whose options are refused is not replaced.
+
+X8. `EXPLAIN [ANALYZE] REFRESH MATERIALIZED VIEW` has no effect: PostgreSQL has no plan for it, runs nothing and prints `Utility statements have no plan structure`. No name is looked up, in a read-only transaction either. Confirmed natively (PGS-07-4).
+
+X9. Options. `ANALYZE` with `GENERIC_PLAN`, and `SERIALIZE` (other than `NONE`), `WAL` or `TIMING` true without `ANALYZE`, are `IncompatibleChange` (22023) with PostgreSQL's messages, checked in the order `WAL`, `TIMING`, `SERIALIZE`, `GENERIC_PLAN`, after the statement is analysed (names, `DECLARE` options) and before it is planned or, for a utility, run. `GENERIC_PLAN` admits `$n`, untyped and `Opaque`; without it `$n` is refused as elsewhere. `EXPLAIN` counts as a query for `SET TRANSACTION`, is not structural for two-phase commit unless `ANALYZE` runs a structural statement, and is `StatementAfterCommit` after the envelope.
+
+X10. `DO` and `CALL`. Checked, then refused with `OpaqueStatement`, "write the statements directly". `DO`: the language (`plpgsql` when omitted) must exist (`UndeclaredLanguage`) and have an inline handler (0A000, `language "…" does not support inline code execution`, `IncompatibleChange`). `CALL`: a missing procedure is `UndeclaredFunction` (42883), a function, aggregate or window function `WrongObjectKind` (42809); `OUT` parameters count as arguments and named arguments must be parameters; the arguments hold no column, subquery, aggregate, window or set-returning call. Neither gives a flow. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGS-07 closes (ended by PGS-07-3). The driver does not change before PGS-08 (ended by PGS-08-3).
+
+### LOCK (PGS-07-2)
+
+Every form of `LOCK` parses and replays (X1 to X4). `model/locks.ts` gives the locked relations for the flow, whose `rows.sources` lists them whatever the mode, and for the costs, those of the lock `generate` writes included: the cost preview of a guarded parent table now names its descendants.
+
+Limits: the query of a temporary view is not kept, so what it reads is not listed; an `INHERITS` child that is temporary, of a permanent or temporary parent, is not listed either (it costs nothing).
+
+Breaking: the AST is `LockTable { tables, mode, nowait? }`. The "not supported yet" refusals of `LOCK` are gone, and a relation that cannot be locked is refused with `cannot lock relation "…"`.
+
+### DO and CALL (PGS-07-3)
+
+Every form parses (`codecs/routine-calls.ts`); replay runs the checks of X10 (`model/routine-calls.ts`), reports the first that fails, then always `OpaqueStatement`, with no effect and no flow. `CALL` counts the `OUT` parameters of a procedure, here and when `search_path` chooses it; its values are checked as those of `EXECUTE`. Both run in a read-only transaction and count as a query. The driver is unchanged (ended by PGS-08-3, which classifies them from the AST).
+
+Limits: procedures are chosen by name, arity and argument names, not by argument types; a `DO` in a language that an extension outside the catalog may provide is not checked.
+
+Breaking: `Do { code, language? }` and `Call { schema?, name, arguments }` are new statements; the parse refusal of `DO` is gone.
+
+### EXPLAIN (PGS-07-4)
+
+Every form parses (`codecs/explain.ts`) and prints as X2 says; a parenthesized query is told from an option list by what follows `(`. Without `ANALYZE`, replay checks the statement (`explain` in `database.ts`, `model/explain.ts`), gives a structure flow without steps, or the flows of writing `EXECUTE` arguments, and reports no data statement. Script editor features read the explained statement and declare nothing.
+
+Limits: with refused options, a refusal replay makes while resolving names may come first where PostgreSQL gives it at planning. The driver refuses `EXPLAIN` until PGS-08 (ended by PGS-08-3).
+
+Breaking: `Explain { options?, statement }` is a new statement.
+
+### EXPLAIN ANALYZE (PGS-07-5)
+
+`withRunStatements` (`model/prepared-statements.ts`) replaces an `EXPLAIN` that runs (X7: `ANALYZE`, accepted options, not `REFRESH`) by its statement, as it replaces `EXECUTE`; every reader of that array, the editor included, sees the statement in place. `DECLARE` becomes its query, and its option refusal is kept in `preparedUse(…).declaration`.
+
+PostgreSQL differs from the statement written in place in two ways replay follows (`isExplained`, `documents.ts`), checked natively:
+
+- a read-only transaction accepts `CREATE TABLE … AS`, `SELECT … INTO` and `CREATE MATERIALIZED VIEW`; writes and row locks of their queries are still refused;
+- the `set_config` calls of a materialized view's query stay.
+
+It also skips event triggers (replay fires none) and the security restriction on a materialized view's query (not modelled).
+
+Limit: `EXPLAIN ANALYZE CREATE TABLE … AS EXECUTE` of a prepared write is `WrongObjectKind`, as in place (ADR 0075 Decision 6.5). PostgreSQL runs the write there, and creates a table only from `RETURNING` rows.
+
+Breaking: `EXPLAIN ANALYZE` no longer gives `NotModelledYet`; `withPreparedStatements` is `withRunStatements`.
+
+## What a migration may run (ADR 0075 Decision 13, PGS-08)
+
+### Planner decisions (PGS-08)
+
+W1. **One classifier.** The driver parses every body statement with `dialect.parse` and an exhaustive switch over `Statement["_tag"]` (type of `@uncutsql/postgresql`, no default that accepts) answers "allowed" or a reason. It replaces the key-word allowlist (`allowed` and its helpers), `checkTransactionForm`, `transactionRefusal` and `detachesConcurrently` of `src/script.ts`. Token code stays only for what the AST does not give: splitting, the exact `BEGIN` / `COMMIT` envelope, the reserved names and drop guards, the history schema, `excerpt`, extension pins, and the steps until PGS-09.
+
+W2. **Unparsed statements are refused.** A statement the dialect does not parse is refused before anything runs, naming it: the dialect parses all of PostgreSQL 18, so there is nothing left for a key-word check to let through. The parser's message is not printed, since it may quote a password; `excerpt` masks the statement.
+
+W3. **Other statements keep their outcome.** Statements outside ADR 0075's table keep their outcome: everything the key-word allowlist took stays allowed; `IMPORT FOREIGN SCHEMA`, the large-object statements it refused, `CREATE` and `DROP INDEX CONCURRENTLY`, `DO`, `CALL` and `DECLARE EXTERNAL …` stay refused.
+
+W4. **Statements that hold a statement.** `EXPLAIN` (with or without `ANALYZE`) and `PREPARE` get the outcome of the statement they hold, with its reason. `EXECUTE` is allowed: its statement was classified at its `PREPARE`.
+
+W5. **`set_config`.** `set_config` is `SET` or `SET LOCAL` (ADR 0075 Decision 5.7), so the driver classifies it the same way, from the dialect's `settingEffects`: `is_local` false, a role, `client_encoding`, a setting that gives a transaction mode (the three parameters of S11 and their defaults) is refused; `is_local` true is allowed. The calls replay refuses (`refusals`) are left to replay. A call inside a routine or a view is not seen; W6 undoes its effect.
+
+W6. **The body does not change the driver's own work.** After the last body statement, in the same transaction, the driver runs `CLOSE ALL` and `RESET ALL`, then its transaction settings again, before it reads the catalog: a `SET LOCAL search_path`, `quote_all_identifiers`, `DateStyle` or `statement_timeout` of the migration would otherwise change what inspection reads. `RESET ALL` gives the startup values (ADR 0075 Decision 13.3), keeps the role, and also undoes a session-level setting made by a routine. Limit: deferred constraint triggers that run at `COMMIT` see the driver's settings, not the migration's `SET LOCAL`.
+
+W7. **`DEALLOCATE ALL` before each body.** It runs right before the body of each migration, so that it also separates the migrations that a replay (`adopt`, `compact`) runs in one transaction. With W6 each replayed migration starts from the state `apply` gives it. Limit: in a replay, `SET CONSTRAINTS` of one migration lasts into the next ones, since PostgreSQL has no statement that restores the declared modes.
+
+W8. **`session_replication_role` check.** It runs right after the server version check, before the migration lock, on every connection that runs or records migrations: `apply`, `down`, `adopt`, and the replay databases of `adopt` and `compact`. `checkpoint` and `extract` only read and do not check it.
+
+## Statements after the transaction (ADR 0075 Decision 14, PGS-09)
+
+### Planner decisions (PGS-09)
+
+Y1. **One classifier for steps.** The driver parses each statement after `COMMIT` with `dialect.parse`, as W1 does for the body, and a function of the AST answers its target or a reason. It replaces the token checks `allowedStep` and `stepTarget` of `src/script.ts`. Allowed: `CREATE [UNIQUE] INDEX CONCURRENTLY name` without `IF NOT EXISTS`; `DROP INDEX CONCURRENTLY schema.name`, one qualified name, without `IF EXISTS` or `CASCADE` (`RESTRICT` is the default, which the AST does not keep, so it is accepted); `COMMENT ON INDEX`; `VACUUM`, `ANALYZE`, `CLUSTER` and `REINDEX` in every form; `ALTER TABLE [IF EXISTS] [ONLY] name DETACH PARTITION partition CONCURRENTLY`. Everything else is refused before any statement runs. The reserved names stay token checks. A comment's text is the AST's, so `E'…'` and dollar-quoted texts are compared too. The body's refusal of a form that is a step says to write it after `COMMIT`.
+
+Y2. **What a step reaches.** The relations and indexes of a `CLUSTER` or `REINDEX` step are computed by the dialect (`clustered` and `reindexed` of `model/index-maintenance.ts`, exported behind one function that takes a model and the statement), on the state recorded at `COMMIT`. The driver keeps no second copy of these rules. The live catalog is not used for this: a later `DETACH` step would change the answer. Unqualified names are in `public`, the steps' `search_path`.
+
+Y3. **What a step may change.** The comparison of ADR 0030 Decision 5 ignores exactly this, for the steps that ran and the interrupted one. `VACUUM`, `ANALYZE`: nothing. `CLUSTER`: the clustering index of the relations it reaches. `REINDEX` with `TABLESPACE`: the tablespace of the indexes it reaches, and nothing else of them; without it: nothing. Leftovers of Y4 are ignored during a resumption only. These four statements have no visible sign that they completed, so an interrupted one, or one whose progress update was lost, runs again.
+
+Y4. **Leftovers of `REINDEX … CONCURRENTLY`.** PostgreSQL leaves an invalid index named `…_ccnew` (the build did not finish) or `…_ccold` (the new index is in place, the old one was not dropped), with a number when the name is taken, and its documentation says to drop either. A leftover of a step is an index that is invalid, has such a name, is on a relation the step reaches or on the TOAST table of one, and is not in the recorded state. The driver drops each with `DROP INDEX CONCURRENTLY`, at once after the failure as best effort and again at resumption, then the step runs again. A TOAST leftover is in `pg_toast`, which its table's owner may not name (checked on 18.7: `DROP INDEX CONCURRENTLY` fails with 42501, "permission denied for schema pg_toast"): without `USAGE` on that schema (a superuser has it) the driver leaves it, says so in the failure message, and completes the step, which PostgreSQL runs with the leftover present. For `SCHEMA` and `DATABASE`, only the tables of the managed schemas and the driver's own tables are cleaned: elsewhere the driver cannot tell who left the index. Any other invalid index stays refused.
+
+Y5. **Resuming a detach.** The driver reads `pg_inherits` for the parent and the partition. No row: the detach is done, and it is recorded. A row with `inhdetachpending`: the driver runs `ALTER TABLE parent DETACH PARTITION partition FINALIZE` outside a transaction, and the step is done. A row without it: the step runs again. After a failure the driver tries `FINALIZE` at once, as best effort; the run still fails and asks to run again, as ADR 0075 Decision 14.3 says, and the next run records the step.
+
+Y6. **What a detach may change.** On the partition and the partitions below it: the link, the inheritance marks of columns and constraints, the attachment of indexes and keys, the `CHECK` that `CONCURRENTLY` leaves, the foreign keys, and the cloned row triggers. On a table with a foreign key to the partitioned table: the constraints PostgreSQL keeps per referenced partition. Everything else is compared: columns, types, defaults, index definitions, other properties, other tables. The task that implements it checks this list natively by comparing the state before and after.
+
+Y7. **A pending detach is refused by name.** PostgreSQL no longer reads a partition that is pending detach through its parent, but the catalog still gives it its bound, so inspection would read it as attached. Inspection refuses it, as ADR 0030 Decision 6 refuses an invalid index, except the target of the interrupted step. The message names the partition, its parent and the `ALTER TABLE … DETACH PARTITION … FINALIZE` to run by hand.
+
+Y8. **Steps in a replay.** `adopt` and `compact` replay migrations in one transaction (ADR 0032 Decision 2), where most steps cannot run. Each step is replaced by statements that leave the same catalog: `VACUUM` and `ANALYZE` by nothing; `CLUSTER` with `USING` by `ALTER TABLE … CLUSTER ON` for each relation it reaches, other `CLUSTER` by nothing; `REINDEX` with `TABLESPACE` by `ALTER INDEX … SET TABLESPACE` for each index it reaches, other `REINDEX` by nothing; `DETACH … CONCURRENTLY` by a plain `DETACH PARTITION` and the `CHECK` that `CONCURRENTLY` leaves, taken from `pg_get_partition_constraintdef` (none for a hash partition). Limit: a missing name in a step that is replaced by nothing is not reported by the replay.
+
+Y9. **`FINALIZE` stays refused** in the body and after `COMMIT`. Its message says that `apply` completes an interrupted `DETACH PARTITION … CONCURRENTLY` itself.
+
+### Maintenance steps (PGS-09-2)
+
+- `maintenanceReach` (`model/index-maintenance.ts`) gives the relations and indexes a `CLUSTER` or `REINDEX` reaches in a model. The driver behaviour is in its `DEVELOPMENT.md`, Script protocol, Steps and progress, and Replay.
+- A replay reads the reach just before the step, not only after the body: an earlier `CREATE INDEX CONCURRENTLY` can add an index that a `REINDEX (TABLESPACE …)` moves.
+
+### Concurrent reindex steps (PGS-09-3)
+
+- Checked on 18.7: the leftover names are `<name>_ccnew` (build interrupted by a writer) and `<name>_ccold` (old index, a reader holds the table), with a number appended when taken (`_ccnew1`) and the base shortened to 63 bytes; TOAST indexes get `pg_toast_<oid>_index_ccnew` and `_ccold`; after the drops the statement runs again.
+- `maintenanceReach` also gives the relations `REINDEX` reaches, and leaves out the indexes of exclusion constraints for `CONCURRENTLY`, as PostgreSQL does.
+- `REINDEX INDEX` of an index that an earlier `CREATE INDEX CONCURRENTLY` step creates is not in the recorded state: its leftovers are looked for on that step's table.
+- Resumption now leaves a materialized view's indexes of the steps out of the comparison, as a table's.
+
+### Concurrent detach steps (PGS-09-4)
+
+- The driver behaviour is in its `DEVELOPMENT.md`, Steps and progress.
+- Checked on 18.7: a pending detach differs from the attached state by the `CHECK` only, which the partitions below also take; the clones of the parent's row triggers go with their comments. Y6 holds as written.
+- Y8: the `CHECK` of a concurrent detach has its constants folded (`= ANY ('{a,b}'::text[])`), and `pg_get_partition_constraintdef` prints `ARRAY[…]`, which added as text stays an array constructor. The replay folds each `ARRAY[…]` with a query first.
+- Known limit: `apply` cannot compare a partition of a table with a `NOT NULL` or a key with the dialect's replay, which records neither the constraint's name nor the key's mark (found here, older than this task); partitions of a table with an identity column are refused by inspection.
+
+## End state (ADR 0075 Decision 16, PGS-10)
+
+### Planner decisions (PGS-10)
+
+- Z1. The two `NotModelledYet` uses of `model/search-path.ts` stay as known limits and are in ADR 0075 Decision 16.5's table. Reason: PostgreSQL accepts both forms, the model cannot hold them, and another code would claim a refusal PostgreSQL does not make.
+- Z2. A rejection probe is a statement that PostgreSQL 18.7 refuses and the dialect's parser refuses too. `COPY … TO STDIN` and `COPY … FROM STDOUT`, which the roadmap listed, are not rejection probes: PostgreSQL's grammar reads both words in both directions (C1, PGS-05-2). They get no coverage probe either: the form `COPY … TO STDOUT` covers them and `tests/copy-statements.test.ts` tests the spelling. A time zone interval with `MINUTE` alone is accepted too (PGS-03-2), so the probes use other fields. Option combinations that only replay refuses are not rejection probes (`apps/syntax-coverage/DEVELOPMENT.md`, Method).
+- Z3. The 3 s budget of `pnpm coverage:syntax` stays, and the harness splits the PostgreSQL analysis between the main thread and worker threads, as PGP-09 moved the SQLite half to a worker (`apps/syntax-coverage/DEVELOPMENT.md`, Worker threads). Facts: at PGS-10 the run took 3.73, 3.86 and 3.97 s (median 3.86 s, load 4.4 to 4.8); the profile shows no single hot spot (garbage collection 0.37 s, Effect runtime about 0.4 s, module compile 0.19 s); setups and parses are already shared, and the PostgreSQL analysis runs on one thread while forms are independent of each other. Each thread analyses whole sections with the same `analyzeCatalog`, and the results are put back in catalog order, so the reports stay byte-identical. Rejected: raising the budget (the user's decision); removing or simplifying probes (roadmap invariant 12); storing outcomes between runs (a stale entry could hide a regression); optimizing the parser or replay (out of this roadmap).
+- Z4. The parser speed check of PGS-10 stands although its runs started at load 4.0 to 7.0: baseline and final runs alternate in one session, so the load weighs on both, and the largest ratio (1.05) is far from 1.25. It is not measured again, because the split changes only the harness.
+- Z5. The full test run of PGS-10 stands with 17 PostgreSQL native tests skipped: 11 need pgvector, which the embedded server does not have (ADR 0026 Decision 9), and 6 need the library of a procedural language (`plperl`, `plperlu`, `plpython3u`, `pltcl`, `pltclu`), which it cannot load (ADR 0073 Decision 15.4). Reason: these skips are the documented behaviour of the embedded server, they check extension catalog entries and pgvector, not an operational statement, and a server that has these extensions runs them through `UNCUTSQL_POSTGRES_URL`. Any other native PostgreSQL skip would be a failure of the run.

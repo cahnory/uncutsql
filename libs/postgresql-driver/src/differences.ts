@@ -16,6 +16,11 @@ interface Shape {
   readonly name: (row: Row) => string;
   /** The relation whose `missing` or `unexpected` line stands for this row. */
   readonly parent?: (row: Row) => Parent | undefined;
+  /**
+   * An entry that lists only the objects with something to say: a row on one side only is a change
+   * of the object, not a missing or unexpected one, and reads against these values.
+   */
+  readonly unlisted?: Row;
 }
 
 const relationKinds: Readonly<Record<string, string>> = {
@@ -70,20 +75,35 @@ const relationComments: ReadonlySet<string> = new Set([
 
 const commentName = (row: Row): string => {
   const kind = String(row["kind"]);
-  if (kind === "schema" || kind === "extension") {
+  if (kind === "schema" || kind === "extension" || kind === "language") {
     return String(row["name"]);
   }
   const name = `${row["schema"]}.${row["name"]}`;
-  if (kind === "function") {
+  if (kind === "function" || kind === "operator") {
     return `${name}(${row["sub"] ?? ""})`;
   }
   return row["sub"] === null ? name : `${name}.${row["sub"]}`;
 };
 
-/** The thirteen entries, in the order of their lines. */
+/** The objects of an access list that go with a relation. */
+const relationLists: ReadonlySet<string> = new Set([
+  "column",
+  "sequence",
+  "table",
+  "view",
+  "viewColumn",
+]);
+
+const listedKinds: Readonly<Record<string, string>> = {
+  foreignDataWrapper: "foreign data wrapper",
+  namespace: "schema",
+  viewColumn: "column",
+};
+
+/** The entries, in the order of their lines. */
 /* oxlint-disable perfectionist/sort-objects -- the key order is the line order */
 const shapes: Readonly<Record<Entry, Shape>> = {
-  schemas: { ...columns("name"), attributes: {}, kind: () => "schema" },
+  schemas: { ...columns("name"), attributes: sameNames("role"), kind: () => "schema" },
   extensions: {
     ...columns("name"),
     attributes: sameNames("schema", "version"),
@@ -92,7 +112,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   enums: { ...columns("schema", "name"), attributes: sameNames("labels"), kind: () => "type" },
   relations: {
     ...columns("schema", "name"),
-    attributes: sameNames("persistence"),
+    attributes: sameNames("persistence", "method", "tablespace"),
     key: (row) => [row["kind"] ?? null, row["schema"] ?? null, row["name"] ?? null],
     kind: (row) => relationKinds[String(row["kind"])] ?? "relation",
   },
@@ -115,7 +135,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   },
   indexes: {
     ...columns("schema", "name"),
-    attributes: sameNames("table", "definition"),
+    attributes: sameNames("table", "definition", "tablespace"),
     kind: () => "index",
     parent: parentOf("name"),
   },
@@ -130,6 +150,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     ...columns("schema", "name"),
     attributes: {
       ...sequenceParameters,
+      ...sameNames("role"),
       owner: (row) =>
         row["ownerTable"] === null || row["ownerTable"] === undefined
           ? null
@@ -145,33 +166,188 @@ const shapes: Readonly<Record<Entry, Shape>> = {
       "security definer": "securityDefiner",
       ...sameNames("leakproof", "parallel", "cost", "rows"),
       "returns set": "returnsSet",
-      ...sameNames("configuration", "body"),
+      ...sameNames("configuration", "body", "support", "role", "transforms"),
+      "object file": "objectFile",
+      "SQL body": "sqlBody",
     },
     kind: () => "function",
     name: (row) => `${row["schema"]}.${row["name"]}(${row["identityArguments"]})`,
   },
+  languages: {
+    ...columns("name"),
+    attributes: sameNames("handler", "inline", "validator", "trusted", "role"),
+    kind: () => "language",
+  },
+  accessMethods: {
+    ...columns("name"),
+    attributes: sameNames("kind", "handler"),
+    kind: () => "access method",
+  },
+  conversions: {
+    ...columns("schema", "name"),
+    attributes: { for: "source", to: "destination", ...sameNames("default", "function", "role") },
+    kind: () => "conversion",
+  },
+  operators: {
+    ...columns("schema", "name", "left", "right"),
+    attributes: sameNames(
+      "function",
+      "commutator",
+      "negator",
+      "restrict",
+      "join",
+      "hashes",
+      "merges",
+      "role",
+    ),
+    kind: () => "operator",
+    name: (row) => `${row["schema"]}.${row["name"]}(${row["left"]}, ${row["right"]})`,
+  },
+  foreignData: {
+    ...columns("kind", "name"),
+    attributes: sameNames("detail", "role"),
+    name: (row) => String(row["name"]),
+    kind: (row) => (row["kind"] === "mapping" ? "user mapping" : `foreign data ${row["kind"]}`),
+  },
+  foreignTables: {
+    ...columns("kind", "schema", "name", "sub"),
+    attributes: sameNames("detail"),
+    kind: (row) => (row["kind"] === "column" ? "foreign table column options" : "foreign table"),
+    name: (row) => `${row["schema"]}.${row["name"]}${row["sub"] === "" ? "" : `.${row["sub"]}`}`,
+  },
+  publications: {
+    ...columns("name"),
+    attributes: sameNames("detail", "role"),
+    kind: () => "publication",
+  },
+  publicationMembers: {
+    ...columns("publication", "schema", "table"),
+    attributes: { columns: "columns", "row filter": "hasWhere" },
+    kind: () => "member",
+    name: (row) => `${row["schema"]}.${row["table"]} of publication ${row["publication"]}`,
+    parent: parentOf("table"),
+  },
+  subscriptions: {
+    ...columns("name"),
+    attributes: sameNames("detail", "role"),
+    kind: () => "subscription",
+  },
+  textSearch: {
+    ...columns("kind", "schema", "name"),
+    attributes: sameNames("detail", "role"),
+    kind: (row) => `text search ${row["kind"]}`,
+    name: (row) => `${row["schema"]}.${row["name"]}`,
+  },
+  operatorFamilies: {
+    ...columns("kind", "schema", "name", "method", "member"),
+    attributes: sameNames("detail", "role"),
+    kind: (row) =>
+      row["kind"] === "family"
+        ? "operator family"
+        : row["kind"] === "class"
+          ? "operator class"
+          : `${row["kind"]} member of operator family`,
+    name: (row) =>
+      `${row["schema"]}.${row["name"]} USING ${row["method"]}${row["member"] === "" ? "" : ` ${row["member"]}`}`,
+  },
+  casts: {
+    ...columns("source", "target"),
+    attributes: sameNames("function", "method", "context"),
+    kind: () => "cast",
+    name: (row) => `from ${row["source"]} to ${row["target"]}`,
+  },
+  transforms: {
+    ...columns("type", "language"),
+    attributes: { "FROM SQL": "fromSql", "TO SQL": "toSql" },
+    kind: () => "transform",
+    name: (row) => `for ${row["type"]} language ${row["language"]}`,
+  },
+  statistics: {
+    ...columns("schema", "name"),
+    attributes: {
+      table: (row) => `${row["tableSchema"]}.${row["table"]}`,
+      ...sameNames("terms", "kinds", "target", "role"),
+    },
+    // Listed even when its table is gone: its schema and name are its own.
+    kind: () => "statistics",
+  },
   triggers: {
     ...columns("schema", "table", "name"),
-    attributes: sameNames("definition", "enabled"),
+    attributes: sameNames("definition", "enabled", "extensions"),
     kind: () => "trigger",
     parent: parentOf("table"),
   },
   views: {
     ...columns("schema", "name"),
-    attributes: sameNames("definition"),
+    attributes: {
+      ...sameNames("definition", "options", "defaults"),
+      "access method": "method",
+      ...sameNames("tablespace"),
+      "clustered index": "clustered",
+      ...sameNames("role", "extensions"),
+      "column properties": "columnProperties",
+    },
     kind: (row, relationKind) => relationKind(parentOf("name")(row)),
     parent: parentOf("name"),
+  },
+  // The migration role owns an object that has no row.
+  owners: {
+    ...columns("kind", "schema", "name"),
+    attributes: sameNames("role"),
+    kind: (row) => String(row["kind"]),
+    name: (row) => `${row["schema"]}.${row["name"]}`,
+    // A domain or collation shares no name space with relations.
+    parent: (row) =>
+      row["kind"] === "domain" || row["kind"] === "collation" ? undefined : parentOf("name")(row),
+    unlisted: { role: null },
+  },
+  // An object that has no row has the default list.
+  privileges: {
+    attributes: { privileges: "items" },
+    key: (row) =>
+      ["object", "schema", "name", "column", "arguments"].map((name) => row[name] ?? null),
+    kind: (row) => `privileges on ${listedKinds[String(row["object"])] ?? row["object"]}`,
+    name: (row) => {
+      const name = [row["schema"], row["name"], row["column"]]
+        .filter((part) => part !== null && part !== undefined)
+        .join(".");
+      return row["object"] === "function" ? `${name}(${row["arguments"]})` : name;
+    },
+    parent: (row) => (relationLists.has(String(row["object"])) ? parentOf("name")(row) : undefined),
+    unlisted: { items: null },
+  },
+  // An entry that has no row is the built-in default, or nothing in a schema.
+  defaultPrivileges: {
+    attributes: { privileges: "items" },
+    key: (row) => ["role", "schema", "objects"].map((name) => row[name] ?? null),
+    kind: () => "default privileges",
+    name: (row) => {
+      const objects = row["objects"] === "largeObjects" ? "large objects" : row["objects"];
+      const schema = row["schema"] === null ? "" : ` in schema ${row["schema"]}`;
+      return `for role ${row["role"]}${schema} on ${objects}`;
+    },
+    unlisted: { items: null },
   },
   comments: {
     attributes: { text: "comment" },
     key: (row) =>
-      row["kind"] === "extension"
+      row["kind"] === "extension" || row["kind"] === "language"
         ? [row["kind"], row["name"] ?? null]
         : ["kind", "schema", "name", "sub"].map((name) => row[name] ?? null),
     kind: (row) => `comment on ${row["kind"]}`,
     name: commentName,
     parent: (row) =>
       relationComments.has(String(row["kind"])) ? parentOf("name")(row) : undefined,
+  },
+  securityLabels: {
+    attributes: sameNames("label"),
+    key: (row) =>
+      ["provider", "kind", "schema", "name", "column", "argTypes"].map((name) => row[name] ?? null),
+    kind: (row) => `security label on ${row["kind"]}`,
+    name: (row) =>
+      [row["schema"], row["name"], row["column"]]
+        .filter((part) => part !== null && part !== undefined)
+        .join("."),
   },
 };
 /* oxlint-enable perfectionist/sort-objects */
@@ -248,6 +424,13 @@ export const describeDifferences = (
     );
   const expectedKinds = kindsIn(expected);
   const actualKinds = kindsIn(actual);
+  // The enum types of one side only: their own lines stand for the owner rows.
+  const enumsBefore = keyed(expected, "enums");
+  const enumsAfter = keyed(actual, "enums");
+  const oneSidedEnum = (row: Row) => {
+    const id = identify([row["schema"] ?? null, row["name"] ?? null]);
+    return enumsBefore.has(id) !== enumsAfter.has(id);
+  };
 
   return (Object.keys(shapes) as Entry[]).flatMap((entry) => {
     const shape = shapes[entry];
@@ -284,12 +467,19 @@ export const describeDifferences = (
       const kinds = live === undefined ? expectedKinds : actualKinds;
       const name = shape.name(row);
       const object = `${shape.kind(row, (parent) => kinds.get(identify(parent)) ?? "view")} ${name}`;
-      if (live === undefined) {
+      if (entry === "owners" && row["kind"] === "type" && oneSidedEnum(row)) {
+        continue;
+      }
+      if (live === undefined && shape.unlisted === undefined) {
         lines.push({ line: `missing ${object}`, name });
-      } else if (recorded === undefined) {
+      } else if (recorded === undefined && shape.unlisted === undefined) {
         lines.push({ line: `unexpected ${object}`, name });
       } else {
-        const changes = attributeChanges(shape, recorded, live);
+        const changes = attributeChanges(
+          shape,
+          recorded ?? shape.unlisted!,
+          live ?? shape.unlisted!,
+        );
         if (changes.length) {
           lines.push({ line: `changed ${object}: ${changes.join("; ")}`, name });
         }

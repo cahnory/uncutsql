@@ -1,0 +1,11 @@
+CREATE FUNCTION eq(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2';
+CREATE FUNCTION ne(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 <> $2';
+CREATE FUNCTION lt(integer, bigint) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 < $2';
+CREATE FUNCTION gt(bigint, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 > $2';
+CREATE FUNCTION neg(integer) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT -$1';
+CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = eq, NEGATOR = !==);
+CREATE OPERATOR !== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = ne, NEGATOR = ===);
+CREATE OPERATOR <<< (LEFTARG = integer, RIGHTARG = bigint, FUNCTION = lt, COMMUTATOR = >>>, RESTRICT = scalarltsel, JOIN = scalarltjoinsel);
+CREATE OPERATOR >>> (LEFTARG = bigint, RIGHTARG = integer, FUNCTION = gt, COMMUTATOR = <<<);
+CREATE OPERATOR @@@ (RIGHTARG = integer, FUNCTION = neg);
+ALTER OPERATOR @@@ (NONE, integer) OWNER TO pg_read_all_data;

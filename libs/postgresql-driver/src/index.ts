@@ -3,7 +3,13 @@
 // and `compact` ADR 0033. This entry point exposes no `pg` type.
 import { Effect } from "effect";
 
-import { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "@uncutsql/core";
+import {
+  continuesRun,
+  formatExtractOmissions,
+  functionKey,
+  migrationRun,
+  nextMigration,
+} from "@uncutsql/core";
 import type {
   DatabaseSchema,
   ExecutionOptions,
@@ -12,12 +18,19 @@ import type {
   MigrationExecutor,
   MigrationSource,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 import { canonicalDatabaseSchema } from "@uncutsql/postgresql";
 
 import type { CatalogFingerprint } from "./catalog.ts";
-import { readData, renderBaseline, restoreDifferences } from "./compact.ts";
+import { checkClusterStatements, readData, renderBaseline, restoreDifferences } from "./compact.ts";
 import type { ReplayedState } from "./compact.ts";
-import { redactMessage, setUpSteps, setUpTransaction, withMigrationLock } from "./connection.ts";
+import {
+  redactMessage,
+  setUpSteps,
+  setUpTransaction,
+  verifyReplicationRole,
+  withMigrationLock,
+} from "./connection.ts";
 import type { MigrationLockWait } from "./connection.ts";
 import { describeDifferences } from "./differences.ts";
 import { PostgresExecutionError } from "./error.ts";
@@ -55,12 +68,27 @@ import {
   updateProgress,
 } from "./history.ts";
 import type { History, HistorySession, HistoryState, Progress } from "./history.ts";
-import { inspectRefusals, readInvalidIndexes } from "./inspect.ts";
+import {
+  inspectRefusals,
+  quoteIdent,
+  readInvalidIndexes,
+  readInvalidIndexesOn,
+} from "./inspect.ts";
 import { omissionOfRefusal } from "./omissions.ts";
-import { differsMessage, exemptIndexes, resumption } from "./progress.ts";
-import type { ObjectName, ProgressState } from "./progress.ts";
+import {
+  differsMessage,
+  exemptIndexes,
+  exemptPendingDetaches,
+  leftoverRelations,
+  leftoversOf,
+  resumption,
+  withoutOption,
+} from "./progress.ts";
+import type { DetachState, ObjectName, ProgressState, StepTarget } from "./progress.ts";
 import { checkPrefix, redacted, replay, replayScripts, withReplayDatabase } from "./replay.ts";
 import type { ReplayScript } from "./replay.ts";
+import { heldObjects, withHeldLists } from "./scope.ts";
+import type { Scope } from "./scope.ts";
 import { excerpt, parseScript } from "./script.ts";
 import type { Script, ScriptStep } from "./script.ts";
 
@@ -79,6 +107,7 @@ export { catalogFingerprint } from "./catalog.ts";
 export type { CatalogFingerprint, CatalogValue } from "./catalog.ts";
 export { inspectDatabase } from "./inspect.ts";
 export type { InspectOptions } from "./inspect.ts";
+export type { HeldObjects, Scope } from "./scope.ts";
 export { scriptBody, splitScript } from "./script.ts";
 export type { ScriptStatement } from "./script.ts";
 
@@ -117,6 +146,52 @@ const withoutUnpinnedVersions = (
 };
 
 /**
+ * `actual` with each live `SET name` that `desired` writes `FROM CURRENT` shown as `FROM CURRENT`.
+ * PostgreSQL stores the session's value in `proconfig` when the statement
+ * runs, so the live value is a string that the desired model cannot state. Only a setting that
+ * `desired` writes exactly as `{ fromCurrent: true }` changes; every other value stays as read.
+ */
+const withFromCurrentSettings = (
+  actual: DatabaseSchema,
+  desired: DatabaseSchema,
+): DatabaseSchema => {
+  const fromCurrent = new Map<string, ReadonlySet<string>>();
+  for (const fn of desired.functions ?? []) {
+    const set = fn.definition["set"];
+    if (!isRecord(set)) {
+      continue;
+    }
+    const names = Object.entries(set).flatMap(([name, value]) =>
+      isRecord(value) && Object.keys(value).length === 1 && value["fromCurrent"] === true
+        ? [name]
+        : [],
+    );
+    if (names.length) {
+      fromCurrent.set(functionKey(fn), new Set(names));
+    }
+  }
+  if (!fromCurrent.size || actual.functions === undefined) {
+    return actual;
+  }
+  return {
+    ...actual,
+    functions: actual.functions.map((fn) => {
+      const names = fromCurrent.get(functionKey(fn));
+      const set = fn.definition["set"];
+      if (names === undefined || !isRecord(set)) {
+        return fn;
+      }
+      const overrides = Object.fromEntries(
+        Object.keys(set)
+          .filter((name) => names.has(name))
+          .map((name) => [name, { fromCurrent: true }]),
+      );
+      return { ...fn, definition: { ...fn.definition, set: { ...set, ...overrides } } };
+    }),
+  };
+};
+
+/**
  * The indented object lines of the differences between the live fingerprint and an expected one;
  * none when they are exactly equal.
  */
@@ -135,9 +210,21 @@ const differenceLines = (actual: CatalogFingerprint, expected: CatalogFingerprin
   return lines.map((line) => `\n  ${line}`).join("");
 };
 
-/** The canonical form of the model that apply and adopt verify against. */
+/**
+ * The canonical form of the model that apply and adopt verify against. A table's `CLUSTER ON` is
+ * dropped: replay records it, but inspection does not read a table's clustering index, so it would
+ * always differ. A materialized view keeps its option, which inspection reads.
+ */
 const canonicalizeDesired = (desired: DatabaseSchema) =>
   canonicalDatabaseSchema(desired).pipe(
+    Effect.map((canonical) => ({
+      ...canonical,
+      tables: canonical.tables.map((table) => {
+        const kept = withoutOption(table, "postgresql:clusterOn");
+        // A canonical table always has its options, empty or not, as inspection gives them.
+        return { ...kept, options: kept.options ?? {} };
+      }),
+    })),
     Effect.mapError(
       (error) => new PostgresExecutionError({ message: `Invalid desired model: ${error.message}` }),
     ),
@@ -178,8 +265,6 @@ const spanOf = (script: Script, done: number) => ({
   total: script.steps.at(-1)?.number ?? script.commit,
 });
 
-const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
-
 const indexName = ({ name, schema }: ObjectName) => `${schema}.${name}`;
 
 /** `DROP INDEX CONCURRENTLY` of `index`, outside any transaction. */
@@ -207,6 +292,112 @@ const isInvalidIndex = (session: HistorySession, index: ObjectName) =>
     ),
     ([row]) => row?.["invalid"] === true,
   );
+
+type Detach = Extract<StepTarget, { readonly kind: "detach" }>;
+
+/** What `pg_inherits` says of the partition of a detach step and its parent. */
+const detachState = (session: HistorySession, { parent, partition }: Detach) =>
+  Effect.map(
+    query(
+      session,
+      "Read the partition to detach",
+      `SELECT i.inhdetachpending AS pending
+      FROM pg_inherits i
+      JOIN pg_class c ON c.oid = i.inhrelid
+      JOIN pg_namespace cn ON cn.oid = c.relnamespace
+      JOIN pg_class p ON p.oid = i.inhparent
+      JOIN pg_namespace pn ON pn.oid = p.relnamespace
+      WHERE pn.nspname = $1 AND p.relname = $2 AND cn.nspname = $3 AND c.relname = $4`,
+      [parent.schema, parent.name, partition.schema, partition.name],
+    ),
+    ([row]): DetachState =>
+      row === undefined ? "detached" : row["pending"] === true ? "pending" : "attached",
+  );
+
+/** `ALTER TABLE … DETACH PARTITION … FINALIZE`, outside any transaction. */
+const finalizeDetach = (session: HistorySession, { parent, partition }: Detach) =>
+  Effect.tryPromise({
+    catch: (cause) => cause,
+    try: () =>
+      session.query(
+        `ALTER TABLE ${quoteIdent(parent.schema)}.${quoteIdent(parent.name)} DETACH PARTITION ${quoteIdent(partition.schema)}.${quoteIdent(partition.name)} FINALIZE`,
+      ),
+  });
+
+/**
+ * After a failed detach step, finalizes a pending detach at once, as best effort (ADR 0075
+ * Decision 14.3), and says what became of it.
+ */
+const finalizeAfterFailure = (session: HistorySession, target: StepTarget, verb: string) =>
+  Effect.gen(function* () {
+    if (target.kind !== "detach") {
+      return "";
+    }
+    const state = yield* Effect.orElseSucceed(detachState(session, target), () => undefined);
+    if (state !== "pending") {
+      return "";
+    }
+    const done = yield* Effect.match(finalizeDetach(session, target), {
+      onFailure: () => false,
+      onSuccess: () => true,
+    });
+    return ` The pending detach of partition ${indexName(target.partition)} ${done ? "was finalized" : `remains; the next ${verb} finalizes it`}.`;
+  });
+
+/** The invalid indexes a step left: those to drop, and those the connected role cannot name. */
+interface Leftovers {
+  readonly drop: readonly ObjectName[];
+  readonly kept: readonly ObjectName[];
+}
+
+/**
+ * The leftovers of `REINDEX … CONCURRENTLY` at step `k` (planner decision Y4).
+ */
+const reindexLeftovers = (
+  session: HistorySession,
+  recorded: ProgressState,
+  targets: readonly StepTarget[],
+  k: number,
+) =>
+  Effect.map(
+    readInvalidIndexesOn(session, leftoverRelations(recorded.snapshot, targets, k)),
+    (invalid): Leftovers => {
+      const found = leftoversOf(recorded, invalid);
+      return {
+        drop: found.filter((index) => index.droppable),
+        kept: found.filter((index) => !index.droppable),
+      };
+    },
+  );
+
+/** What the failed step `k` left invalid: the index of a `CREATE`, or leftovers of a `REINDEX`. */
+const leftBehind = (
+  session: HistorySession,
+  recorded: ProgressState,
+  targets: readonly StepTarget[],
+  k: number,
+): Effect.Effect<Leftovers, PostgresExecutionError> => {
+  const target = targets[k]!;
+  return target.kind === "create"
+    ? Effect.map(isInvalidIndex(session, target.index), (invalid) => ({
+        drop: invalid ? [target.index] : [],
+        kept: [],
+      }))
+    : reindexLeftovers(session, recorded, targets, k);
+};
+
+/** "The invalid index s.a was dropped." and its plural, followed by what `rest` says. */
+const invalidIndexSentence = (
+  indexes: readonly ObjectName[],
+  verbs: readonly [string, string],
+  rest: (object: string) => string = () => "",
+): string => {
+  if (!indexes.length) {
+    return "";
+  }
+  const one = indexes.length === 1;
+  return ` The invalid ${one ? "index" : "indexes"} ${indexes.map(indexName).join(", ")} ${verbs[one ? 0 : 1]}${rest(one ? "it" : "them")}.`;
+};
 
 /** "Migration 3 is partly applied (statements 1–6 of 8)" and its rollback counterpart. */
 const describeProgress = (progress: Progress, migrations: readonly MigrationSource[]) =>
@@ -245,12 +436,20 @@ const withCommitted = (message: string, appliedIds: readonly number[]): string =
   return `${message} ${ids} committed before this failure.`;
 };
 
-/** {@link withClient} under the migration lock, held over all the transactions of a run. */
+/**
+ * {@link withClient} under the migration lock, held over all the transactions of a run, on a
+ * session whose replication role is `origin`.
+ */
 const withLockedClient = <A, E, R>(
   target: string,
   wait: MigrationLockWait,
   use: (session: HistorySession) => Effect.Effect<A, E, R>,
-) => withClient(target, (session) => withMigrationLock(session, use(session), wait));
+) =>
+  withClient(target, (session) =>
+    Effect.flatMap(verifyReplicationRole(session), () =>
+      withMigrationLock(session, use(session), wait),
+    ),
+  );
 
 const checkpoint: MigrationExecutor<PostgresExecutionError>["checkpoint"] = (target) =>
   withClient(target, (session) => {
@@ -324,15 +523,17 @@ type Pending =
     }
   | { readonly id: number; readonly kind: "applied" }
   | {
-      /** The invalid index left by step `from + 1`, dropped before it runs again. */
-      readonly dropInvalid?: ObjectName;
+      /** The invalid indexes left by step `from + 1`, dropped before it runs again. */
+      readonly dropInvalid?: readonly ObjectName[];
+      /** The pending detach that step `from + 1` left, finalized instead of running it. */
+      readonly finalize?: Detach;
       readonly from: number;
       readonly history: History;
       readonly kind: "steps";
       readonly next: MigrationSource;
       /** The state at the commit of the migration's transaction. */
       readonly recorded: ProgressState;
-      readonly scope: readonly string[];
+      readonly scope: Scope;
       readonly script: Script;
     };
 
@@ -367,7 +568,10 @@ const runMigrations = <V extends Error, RV>(
       Effect.gen(function* () {
         canonicalDesired ??= yield* canonicalizeDesired(desired);
         yield* verifySchema(
-          withoutUnpinnedVersions(actual, canonicalDesired),
+          withFromCurrentSettings(
+            withoutUnpinnedVersions(actual, canonicalDesired),
+            canonicalDesired,
+          ),
           canonicalDesired,
           "desired",
         );
@@ -424,8 +628,14 @@ const runMigrations = <V extends Error, RV>(
         return next;
       });
 
-    /** The failure of step `k` (from 0): its message, the cleanup of its invalid index. */
-    const stepFailure = (session: HistorySession, id: number, script: Script, k: number) =>
+    /** The failure of step `k` (from 0): its message, the cleanup of its invalid indexes. */
+    const stepFailure = (
+      session: HistorySession,
+      id: number,
+      script: Script,
+      k: number,
+      recorded: ProgressState,
+    ) =>
       Effect.fnUntraced(function* (cause: unknown) {
         const step = script.steps[k]!;
         const { total } = spanOf(script, k);
@@ -438,19 +648,34 @@ const runMigrations = <V extends Error, RV>(
         const remedy = `Run ${verb} again to resume at statement ${step.number}.`;
         // Recorded first, in case the cleanup outlives the client.
         yield* Effect.ignore(recordProgressError(session, id, `${head} ${remedy}`));
-        let cleanup = "";
-        if (step.target.kind === "create") {
-          const index = step.target.index;
-          if (yield* Effect.orElseSucceed(isInvalidIndex(session, index), () => false)) {
-            const dropped = yield* Effect.match(dropConcurrently(session, index), {
-              onFailure: () => false,
-              onSuccess: () => true,
-            });
-            cleanup = dropped
-              ? ` The invalid index ${indexName(index)} was dropped.`
-              : ` The invalid index ${indexName(index)} remains; the next ${verb} drops it.`;
-          }
+        const targets = script.steps.map((each) => each.target);
+        const left = yield* Effect.orElseSucceed(leftBehind(session, recorded, targets, k), () => ({
+          drop: [],
+          kept: [],
+        }));
+        const dropped: ObjectName[] = [];
+        const remaining: ObjectName[] = [];
+        for (const index of left.drop) {
+          const done = yield* Effect.match(dropConcurrently(session, index), {
+            onFailure: () => false,
+            onSuccess: () => true,
+          });
+          (done ? dropped : remaining).push(index);
         }
+        const cleanup = [
+          yield* finalizeAfterFailure(session, targets[k]!, verb),
+          invalidIndexSentence(dropped, ["was dropped", "were dropped"]),
+          invalidIndexSentence(
+            remaining,
+            ["remains", "remain"],
+            (object) => `; the next ${verb} drops ${object}`,
+          ),
+          invalidIndexSentence(
+            left.kept,
+            ["remains", "remain"],
+            (object) => `: only a role with USAGE on schema pg_toast can drop ${object}`,
+          ),
+        ].join("");
         const message = `${head}${cleanup} ${remedy}`;
         yield* Effect.ignore(recordProgressError(session, id, message));
         return yield* Effect.fail(
@@ -527,10 +752,22 @@ const runMigrations = <V extends Error, RV>(
                 }
                 const targets = script.steps.map((step) => step.target);
                 // The live state is compared with the progress row, not the tip.
-                const scope = scopeOf(progress.state);
+                const scope = scopeOf(progress.state, desired.externals);
                 const invalid = yield* readInvalidIndexes(session, scope);
+                const { drop: leftovers } = yield* reindexLeftovers(
+                  session,
+                  progress.state,
+                  targets,
+                  done,
+                );
+                const interrupted = targets[done];
+                const detach =
+                  interrupted?.kind === "detach"
+                    ? yield* detachState(session, interrupted)
+                    : undefined;
                 const actual = yield* inspect(session, scope, {
-                  exemptInvalidIndexes: exemptIndexes(targets, done),
+                  exemptInvalidIndexes: [...exemptIndexes(targets, done), ...leftovers],
+                  exemptPendingDetaches: exemptPendingDetaches(targets, done),
                 });
                 if (down) {
                   yield* checkDownExternals(session, next);
@@ -544,6 +781,8 @@ const runMigrations = <V extends Error, RV>(
                   targets,
                   done,
                   invalid,
+                  leftovers,
+                  detach,
                 );
                 if (decision.kind === "differs") {
                   return yield* fail(
@@ -559,6 +798,7 @@ const runMigrations = <V extends Error, RV>(
                   ...(decision.dropInvalid === undefined
                     ? {}
                     : { dropInvalid: decision.dropInvalid }),
+                  ...(decision.finalize === undefined ? {} : { finalize: decision.finalize }),
                   from: decision.from,
                   history,
                   kind: "steps",
@@ -568,7 +808,7 @@ const runMigrations = <V extends Error, RV>(
                   script,
                 } as const;
               }
-              const scope = scopeOf(history.tip);
+              const scope = scopeOf(history.tip, desired.externals);
               const actual = yield* inspect(session, scope);
               if (history.lastId === 0 && isNonempty(actual.model)) {
                 return yield* fail(
@@ -603,7 +843,10 @@ const runMigrations = <V extends Error, RV>(
                 // ADR 0038 Decision 3.
                 yield* checkDownExternals(session, next);
                 yield* executeScript(session, next.id, script);
-                const updated = yield* inspect(session, scopeOf(history.previous));
+                const updated = yield* inspect(
+                  session,
+                  scopeOf(history.previous, desired.externals),
+                );
                 if (stepsTotal) {
                   // ADR 0030 Decision 5: the result is verified once the steps have run.
                   yield* startProgress(session, next, "down", stepsTotal, stateOf(updated));
@@ -614,7 +857,7 @@ const runMigrations = <V extends Error, RV>(
                     kind: "steps",
                     next,
                     recorded: stateOf(updated),
-                    scope: scopeOf(history.previous),
+                    scope: scopeOf(history.previous, desired.externals),
                     script,
                   } as const;
                 }
@@ -633,7 +876,12 @@ const runMigrations = <V extends Error, RV>(
                   rolledBackId: next.id,
                 } as const;
               }
-              const after = yield* executeUp(session, next.id, script, scope);
+              const executed = yield* executeUp(session, next.id, script, scope);
+              // planner decision J6: after the last migration, the lists the desired model holds count too.
+              const after =
+                next.id === lastId
+                  ? withHeldLists(executed, heldObjects(desired, desired.externals))
+                  : executed;
               const updated = yield* inspect(session, after);
               if (stepsTotal) {
                 yield* startProgress(session, next, "up", stepsTotal, stateOf(updated));
@@ -680,8 +928,7 @@ const runMigrations = <V extends Error, RV>(
             yield* setUpSteps(session);
             stepSettings = true;
           }
-          if (first.dropInvalid !== undefined) {
-            const index = first.dropInvalid;
+          for (const index of first.dropInvalid ?? []) {
             yield* dropConcurrently(session, index).pipe(
               Effect.catch(
                 Effect.fnUntraced(function* (cause: unknown) {
@@ -693,14 +940,30 @@ const runMigrations = <V extends Error, RV>(
               ),
             );
           }
+          let { from } = first;
+          if (first.finalize !== undefined) {
+            const partition = indexName(first.finalize.partition);
+            yield* finalizeDetach(session, first.finalize).pipe(
+              Effect.catch(
+                Effect.fnUntraced(function* (cause: unknown) {
+                  const { number } = script.steps[first.from]!;
+                  const message = `${subject(id)} stopped at statement ${number} of ${spanOf(script, 0).total}, and the pending detach of partition ${partition} could not be finalized: ${describeServerError(cause).replace(/\.$/, "")}. Run ${verb} again to resume at statement ${number}.`;
+                  yield* Effect.ignore(recordProgressError(session, id, message));
+                  return yield* fail(message);
+                }),
+              ),
+            );
+            from += 1;
+            yield* updateProgress(session, id, from);
+          }
           for (const [k, step] of script.steps.entries()) {
-            if (k < first.from) {
+            if (k < from) {
               continue;
             }
             yield* Effect.tryPromise({
               catch: (cause) => cause,
               try: () => session.query(step.sql),
-            }).pipe(Effect.catch(stepFailure(session, id, script, k)));
+            }).pipe(Effect.catch(stepFailure(session, id, script, k, first.recorded)));
             yield* updateProgress(session, id, k + 1);
           }
           // Completion: the history row is written only once the result is verified; a failure
@@ -814,12 +1077,15 @@ const adopt: NonNullable<MigrationExecutor<PostgresExecutionError>["adopt"]> = (
         const tip = replayed.snapshots.at(-1)!;
         if (desired !== undefined) {
           const expected = yield* canonicalizeDesired(desired);
-          yield* verifySchema(withoutUnpinnedVersions(tip.model, expected), expected);
+          yield* verifySchema(
+            withFromCurrentSettings(withoutUnpinnedVersions(tip.model, expected), expected),
+            expected,
+          );
         }
         yield* inTransaction(session, (commit) =>
           Effect.gen(function* () {
             yield* checkUntracked(session);
-            const scope = scopeOf({ snapshot: tip.model });
+            const scope = scopeOf({ snapshot: tip.model }, options.externals);
             const refusals = yield* inspectRefusals(session, scope);
             if (refusals.length) {
               return yield* fail(
@@ -877,7 +1143,7 @@ const compactSettings = [
 ];
 
 /**
- * ADR 0033: replays `migrations` on the replay database, renders the baseline of the tip there and
+ * ADR 0033: refuses a prefix with environment statements, then replays `migrations` on the replay database, renders the baseline of the tip there and
  * returns it only if replaying it as a root baseline gives the same model, fingerprint and data.
  * Both replays are rolled back.
  */
@@ -887,11 +1153,12 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
 ) =>
   Effect.gen(function* () {
     const scripts = yield* checkPrefix(migrations);
+    yield* checkClusterStatements(migrations, options.externals);
     return yield* withReplayDatabase(undefined, options, (session) => {
       /** Reads the tip and calls `read` before rolling back the replay. */
       const replayTip = <A>(
         scripts: readonly ReplayScript[],
-        read: (scope: readonly string[]) => Effect.Effect<A, PostgresExecutionError>,
+        read: (scope: Scope) => Effect.Effect<A, PostgresExecutionError>,
       ) =>
         Effect.gen(function* () {
           let result: { readonly state: ReplayedState; readonly value: A } | undefined;
@@ -902,9 +1169,9 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
             (snapshots) =>
               Effect.gen(function* () {
                 const { fingerprint, model } = snapshots.at(-1)!;
-                const scope = scopeOf({ snapshot: model });
+                const scope = scopeOf({ snapshot: model }, options.externals);
                 // Before `read`: rendering changes `search_path`, on which row text depends.
-                const data = yield* readData(session, scope);
+                const data = yield* readData(session, scope.namespaces);
                 result = { state: { data, fingerprint, model }, value: yield* read(scope) };
               }),
             { nothingWritten: "Nothing was written.", settings: compactSettings },
@@ -913,7 +1180,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
         });
       return Effect.gen(function* () {
         const original = yield* replayTip(scripts, (scope) =>
-          renderBaseline(session, scope, scripts),
+          renderBaseline(session, scope.namespaces, scripts),
         );
         const sql = original.value;
         // `checkPrefix` refused an empty prefix.

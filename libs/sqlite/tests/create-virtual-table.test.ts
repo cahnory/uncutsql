@@ -1,14 +1,11 @@
-// CREATE VIRTUAL TABLE: parsed and formatted, not modelled (ADR 0053 Decision 3).
+// CREATE VIRTUAL TABLE: parsed, formatted and listed in the editor (ADR 0077 Decision 6).
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { NotModelledYet } from "@uncutsql/core";
-import type { SchemaDiffError } from "@uncutsql/core";
-
-import { dialect, languageService, toDatabaseSchema } from "../src/index.ts";
+import { dialect, fromDatabaseSchema, languageService, toDatabaseSchema } from "../src/index.ts";
 import type { CreateVirtualTable, Statement } from "../src/index.ts";
 
 const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
@@ -179,30 +176,13 @@ test("formatted probes create the same virtual tables on SQLite", (context) => {
   assert.ok(ran > 0);
 });
 
-test("replay refuses a virtual table as not modelled yet, without cascading", () => {
-  const statements = parse(`CREATE TABLE t (a);
-CREATE VIRTUAL TABLE docs USING fts5(body);
-CREATE VIEW v AS SELECT body FROM docs;`);
-  for (const side of ["before", "after"] as const) {
-    const result = Effect.runSync(Effect.result(toDatabaseSchema(statements, side)));
-    assert.ok(Result.isFailure(result));
-    assert.deepEqual(
-      (result.failure as SchemaDiffError).diagnostics.map(({ code, message, side, statement }) => ({
-        code,
-        message,
-        side,
-        statement,
-      })),
-      [
-        {
-          code: NotModelledYet,
-          message:
-            "CREATE VIRTUAL TABLE main.docs USING fts5: virtual tables are not supported yet",
-          side,
-          statement: 1,
-        },
-      ],
-    );
+test("every probe's virtual table round-trips through the model", () => {
+  for (const sql of probes) {
+    const statements = parse(`ATTACH ':memory:' AS aux; ${sql}`);
+    const database = Effect.runSync(toDatabaseSchema(statements));
+    const written = Effect.runSync(fromDatabaseSchema(database));
+    assert.deepEqual(Effect.runSync(toDatabaseSchema(written)), database, sql);
+    assert.equal(written.length, sql.includes(" aux.") ? 0 : 1, sql);
   }
 });
 
@@ -210,20 +190,28 @@ test("the language service lists a virtual table as a table declaration", () => 
   const source = "CREATE VIRTUAL TABLE docs USING fts5(body);\nSELECT 1;";
   const analysis = languageService.analyze(source);
   assert.deepEqual(
-    analysis.symbols.map(({ children, kind, name }) => ({ children, kind, name })),
-    [{ children: [], kind: "table", name: "docs" }],
+    analysis.symbols.map(({ children, kind, name }) => ({
+      children: children.map((child) => child.name),
+      kind,
+      name,
+    })),
+    [{ children: ["body"], kind: "table", name: "docs" }],
   );
   assert.deepEqual(
     analysis.declarations.map(({ kind, selection }) => [
       kind,
       source.slice(selection.start, selection.end),
     ]),
-    [["table", "docs"]],
+    [
+      ["table", "docs"],
+      // A known column is declared at the span of the table's name.
+      ["column", "docs"],
+    ],
   );
-  assert.deepEqual(
-    analysis.diagnostics.map(({ message }) => message),
-    ["CREATE VIRTUAL TABLE main.docs USING fts5: virtual tables are not supported yet"],
-  );
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(analysis.declarations[0]!.subject, {
+    table: { catalog: "main", name: "docs" },
+  });
   assert.equal(
     format(analysis.ast!),
     'CREATE VIRTUAL TABLE "docs" USING fts5(body);\nSELECT 1 AS "1";',

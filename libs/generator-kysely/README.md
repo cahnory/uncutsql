@@ -118,6 +118,9 @@ is set in the mapper profile: see [@uncutsql/typescript](../typescript/README.md
 ## Good to know
 
 - Views are skipped, with a warning.
+- SQLite virtual tables of the modules UncutSQL knows are typed as tables, without their hidden
+  columns (`rowid`, `rank`). The columns of a read-only one (`dbstat`, `fts5vocab`) are
+  `GeneratedAlways`; Kysely itself still compiles an insert into a table with nothing to insert.
 - Kysely treats any insert value that accepts `null` as optional. A column that must be given
   on every insert but accepts `null` cannot be expressed that way, so generation reports an
   error for it. Give the column a default, or make it `NOT NULL`.

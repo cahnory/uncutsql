@@ -1,6 +1,6 @@
 {
   "name": "@uncutsql/syntax-coverage",
-  "version": "0.0.6",
+  "version": "0.0.10",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,6 +13,7 @@
     "@uncutsql/core": "workspace:*",
     "@uncutsql/mysql": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",
+    "@uncutsql/postgresql-driver": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
     "effect": "4.1.4"
   },

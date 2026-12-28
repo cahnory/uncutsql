@@ -1,9 +1,9 @@
 // The data statements of migrations (ADR 0046 Decision 1, ADR 0054 Decision 5.1): UPDATE, DELETE,
-// TRUNCATE, the SET, VALUES and ON CONFLICT parts of INSERT, RETURNING, and the refusal of DO.
+// TRUNCATE, the SET, VALUES and ON CONFLICT parts of INSERT, and RETURNING.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
-import type { Codec, ParseError } from "@uncutsql/codec";
+import type { Codec } from "@uncutsql/codec";
 
 import type { IndexTerm } from "./create-index.ts";
 import {
@@ -175,22 +175,6 @@ export interface Truncate {
   /** At least one table. */
   readonly tables: readonly (QualifiedName & { readonly only?: true })[];
 }
-
-export const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
-
-/** A committed error at the first of `words` that follows, as "not supported yet". */
-export const rejectWords = (
-  state: Reader,
-  statement: string,
-  words: readonly string[],
-): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    for (const word of words) {
-      if (yield* peek(state, keyword(word))) {
-        return yield* rejectAt(state.cursor, notYet(`${statement} ${word}`));
-      }
-    }
-  });
 
 const words = {
   as: keyword("AS"),
@@ -820,6 +804,17 @@ export const deleteRule = (rules: DataRules): Codec<Delete> => {
   );
 };
 
+/** `[ONLY] name [*] [, …]`, at least one, as `TRUNCATE` and `LOCK` take them. */
+export const decodeRelationList = (names: PostgresNames, state: Reader) =>
+  Effect.gen(function* () {
+    const tables: (QualifiedName & { readonly only?: true })[] = [];
+    do {
+      const { only, value } = yield* decodeRelationExpr(state, decodeQualifiedName(names, state));
+      tables.push(only ? { ...value, only: true } : value);
+    } while ((yield* take(state, comma)) !== undefined);
+    return tables;
+  });
+
 export const truncateRule = (names: PostgresNames): Codec<Truncate> =>
   located(
     "Truncate",
@@ -831,14 +826,7 @@ export const truncateRule = (names: PostgresNames): Codec<Truncate> =>
             return yield* Effect.fail(parseError(cursor, "TRUNCATE"));
           }
           yield* take(state, words.table);
-          const tables: Truncate["tables"][number][] = [];
-          do {
-            const { only, value } = yield* decodeRelationExpr(
-              state,
-              decodeQualifiedName(names, state),
-            );
-            tables.push(only ? { ...value, only: true } : value);
-          } while ((yield* take(state, comma)) !== undefined);
+          const tables = yield* decodeRelationList(names, state);
           const restart = (yield* take(state, words.restartIdentity)) !== undefined;
           if (!restart) {
             yield* take(state, words.continueIdentity);
@@ -869,7 +857,3 @@ export const truncateRule = (names: PostgresNames): Codec<Truncate> =>
         }),
     }),
   );
-
-/** The message of the `DO` refusal. */
-export const doRefusal =
-  "supported syntax (DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly)";

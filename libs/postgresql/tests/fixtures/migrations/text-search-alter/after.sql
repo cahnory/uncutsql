@@ -1,0 +1,15 @@
+CREATE TEXT SEARCH PARSER p (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype);
+CREATE TEXT SEARCH PARSER p2 (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype);
+CREATE TEXT SEARCH TEMPLATE t (INIT = dsimple_init, LEXIZE = dsimple_lexize);
+CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = t, Accept = true);
+ALTER TEXT SEARCH DICTIONARY d OWNER TO pg_read_all_data;
+CREATE TEXT SEARCH DICTIONARY snow (TEMPLATE = snowball, Language = dutch);
+CREATE TEXT SEARCH CONFIGURATION c (PARSER = p);
+ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR asciiword WITH d, simple;
+ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH snow;
+ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR int WITH simple;
+CREATE TEXT SEARCH CONFIGURATION moved (PARSER = p2);
+ALTER TEXT SEARCH CONFIGURATION moved ADD MAPPING FOR asciiword WITH simple;
+CREATE TABLE docs (id integer, txt text, v tsvector GENERATED ALWAYS AS (to_tsvector('moved', txt)) STORED);
+CREATE INDEX docs_i ON docs USING gin (to_tsvector('moved', txt));
+CREATE VIEW vw AS SELECT id, to_tsvector('moved', txt) AS q FROM docs;

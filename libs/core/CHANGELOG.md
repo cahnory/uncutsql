@@ -1,5 +1,29 @@
 # @uncutsql/core
 
+## 0.21.0
+
+### Minor Changes
+
+- 2dc007d: **Breaking:** `DatabaseSchema` gains the lists `privileges` (the access list of each object whose list is not the default) and `defaultPrivileges`, absent when empty, and `environment`, the cluster state of replay, which `diffDatabases`, procedures and canonical models never read. `DatabaseExternals` gains `roles`, `databases` and `tablespaces`, reported by `changedExternals`. `diffDatabases` compares both lists, pairing privileges across renames, and the migration procedures are `SetPrivileges` and `SetDefaultPrivileges`. `checkManagedScope` reports `UnmanagedClusterObject` for each change of a role, database, tablespace or server setting that the schema files make, with or without a list of managed schemas. `privilegesKey`, `privilegeObjects`, `defaultPrivilegesKey` and `declaresDefaultPrivileges` are exported.
+
+  Breaking: `DatabaseDiff["changes"]`, `MigrationProcedure` and `ExternalChange` (kinds `role`, `database`, `tablespace`) gain the variants above, and the decoder accepts the keys `privileges`, `defaultPrivileges`, `environment`, `roles`, `databases` and `tablespaces`. Breaking for exhaustive consumers.
+
+## 0.20.0
+
+### Minor Changes
+
+- cee34b4: **Breaking:** `DatabaseSchema` gains the lists `operators`, `operatorFamilies` (classes inside their family), `casts`, `conversions`, `languages`, `transforms`, `accessMethods`, `textSearch`, `foreignData`, `publications`, `subscriptions` and `securityLabels`, absent when empty. `validateDatabase` checks each for a repeated name or key (`DuplicateOperator`, `DuplicateOperatorFamily`, `DuplicateOperatorClass`, `DuplicateCast`, `DuplicateConversion`, `DuplicateLanguage`, `DuplicateTransform`, `DuplicateAccessMethod`, `DuplicateTextSearchConfiguration`, `DuplicateTextSearchDictionary`, `DuplicateTextSearchParser`, `DuplicateTextSearchTemplate`, `DuplicateForeignDataWrapper`, `DuplicateServer`, `DuplicateUserMapping`, `DuplicatePublication`, `DuplicateSubscription`), `diffDatabases` has a change for each, and security labels are paired across renames. `DatabaseExternals` gains `publications` and `foreignData` (foreign data wrappers and servers), and `DatabaseSchema` gains `publicationMembers`, the tables of managed schemas that an external publication holds; `changedExternals` reports the new externals, and `procedureMembers` is exported. `diffDatabases` has the changes `PublicationMemberAdded`, `PublicationMemberRemoved` and `PublicationMemberChanged`, and the migration procedures are `CreatePublicationMember`, `DropPublicationMember` and `AlterPublicationMember`. The migration procedures are `Create`, `Drop` and `Alter` of each kind (`CreateOperator`, `CreateCast`, `CreateLanguage`, `CreateForeignData`, `CreateTextSearchObject`, `CreatePublication`, `CreateSubscription`, and so on) and `SetSecurityLabel`. `CommentTarget` gains the kinds `language`, `transform`, `accessMethod`, `conversion`, `publication`, `subscription`, `operator`, `cast`, `operatorFamily`, `operatorClass`, `foreignDataWrapper`, `server`, `userMapping` and the text search kinds. `TypeChangeSupport` gains `holdsNoData`: a table that holds data and becomes one that holds none (a foreign table) is a removed and an added table in every reviewed diff, and its down migration is guarded.
+
+  Breaking: `DatabaseDiff["changes"]`, `MigrationProcedure`, `CommentTarget`, `MigrationDiagnosticCode` and `ExternalChange` (kinds `publication`, `foreignDataWrapper`, `server`) gain the variants above, and the decoder accepts the new keys. Breaking for exhaustive consumers.
+
+## 0.19.0
+
+### Minor Changes
+
+- 5311ad9: **Breaking:** `DatabaseSchema` gains the lists `eventTriggers`, `rules`, `policies` and `statistics`, with `validateDatabase` checks for a repeated name or key (`DuplicateEventTrigger`, `DuplicateRule`, `DuplicatePolicy`, `DuplicateStatistics`), `diffDatabases` changes for each, procedures (`CreateEventTrigger`, `DropEventTrigger`, `AlterEventTrigger`, `CreateRule`, `DropRule`, `ReplaceRule`, `CreatePolicy`, `DropPolicy`, `AlterPolicy`, `CreateStatistics`, `DropStatistics`, `AlterStatistics`) and the comment kinds `eventTrigger`, `rule`, `policy` and `statistics` of `CommentTarget`. `replayProbesAfter` replays a setup once through the optional `Dialect.replayAfter`, which gives the flows and failures of the combined replay.
+
+  Breaking: `DatabaseDiff["changes"]`, `MigrationProcedure` and `CommentTarget` gain the variants above, and the decoder accepts the four keys. Breaking for exhaustive consumers.
+
 ## 0.18.0
 
 ### Minor Changes

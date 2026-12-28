@@ -108,19 +108,29 @@ npx uncutsql apply app.sqlite
 
 UncutSQL is built for **SQLite** and **PostgreSQL 18**. They are where the development effort
 goes: the goal is full coverage of their schema SQL. SQLite's [syntax report](docs/syntax-coverage/sqlite.md)
-reads 100% of its catalog and replay models 92.3% of it (all but attached databases and virtual tables); the reports measure both what parses and what replay models. A few SQLite forms outside the catalog are not parsed yet. PostgreSQL's
-[syntax report](docs/syntax-coverage/postgresql.md) reads 57.7% of its catalog and replay models
-55.8% of it; its table, index, inheritance, partition, type, domain and collation forms and its expressions parse in full. A form not parsed yet is rejected with a file,
-line and column; a parsed form the model does not support yet is refused with its file and
-statement number. Neither is ever ignored.
+reads and models 100% of its catalog; the reports measure both what parses and what replay models. A few SQLite forms outside the catalog are not parsed yet.
+
+PostgreSQL 18 is fully supported: its [syntax report](docs/syntax-coverage/postgresql.md) parses
+100% of the catalog and replay models 99.8% of it. The two exceptions are `IMPORT FOREIGN SCHEMA`,
+refused on purpose, and `ALTER TABLE … DETACH PARTITION … FINALIZE`, which is modelled but whose
+probes cannot be set up. `DO`, `CALL` and statements on large objects are also read and refused on
+purpose. See the [known limits](libs/postgresql/README.md#known-limits).
+
+A form that does not parse is rejected with a file, line and column; a parsed form the model does
+not support is refused with its file and statement number. Neither is ever ignored. Roles,
+databases and tablespaces are checked in migrations, but `generate` does not manage them.
 
 |                                            | SQLite         | PostgreSQL 18 |
 | ------------------------------------------ | -------------- | ------------- |
 | Tables, indexes, views                     | ✓              | ✓             |
+| Virtual tables (FTS5, R\*Tree and others)  | ✓              |               |
+| Materialized views, sequences, routines    |                | ✓             |
 | Triggers                                   | ✓              | ✓             |
+| Rules, policies, extended statistics       |                | ✓             |
 | Schemas as namespaces                      | `main`, `temp` | ✓             |
 | Check, format, diff                        | ✓              | ✓             |
 | Generate, apply and roll back migrations   | ✓              | ✓             |
+| Statements after the transaction           |                | ✓             |
 | Data migrations (drafts, `finalize`)       | ✓              | ✓             |
 | Extract the schema of an existing database | ✓              | ✓             |
 | Adopt an existing database, compact        | ✓              | ✓             |

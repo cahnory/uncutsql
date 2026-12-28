@@ -1,0 +1,13 @@
+BEGIN;
+COMMENT ON FUNCTION public.int_plus(INTEGER, INTEGER) IS NULL;
+COMMENT ON AGGREGATE public.total(INTEGER) IS 'sums integers';
+COMMENT ON PROCEDURE public.clear_log() IS NULL;
+COMMENT ON COLLATION public.libc_c IS NULL;
+COMMENT ON DOMAIN public.positive IS 'strictly above zero';
+COMMENT ON CONSTRAINT above_zero ON DOMAIN public.positive IS NULL;
+COMMENT ON CONSTRAINT present ON DOMAIN public.positive IS 'never null';
+COMMENT ON RULE t_log ON public.t IS NULL;
+COMMENT ON POLICY own ON public.t IS 'positive rows';
+COMMENT ON STATISTICS public.st_ab IS NULL;
+COMMENT ON EVENT TRIGGER on_end IS 'audits ends';
+COMMIT;

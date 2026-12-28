@@ -1,7 +1,8 @@
-import type { CreateIndex } from "../codecs/create-index.ts";
+import type { CreateIndex, IndexMethod } from "../codecs/create-index.ts";
 import type { ExcludeTableConstraint } from "../codecs/create-table/types.ts";
 import { methodViolations } from "./indexes.ts";
 import type { ColumnTypes } from "./indexes.ts";
+import type { ClassScope } from "./operator-classes.ts";
 
 /*
  * `EXCLUDE` constraints (ADR 0056 Decision 3.3): the index of the constraint is checked as an
@@ -32,11 +33,13 @@ export const excludeAsIndex = (item: ExcludeTableConstraint): CreateIndex => ({
 export const excludeProblems = (
   item: ExcludeTableConstraint,
   columnTypes: ColumnTypes,
+  like?: IndexMethod,
+  declared?: ClassScope,
 ): readonly string[] => {
   const method = item.method ?? "btree";
   return [
-    ...methodViolations(excludeAsIndex(item), columnTypes),
-    ...(withoutExclusion.includes(method)
+    ...methodViolations(excludeAsIndex(item), columnTypes, like, declared),
+    ...(withoutExclusion.includes(like ?? method)
       ? [`access method "${method}" does not support exclusion constraints`]
       : []),
   ];

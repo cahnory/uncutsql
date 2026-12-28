@@ -181,6 +181,47 @@
       "required": ["identity", "name", "columns", "constraints", "options"],
       "additionalProperties": false
     },
+    "virtualTable": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "$ref": "#/definitions/identity"
+        },
+        "name": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "definition": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/value"
+          }
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "hidden": {
+                "const": true
+              }
+            },
+            "required": ["key", "name"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["identity", "name", "module", "definition"],
+      "additionalProperties": false
+    },
     "database": {
       "type": "object",
       "properties": {
@@ -206,6 +247,12 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/enum"
+          }
+        },
+        "virtualTables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/virtualTable"
           }
         }
       },
@@ -252,6 +299,15 @@
         "attribute": {
           "type": "string",
           "description": "The removed attribute of a kept composite type. Omitted when the type itself is removed."
+        },
+        "answers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["copy", "drop", "drop_if_empty", "migrate", "rebuild"]
+          },
+          "description": "Virtual tables only: the actions this question accepts besides rename, generated, do not edit."
         }
       },
       "required": ["id", "question", "candidates", "resolution"],
@@ -267,7 +323,8 @@
           "table": false,
           "column": false,
           "enum": false,
-          "value": false
+          "value": false,
+          "answers": false
         },
         "if": {
           "required": ["attribute"],
@@ -308,7 +365,8 @@
           "properties": {
             "table": false,
             "column": false,
-            "type": false
+            "type": false,
+            "answers": false
           },
           "if": {
             "required": ["value"],
@@ -343,24 +401,59 @@
             "type": false
           },
           "if": {
+            "required": ["answers"],
             "properties": {
-              "candidates": {
-                "type": "array",
-                "minItems": 1
-              }
+              "answers": {}
             }
           },
           "then": {
             "properties": {
-              "resolution": {
-                "$ref": "#/definitions/renameOrDropResolution"
+              "column": false
+            },
+            "if": {
+              "properties": {
+                "candidates": {
+                  "type": "array",
+                  "minItems": 1
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "resolution": {
+                  "$ref": "#/definitions/virtualTableRenameOrDropResolution"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "resolution": {
+                  "$ref": "#/definitions/virtualTableResolution"
+                }
               }
             }
           },
           "else": {
-            "properties": {
-              "resolution": {
-                "$ref": "#/definitions/dropResolution"
+            "if": {
+              "properties": {
+                "candidates": {
+                  "type": "array",
+                  "minItems": 1
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "resolution": {
+                  "$ref": "#/definitions/renameOrDropResolution"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "resolution": {
+                  "$ref": "#/definitions/dropResolution"
+                }
               }
             }
           }
@@ -503,6 +596,54 @@
       },
       "required": ["action"],
       "additionalProperties": false
+    },
+    "virtualTableResolution": {
+      "type": "object",
+      "description": "Choose one of the actions listed in answers. Pending requires an explicit decision before migration generation.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "drop_if_empty", "drop", "migrate", "copy", "rebuild"],
+          "description": "copy copies the rows into the recreated table. rebuild rebuilds the index from its external content source; only the actions listed in answers are accepted. drop allows data loss. drop_if_empty requires an empty table at apply time. migrate writes a draft in which you carry the data."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    "virtualTableRenameOrDropResolution": {
+      "type": "object",
+      "description": "Choose one of the actions listed in answers, or rename. Pending requires an explicit decision before migration generation. Rename targets must be listed in candidates.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["pending", "drop_if_empty", "drop", "migrate", "copy", "rebuild", "rename"],
+          "description": "copy copies the rows into the recreated table. rebuild rebuilds the index from its external content source; only the actions listed in answers are accepted. drop allows data loss. drop_if_empty requires an empty table at apply time. migrate writes a draft in which you carry the data. rename preserves data in the selected target."
+        },
+        "target": {
+          "type": "string",
+          "description": "An added virtual table name from candidates. Required only for rename."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "action": {
+            "const": "rename"
+          }
+        }
+      },
+      "then": {
+        "required": ["target"],
+        "properties": {
+          "target": {}
+        }
+      },
+      "else": {
+        "properties": {
+          "target": false
+        }
+      }
     },
     "view": {
       "type": "object",

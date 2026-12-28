@@ -857,6 +857,52 @@ export const mapEnumLiterals = (
               : definition,
           );
         });
+      case "policies":
+        return mapChildren(item, (value) => {
+          const policy = value as NonNullable<DatabaseSchema["policies"]>[number];
+          const table = tables.get(tableKey(policy.target));
+          const environment = over({
+            columns:
+              table === undefined ? undefined : tableColumns(table.columns ?? [], database.domains),
+            name: policy.target.name,
+            schema: policy.target.schema!,
+          });
+          const owner = {
+            identity: policy.target,
+            place: `policy ${policy.name} on ${policy.target.schema}.${policy.target.name}`,
+            source: policy,
+          };
+          return mapChildren(policy, (definition, field) =>
+            field === "definition"
+              ? mapChildren(definition, (part, name) =>
+                  name === "using" || name === "check" ? walked(part, owner, environment) : part,
+                )
+              : definition,
+          );
+        });
+      case "statistics":
+        return mapChildren(item, (value) => {
+          const statistics = value as NonNullable<DatabaseSchema["statistics"]>[number];
+          const table = tables.get(tableKey(statistics.target));
+          const environment = over({
+            columns:
+              table === undefined ? undefined : tableColumns(table.columns ?? [], database.domains),
+            name: statistics.target.name,
+            schema: statistics.target.schema!,
+          });
+          const owner = {
+            identity: statistics.target,
+            place: `statistics object ${statistics.identity.schema}.${statistics.name}`,
+            source: statistics,
+          };
+          return mapChildren(statistics, (definition, field) =>
+            field === "definition"
+              ? mapChildren(definition, (part, name) =>
+                  name === "expressions" ? walked(part, owner, environment) : part,
+                )
+              : definition,
+          );
+        });
       case "functions":
         return mapChildren(item, (value) => {
           const fn = value as NonNullable<DatabaseSchema["functions"]>[number];

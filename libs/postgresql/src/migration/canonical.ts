@@ -1,7 +1,13 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
+import {
+  functionKey,
+  publicationMemberKey,
+  schemaValueEqual,
+  triggerKey,
+  virtualTableObjects,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseCollation,
@@ -10,29 +16,57 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabasePrivileges,
+  DatabasePublication,
+  DatabasePublicationMember,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
-  DatabaseType,
   DatabaseView,
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
+import { sameAccess, sortAccessItems } from "../model/access-lists.ts";
+import { accessMethodStatements } from "../model/access-method-statements.ts";
+import { routineSyntax } from "../model/aggregates.ts";
 import { collationStatements, orderCollations } from "../model/collations.ts";
-import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
+import { collateKind, columnPropertyEntries, fdwOptionsKind } from "../model/constraints.ts";
+import { conversionStatements, orderConversions } from "../model/conversions.ts";
+import { castStatements, orderCasts } from "../model/declared-casts.ts";
+import { orderDefaultPrivileges } from "../model/default-privilege-entries.ts";
 import { defaultKey, domainChecks, domainStatements, orderDomains } from "../model/domains.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { createEnumStatements, orderEnums } from "../model/enums.ts";
+import { eventTriggerStatements } from "../model/event-triggers.ts";
 import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
-import { functionSyntax } from "../model/functions.ts";
-import { defaultNamespace } from "../model/identity.ts";
-import { attachedToOption, concurrentlyOption, includeOption } from "../model/indexes.ts";
+import { foreignDataStatements, orderForeignData } from "../model/foreign-data.ts";
+import { defaultNamespace, ownerOption } from "../model/identity.ts";
+import {
+  attachedToOption,
+  concurrentlyOption,
+  dependsOnOption,
+  includeOption,
+} from "../model/indexes.ts";
+import { languageStatements } from "../model/languages.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import { namespaceAccess } from "../model/object-access.ts";
+import { canonicalMembers } from "../model/operator-family-members.ts";
+import {
+  operatorFamilyStatements,
+  orderOperatorFamilies,
+} from "../model/operator-family-writing.ts";
+import { operatorStatements, orderOperators } from "../model/operators.ts";
+import { byPolicy, policyStatements } from "../model/policies.ts";
+import { orderPrivileges } from "../model/privilege-writing.ts";
+import { byPublication, publicationStatements } from "../model/publications.ts";
+import { transformText } from "../model/routine-transforms.ts";
+import { byRule, ruleStatements } from "../model/rules.ts";
 import {
   alterSequenceSyntax,
   integerOf as bigint,
@@ -40,8 +74,12 @@ import {
   integerLimits,
   sequenceSyntax,
 } from "../model/sequences.ts";
+import { byStatistics, statisticsStatements } from "../model/statistics.ts";
+import { bySubscription, subscriptionStatements } from "../model/subscriptions.ts";
 import { canonicalTableOptions, partitionByOption } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
+import { orderTextSearch, textSearchStatements } from "../model/text-search.ts";
+import { transformStatements } from "../model/transform-statements.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
@@ -50,7 +88,16 @@ import {
 } from "../model/trigger-states.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { createTypeStatements, orderTypes } from "../model/types.ts";
-import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
+import { viewIndexes } from "../model/view-indexes.ts";
+import {
+  columnDefaultsKey,
+  columnPropertiesOption,
+  isMaterialized,
+  materializedOption,
+  viewIndexesOption,
+  viewSyntax,
+} from "../model/views.ts";
+import { virtualTablesUnsupported } from "../model/virtual-tables.ts";
 import {
   checkName,
   excludeElements,
@@ -470,16 +517,75 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
     return Object.fromEntries(Object.entries(record).map(([field, item]) => [field, visit(item)]));
   };
   const definition = trigger.definition as Properties;
+  // The relation of `FROM` follows the renames of its table.
+  const constraint = definition["constraint"];
+  const from = isRecord(constraint) ? constraint["from"] : undefined;
+  const fromMoved = isRecord(from)
+    ? renames.tables?.get(resolvedTableKey(from as unknown as TableIdentity))
+    : undefined;
   return {
     ...trigger,
     definition: {
       ...definition,
+      ...(fromMoved === undefined
+        ? {}
+        : {
+            constraint: {
+              ...(constraint as { readonly [key: string]: SchemaValue }),
+              from: retarget(from as unknown as TableIdentity, fromMoved) as unknown as SchemaValue,
+            },
+          }),
       ...(definition["columns"] === undefined
         ? {}
         : { columns: renameColumns(definition["columns"], columns) }),
       ...(definition["when"] === undefined ? {} : { when: visit(definition["when"]) }),
     },
     target: moved === undefined ? trigger.target : retarget(trigger.target, moved),
+  };
+};
+
+/** A rule or policy with its target, and the schema of its identity, renamed with its relation. */
+const renameOnTable = <
+  T extends { readonly identity: TableIdentity; readonly target: TableIdentity },
+>(
+  item: T,
+  renames: Renames,
+): T => {
+  const moved = renames.tables?.get(resolvedTableKey(item.target));
+  return moved === undefined
+    ? item
+    : {
+        ...item,
+        identity: { ...item.identity, schema: moved.schema ?? defaultNamespace },
+        target: retarget(item.target, moved),
+      };
+};
+
+/**
+ * Statistics follow their table's renames as PostgreSQL makes them follow (ADR 0061 Decision
+ * 14.2): the target and the column names of the terms. Their own name and schema stay, also when
+ * the table moves schema.
+ */
+const renameStatistics = (item: DatabaseStatistics, renames: Renames): DatabaseStatistics => {
+  const key = resolvedTableKey(item.target);
+  const moved = renames.tables?.get(key);
+  const columns = renames.columns?.get(key) ?? noColumns;
+  if (moved === undefined && columns.size === 0) {
+    return item;
+  }
+  const definition = item.definition as { readonly [key: string]: SchemaValue };
+  return {
+    ...item,
+    definition: {
+      ...definition,
+      ...(definition["columns"] === undefined
+        ? {}
+        : { columns: renameColumns(definition["columns"], columns) }),
+      ...(definition["expressions"] === undefined
+        ? {}
+        : { expressions: renameExpression(definition["expressions"], item.target, renames) }),
+    },
+    target: moved === undefined ? item.target : retarget(item.target, moved),
   };
 };
 
@@ -490,8 +596,9 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
  * names are kept, so the physical set of the result holds the derived names after the renames.
  * Sequences take their new names, `nextval` defaults follow them, and sequence owners follow the
  * table and column renames, as are trigger targets, `UPDATE OF` columns and `OLD.`/`NEW.` column
- * references. Table and column renames leave view queries unchanged. Enum type and value renames
- * apply everywhere, view queries and function signatures included.
+ * references. Rule and policy targets follow table renames and schema moves. Table and column
+ * renames leave view queries unchanged. Enum type and value renames apply everywhere, view queries
+ * and function signatures included.
  */
 export const applyRenames = (database: DatabaseSchema, renames: Renames): DatabaseSchema => {
   const model = renameEnums(database, renames);
@@ -518,6 +625,15 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
   ...(model.triggers === undefined
     ? {}
     : { triggers: model.triggers.map((trigger) => renameTrigger(trigger, renames)) }),
+  ...(model.rules === undefined
+    ? {}
+    : { rules: model.rules.map((rule) => renameOnTable(rule, renames)) }),
+  ...(model.policies === undefined
+    ? {}
+    : { policies: model.policies.map((policy) => renameOnTable(policy, renames)) }),
+  ...(model.statistics === undefined
+    ? {}
+    : { statistics: model.statistics.map((item) => renameStatistics(item, renames)) }),
   ...(model.sequences === undefined
     ? {}
     : {
@@ -714,6 +830,22 @@ export const identitySequence = (
 const commentOf = ({ comment }: { readonly comment?: string }) =>
   comment === undefined ? {} : { comment };
 
+/** The `OPTIONS` of a foreign table column by name: PostgreSQL keeps written order, which is not state. */
+const sortedFdwOptions = (item: Constraint): Constraint => {
+  const options = item.properties["options"];
+  return item.kind === fdwOptionsKind && Array.isArray(options)
+    ? {
+        ...item,
+        properties: {
+          ...item.properties,
+          options: (options as readonly { readonly name: string }[]).toSorted((left, right) =>
+            compareCodePoints(left.name, right.name),
+          ),
+        },
+      }
+    : item;
+};
+
 const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>) => {
   const constraints = column.constraints ?? [];
   const find = (kind: string) => constraints.find((item) => item.kind === kind);
@@ -726,7 +858,7 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
     ...(collation === undefined || collation === "default"
       ? []
       : [{ kind: collateKind, properties: { collation } }]),
-    ...columnPropertyEntries(constraints),
+    ...columnPropertyEntries(constraints).map(sortedFdwOptions),
     ...(notNull
       ? [
           {
@@ -849,7 +981,50 @@ const canonicalTable = (
   };
 };
 
-// The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6).
+/**
+ * The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6). The
+ * view options stay as they are; a column default is reduced to its presence, as a table's is.
+ */
+const canonicalViewOptions = (view: DatabaseView): Pick<DatabaseView, "options"> => {
+  const { [columnDefaultsKey]: defaults, ...options } = isRecord(view.options) ? view.options : {};
+  const present = Object.fromEntries(
+    Object.keys(isRecord(defaults) ? defaults : {}).map((column) => [
+      column,
+      { kind: "Default", properties: {} },
+    ]),
+  );
+  const kept = {
+    ...options,
+    ...(Object.keys(present).length ? { [columnDefaultsKey]: present } : {}),
+  };
+  return Object.keys(kept).length ? { options: kept } : {};
+};
+
+/**
+ * The properties of a materialized view (Decision 5.1): the table properties, the owner
+ * included, and the column properties stay.
+ */
+const canonicalViewProperties = (view: DatabaseView): Readonly<Record<string, SchemaValue>> => {
+  const options = isRecord(view.options) ? view.options : {};
+  return {
+    ...canonicalTableOptions(options),
+    ...(options[columnPropertiesOption] === undefined
+      ? {}
+      : { [columnPropertiesOption]: options[columnPropertiesOption] }),
+    ...(options[dependsOnOption] === undefined
+      ? {}
+      : { [dependsOnOption]: options[dependsOnOption] }),
+  };
+};
+
+/** The indexes of a materialized view, as the indexes of a table are canonical (Decision 5.2). */
+const canonicalViewIndexes = (view: DatabaseView): Readonly<Record<string, SchemaValue>> => {
+  const indexes = viewIndexes(view)
+    .map(canonicalIndex)
+    .toSorted((left, right) => compareCodePoints(left.name, right.name));
+  return indexes.length === 0 ? {} : { [viewIndexesOption]: indexes as unknown as SchemaValue };
+};
+
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   ...commentOf(view),
   ...(view.columnComments === undefined || Object.keys(view.columnComments).length === 0
@@ -857,7 +1032,15 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
     : { columnComments: view.columnComments }),
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
-  ...(isMaterialized(view) ? { options: { [materializedOption]: true } } : {}),
+  ...(isMaterialized(view)
+    ? {
+        options: {
+          [materializedOption]: true,
+          ...canonicalViewProperties(view),
+          ...canonicalViewIndexes(view),
+        },
+      }
+    : canonicalViewOptions(view)),
   query: null,
 });
 
@@ -865,7 +1048,16 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  * A function with each argument default reduced to its presence (`default: true`): the catalog
  * deparses defaults in its own spelling (ADR 0023 Decision 6). The body is kept exactly.
  */
-const canonicalFunction = (fn: DatabaseFunction): DatabaseFunction => {
+const canonicalFunction = (routine: DatabaseFunction): DatabaseFunction => {
+  const { returnBodyType: _bodyType, ...withBodies } = routine.definition;
+  // A SQL-standard body is reduced to its presence, as a view query is: the catalog deparses it
+  // in its own spelling (ADR 0061 Decision 7.6).
+  const rest: DatabaseFunction["definition"] = {
+    ...withBodies,
+    ...(withBodies["returnBody"] === undefined ? {} : { returnBody: null }),
+    ...(withBodies["atomicBody"] === undefined ? {} : { atomicBody: null }),
+  };
+  const fn = { ...routine, definition: rest };
   const args = fn.definition["arguments"];
   return Array.isArray(args)
     ? {
@@ -903,23 +1095,36 @@ const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
 };
 
 /**
- * A domain without its owner, with its `DEFAULT` reduced to its presence and each `CHECK` to its
- * name and validity, sorted by name (PostgreSQL checks them in that order), as the catalog deparses
- * the expressions in its own spelling. A collation schema that an unqualified name finds anyway
- * (`pg_catalog`, `public`) is not written (ADR 0057 Decision 5.10).
+ * The definition of a sequence that a column owns without its owner role: PostgreSQL gives it its
+ * table's owner, which the table records (ADR 0074 planner decision J3).
  */
-/** `definition` without the owner of a type, which ownership leaves outside verification. */
-const withoutOwner = (definition: DatabaseType["definition"]): DatabaseType["definition"] => {
-  const { "postgresql:owner": _owner, ...rest } = definition;
+const ownedSequenceDefinition = (
+  definition: DatabaseSequence["definition"],
+): DatabaseSequence["definition"] => {
+  const { [ownerOption]: _owner, ...rest } = definition;
   return rest;
 };
 
+/** A schema, without the owner that a fresh `public` has, which reads as none. */
+const canonicalNamespace = (namespace: DatabaseNamespace): DatabaseNamespace => {
+  if (
+    namespace.name !== defaultNamespace ||
+    namespace.options[ownerOption] !== "pg_database_owner"
+  ) {
+    return namespace;
+  }
+  const { [ownerOption]: _owner, ...options } = namespace.options;
+  return { ...namespace, options };
+};
+
+/**
+ * A domain with its `DEFAULT` reduced to its presence and each `CHECK` to its name and validity,
+ * sorted by name (PostgreSQL checks them in that order), as the catalog deparses the expressions in
+ * its own spelling. A collation schema that an unqualified name finds anyway (`pg_catalog`,
+ * `public`) is not written (ADR 0057 Decision 5.10).
+ */
 const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
-  const {
-    "postgresql:collationSchema": collationSchema,
-    "postgresql:owner": _owner,
-    ...definition
-  } = domain.definition;
+  const { "postgresql:collationSchema": collationSchema, ...definition } = domain.definition;
   const checks = domainChecks(domain)
     .map(({ name, notValid }) => ({ name, ...(notValid === true ? { notValid } : {}) }))
     .toSorted((left, right) => compareCodePoints(left.name, right.name));
@@ -940,18 +1145,99 @@ const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
   };
 };
 
+/**
+ * A publication with each row filter reduced to its presence and each column list sorted: the
+ * catalog deparses the filters in its own spelling, as it does a check constraint, and keeps a
+ * column list as a set (ADR 0073 Decision 2.1).
+ */
+const canonicalPublication = (item: DatabasePublication): DatabasePublication => {
+  const { definition } = item;
+  const tables = definition["postgresql:tables"];
+  return {
+    ...item,
+    definition: {
+      ...definition,
+      ...(Array.isArray(tables)
+        ? {
+            "postgresql:tables": tables.map((member) => {
+              const { columns, where, ...rest } = member as Record<string, SchemaValue>;
+              return {
+                ...rest,
+                ...(Array.isArray(columns)
+                  ? { columns: (columns as readonly string[]).toSorted(compareCodePoints) }
+                  : {}),
+                ...(where === undefined ? {} : { where: true }),
+              };
+            }),
+          }
+        : {}),
+    },
+  };
+};
+
+/** A member of an external publication, normalized as a managed member is. */
+const canonicalMember = (item: DatabasePublicationMember): DatabasePublicationMember => {
+  const { "postgresql:columns": columns, "postgresql:where": where } = item.definition;
+  return {
+    ...item,
+    definition: {
+      ...(Array.isArray(columns)
+        ? { "postgresql:columns": (columns as readonly string[]).toSorted(compareCodePoints) }
+        : {}),
+      ...(where === undefined ? {} : { "postgresql:where": true }),
+    },
+  };
+};
+
+/**
+ * Statistics with each expression reduced to its presence (`null`): the catalog deparses them in
+ * its own spelling, as it does a check constraint (ADR 0061 Decision 14.2).
+ */
+const canonicalStatistics = (item: DatabaseStatistics): DatabaseStatistics => {
+  const { expressions, ...definition } = item.definition;
+  return {
+    ...item,
+    definition: {
+      ...definition,
+      ...(Array.isArray(expressions) ? { expressions: expressions.map(() => null) } : {}),
+    },
+  };
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/**
+ * The access lists in the order of the model. An item of `public` whose grantee is the migration
+ * role is not state (ADR 0074 Decision 11.3, planner decision J5): it is left out, and the entry
+ * too when the rest is the default.
+ */
+const canonicalPrivileges = (model: DatabaseSchema): readonly DatabasePrivileges[] => {
+  const publicSchema = model.namespaces?.find((item) => item.name === defaultNamespace);
+  return orderPrivileges(
+    (model.privileges ?? []).flatMap(({ items, target }) => {
+      if (target.kind !== "namespace" || target.identity.name !== defaultNamespace) {
+        return [{ items: sortAccessItems(items), target }];
+      }
+      const rest = sortAccessItems(items.filter(({ grantee }) => grantee !== "CURRENT_USER"));
+      return sameAccess(rest, namespaceAccess(defaultNamespace, publicSchema).fallback)
+        ? []
+        : [{ items: rest, target }];
+    }),
+  );
+};
 
 /**
  * The canonical form of a PostgreSQL model, which keeps only the facts the catalog states
  * unambiguously, for comparison with a live database (ADR 0004 Decision 5):
  *
+ * - every object with the owner role it records (ADR 0074 Decision 11.3), a sequence that a column
+ *   owns excepted, and `public` without `pg_database_owner`;
  * - namespaces as declared, sorted by name;
  * - enums sorted by key, with their labels exactly, in order (ADR 0028);
- * - sequences sorted by identity, with their definition and owner (ADR 0022 Decision 5);
- * - collations sorted by identity, reduced to identity, name and comment, with an empty definition,
- *   and domains sorted by identity without their owner, with `default` reduced to `true` and each
- *   check to its name and validity (ADR 0057 Decision 5.10); both lists are omitted when empty;
+ * - sequences sorted by identity, with their definition and column owner (ADR 0022 Decision 5);
+ * - collations sorted by identity, reduced to identity, name, comment and owner role, and domains
+ *   sorted by identity, with `default` reduced to `true` and each check to its name and validity
+ *   (ADR 0057 Decision 5.10); both lists are omitted when empty;
  * - tables sorted by identity, with columns in order and their data types;
  * - per column, in this order: `Collate` (unless `default`), `NotNull` (explicit or implied by a
  *   primary key or identity), `Default` (presence only), `Identity` (generation and options,
@@ -964,12 +1250,18 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept, without
  *   the `postgresql:concurrently` opt-in (ADR 0030 Decision 1);
  * - views reduced to their identity and name, with `query: null`, and the
- *   `postgresql:materialized` option of a materialized view kept;
- * - functions sorted by key, with each argument default reduced to `default: true` and the body
- *   kept exactly (ADR 0023 Decision 6);
+ *   `postgresql:materialized` option of a materialized view kept; a plain view keeps its check
+ *   option, `security_barrier` and `security_invoker`, and its column defaults reduced to presence;
+ * - functions sorted by key, with each argument default reduced to `default: true`, a string body
+ *   kept exactly (ADR 0023 Decision 6) and a SQL-standard body reduced to `returnBody: null` or
+ *   `atomicBody: null` (without `returnBodyType`);
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
+ * - event triggers sorted by name (ADR 0061 Decision 10.3);
+ * - rules sorted by target and name, as given (ADR 0061 Decision 11);
+ * - policies sorted by table and name, as given (ADR 0061 Decision 12);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
  * - comments as they are, on whatever of the above carries them (ADR 0029);
+ * - security labels as they are, sorted by target and provider (ADR 0073 Decision 13);
  * - no externals, extensions included: external tables resolve implicit referenced columns, then
  *   all are dropped (ADR 0024 Decision 3, ADR 0026 Decision 2).
  *
@@ -983,6 +1275,10 @@ export const canonicalDatabaseSchema = (
   Effect.gen(function* () {
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
+    }
+    const virtualTables = virtualTableObjects(model);
+    if (virtualTables.length) {
+      return yield* refuse(virtualTablesUnsupported(virtualTables));
     }
     if (!Array.isArray(model.tables)) {
       return yield* refuse("Database model contains malformed tables");
@@ -1007,13 +1303,13 @@ export const canonicalDatabaseSchema = (
     yield* domainStatements(model, declared);
     const collations = orderCollations(model.collations ?? []).map((item): DatabaseCollation => ({
       ...commentOf(item),
-      definition: {},
+      definition: pick(item.definition, ["owner"]),
       identity: { name: item.name, schema: item.identity.schema! },
       name: item.name,
     }));
     const domains = orderDomains(model.domains ?? []).map(canonicalDomain);
     const types = orderTypes(model.types ?? []).map((item) => ({
-      definition: withoutOwner(item.definition),
+      definition: item.definition,
       identity: { name: item.name, schema: item.identity.schema! },
       kind: item.kind,
       name: item.name,
@@ -1022,6 +1318,9 @@ export const canonicalDatabaseSchema = (
     const enums = orderEnums(model.enums ?? []).map((item) => ({
       identity: { name: item.name, schema: item.identity.schema! },
       name: item.name,
+      ...(item.options?.[ownerOption] === undefined
+        ? {}
+        : { options: { [ownerOption]: item.options[ownerOption] } }),
       values: [...item.values],
       ...commentOf(item),
     }));
@@ -1040,16 +1339,19 @@ export const canonicalDatabaseSchema = (
     const views = (model.views ?? [])
       .map(canonicalView)
       .toSorted((left, right) => byIdentity(left.identity, right.identity));
-    const namespaces: DatabaseNamespace[] = model.namespaces.toSorted((left, right) =>
-      compareCodePoints(left.name, right.name),
-    );
+    const namespaces = model.namespaces
+      .map(canonicalNamespace)
+      .toSorted((left, right) => compareCodePoints(left.name, right.name));
     const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
       Effect.gen(function* () {
         yield* sequenceSyntax(sequence, declared, true);
         const owner = yield* alterSequenceSyntax(sequence);
         return {
           ...commentOf(sequence),
-          definition: sequence.definition,
+          definition:
+            owner === undefined
+              ? sequence.definition
+              : ownedSequenceDefinition(sequence.definition),
           identity: { name: sequence.name, schema: sequence.identity.schema! },
           name: sequence.name,
           ...(owner === undefined
@@ -1066,7 +1368,7 @@ export const canonicalDatabaseSchema = (
     if (model.functions !== undefined && !Array.isArray(model.functions)) {
       return yield* refuse("Database model contains malformed functions");
     }
-    yield* Effect.forEach(model.functions ?? [], (fn) => functionSyntax(fn, declared));
+    yield* Effect.forEach(model.functions ?? [], (fn) => routineSyntax(fn, declared));
     const functions = (model.functions ?? [])
       .map(canonicalFunction)
       .toSorted((left, right) => compareCodePoints(functionKey(left), functionKey(right)));
@@ -1075,7 +1377,120 @@ export const canonicalDatabaseSchema = (
     const triggers = (model.triggers ?? [])
       .map(canonicalTrigger)
       .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
+    if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
+      return yield* refuse("Database model contains malformed event triggers");
+    }
+    // Checks the shape of every event trigger before it is read.
+    const written = eventTriggerStatements(model.eventTriggers ?? []);
+    if ("error" in written) {
+      return yield* refuse(written.error);
+    }
+    const eventTriggers = [...(model.eventTriggers ?? [])].toSorted((left, right) =>
+      compareCodePoints(left.name, right.name),
+    );
+    if (model.publications !== undefined && !Array.isArray(model.publications)) {
+      return yield* refuse("Database model contains malformed publications");
+    }
+    // Checks the shape of every publication before it is read.
+    const publicationWritten = publicationStatements(model.publications ?? []);
+    if ("error" in publicationWritten) {
+      return yield* refuse(publicationWritten.error);
+    }
+    const publications = (model.publications ?? [])
+      .map(canonicalPublication)
+      .toSorted(byPublication);
+    const publicationMembers = (model.publicationMembers ?? [])
+      .map(canonicalMember)
+      .toSorted((left, right) =>
+        compareCodePoints(publicationMemberKey(left), publicationMemberKey(right)),
+      );
+    if (model.subscriptions !== undefined && !Array.isArray(model.subscriptions)) {
+      return yield* refuse("Database model contains malformed subscriptions");
+    }
+    const subscriptionWritten = subscriptionStatements(model.subscriptions ?? []);
+    if ("error" in subscriptionWritten) {
+      return yield* refuse(subscriptionWritten.error);
+    }
+    const subscriptions = [...(model.subscriptions ?? [])].toSorted(bySubscription);
+    // Checks the shape of every language before it is read.
+    const languageWritten = languageStatements(model.languages ?? []);
+    if ("error" in languageWritten) {
+      return yield* refuse(languageWritten.error);
+    }
+    const languages = [...(model.languages ?? [])].toSorted((left, right) =>
+      compareCodePoints(left.name, right.name),
+    );
+    // Checks the shape of every access method before it is read.
+    const accessMethodWritten = accessMethodStatements(model.accessMethods ?? []);
+    if ("error" in accessMethodWritten) {
+      return yield* refuse(accessMethodWritten.error);
+    }
+    const accessMethods = [...(model.accessMethods ?? [])].toSorted((left, right) =>
+      compareCodePoints(left.name, right.name),
+    );
+    // Checks the shape of every conversion before it is read.
+    const conversionWritten = conversionStatements(model.conversions ?? []);
+    if ("error" in conversionWritten) {
+      return yield* refuse(conversionWritten.error);
+    }
+    const conversions = orderConversions(model.conversions ?? []);
+    // Checks the shape of every text search object before it is read.
+    const textSearchWritten = textSearchStatements(model.textSearch ?? []);
+    if ("error" in textSearchWritten) {
+      return yield* refuse(textSearchWritten.error);
+    }
+    const textSearch = orderTextSearch(model.textSearch ?? []);
+    // Checks the shape of every wrapper and server before it is read.
+    const foreignDataWritten = foreignDataStatements(model.foreignData ?? [], new Set());
+    if ("error" in foreignDataWritten) {
+      return yield* refuse(foreignDataWritten.error);
+    }
+    const foreignData = orderForeignData(model.foreignData ?? []);
+    // Checks the shape of every operator before it is read.
+    const operatorWritten = operatorStatements(model.operators ?? []);
+    if ("error" in operatorWritten) {
+      return yield* refuse(operatorWritten.error);
+    }
+    const operators = orderOperators(model.operators ?? []);
+    // Checks the shape of every family and class before it is read.
+    const methodsByName = new Map((model.accessMethods ?? []).map((item) => [item.name, item]));
+    const familyWritten = operatorFamilyStatements(model.operatorFamilies ?? [], methodsByName);
+    if ("error" in familyWritten) {
+      return yield* refuse(familyWritten.error);
+    }
+    // The members a class does not own are the family's, as the engine's catalog has them.
+    const operatorFamilies = canonicalMembers(
+      orderOperatorFamilies(model.operatorFamilies ?? []),
+      methodsByName,
+    );
+    // Checks the shape of every cast before it is read.
+    const castWritten = castStatements(model.casts ?? []);
+    if ("error" in castWritten) {
+      return yield* refuse(castWritten.error);
+    }
+    const casts = orderCasts(model.casts ?? []);
+    // Checks the shape of every transform before it is read.
+    const transformWritten = transformStatements(model.transforms ?? []);
+    if ("error" in transformWritten) {
+      return yield* refuse(transformWritten.error);
+    }
+    const transforms = [...(model.transforms ?? [])].toSorted((left, right) =>
+      compareCodePoints(transformText(left), transformText(right)),
+    );
+    // Checks the shape of every rule before it is read.
+    yield* ruleStatements(model);
+    const rules = [...(model.rules ?? [])].toSorted(byRule);
+    // Checks the shape of every policy before it is read.
+    yield* policyStatements(model);
+    const policies = [...(model.policies ?? [])].toSorted(byPolicy);
+    // Checks the shape of every statistics object before it is read.
+    yield* statisticsStatements(model);
+    const statistics = (model.statistics ?? []).map(canonicalStatistics).toSorted(byStatistics);
     const extensions = orderExtensions(model.extensions ?? []);
+    const privileges = canonicalPrivileges(model);
+    const defaultPrivileges = orderDefaultPrivileges(model.defaultPrivileges ?? []).map(
+      (entry) => ({ ...entry, items: sortAccessItems(entry.items) }),
+    );
     return {
       namespaces,
       ...(extensions.length ? { extensions } : {}),
@@ -1088,5 +1503,24 @@ export const canonicalDatabaseSchema = (
       tables: canonicalTables,
       ...(views.length ? { views } : {}),
       ...(triggers.length ? { triggers } : {}),
+      ...(eventTriggers.length ? { eventTriggers } : {}),
+      ...(publications.length ? { publications } : {}),
+      ...(publicationMembers.length ? { publicationMembers } : {}),
+      ...(subscriptions.length ? { subscriptions } : {}),
+      ...(languages.length ? { languages } : {}),
+      ...(accessMethods.length ? { accessMethods } : {}),
+      ...(conversions.length ? { conversions } : {}),
+      ...(textSearch.length ? { textSearch } : {}),
+      ...(foreignData.length ? { foreignData } : {}),
+      ...(operators.length ? { operators } : {}),
+      ...(operatorFamilies.length ? { operatorFamilies } : {}),
+      ...(casts.length ? { casts } : {}),
+      ...(transforms.length ? { transforms } : {}),
+      ...(rules.length ? { rules } : {}),
+      ...(policies.length ? { policies } : {}),
+      ...(statistics.length ? { statistics } : {}),
+      ...(model.securityLabels?.length ? { securityLabels: model.securityLabels } : {}),
+      ...(privileges.length ? { privileges } : {}),
+      ...(defaultPrivileges.length ? { defaultPrivileges } : {}),
     };
   });

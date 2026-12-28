@@ -135,14 +135,18 @@ const write = <S extends Schema.Constraint>(omission: S) =>
     Schema.Struct({ allowed: Schema.Literal(true), omission, value }),
   ]);
 const comment = Schema.optionalKey(Schema.NonEmptyString);
-const column = Schema.Struct({
-  comment,
+const hiddenColumnFields = {
   database: Schema.Struct({ declared: fact(Schema.NullOr(domain)) }),
   identity: Schema.Struct({ key: Schema.String, table: relationIdentitySchema }),
-  insert: write(Schema.Literals(["allowed", "required"])),
   notes: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
   propertyName: Schema.String,
   select: value,
+};
+const hiddenColumn = Schema.Struct({ ...hiddenColumnFields, select: Schema.optionalKey(value) });
+const column = Schema.Struct({
+  ...hiddenColumnFields,
+  comment,
+  insert: write(Schema.Literals(["allowed", "required"])),
   update: write(Schema.Literal("allowed")),
 });
 const relation = Schema.Union([
@@ -159,6 +163,7 @@ const relation = Schema.Union([
         }),
       }),
     ),
+    hiddenColumns: Schema.optionalKey(Schema.Array(hiddenColumn)),
     identity: relationIdentitySchema,
     keys: Schema.Array(
       Schema.Struct({
@@ -166,14 +171,14 @@ const relation = Schema.Union([
         kind: Schema.Literals(["primary", "unique"]),
       }),
     ),
-    kind: Schema.Literal("table"),
+    kind: Schema.Literals(["table", "virtualTable"]),
     propertyName: Schema.String,
     status: Schema.Literal("mapped"),
   }),
   Schema.Struct({
     columnNames: Schema.optionalKey(Schema.Array(Schema.String)),
     identity: relationIdentitySchema,
-    kind: Schema.Literals(["table", "view"]),
+    kind: Schema.Literals(["table", "view", "virtualTable"]),
     name: Schema.String,
     status: Schema.Literals(["unresolved", "unsupported"]),
   }),
@@ -204,6 +209,7 @@ const namedLimitsIssue = ({
     if (relation.status !== "mapped") {
       continue;
     }
+    relation.hiddenColumns?.forEach(({ select }) => select && visit(select));
     for (const { insert, select, update } of relation.columns) {
       visit(select);
       for (const write of [insert, update]) {

@@ -12,6 +12,7 @@ import { namedConstraints } from "../migration/names.ts";
 import {
   collateKind,
   compressionKind,
+  fdwOptionsKind,
   inheritedKind,
   isLeadingKind,
   storageKind,
@@ -130,6 +131,7 @@ const leadingOrder = [
   compressionKind,
   "Statistics",
   "Options",
+  fdwOptionsKind,
   inheritedKind,
 ];
 
@@ -832,6 +834,8 @@ const inheritedCopy = (
     (item) =>
       item.kind !== "Statistics" &&
       item.kind !== "Options" &&
+      // PostgreSQL 18.7 copies no column `OPTIONS` to a child (`attfdwoptions`, checked natively).
+      item.kind !== fdwOptionsKind &&
       item.kind !== inheritedKind &&
       item.kind !== "NotNull" &&
       item.kind !== "Identity" &&

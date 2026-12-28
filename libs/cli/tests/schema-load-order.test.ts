@@ -98,6 +98,16 @@ const misnamed: ReadonlyArray<{
 }> = [
   {
     files: {
+      "a_child.uncut.sql":
+        "SET search_path TO app, public;\nCREATE TABLE a_child (extra integer) INHERITS (z_parent);",
+      "z_parent.uncut.sql":
+        "CREATE SCHEMA app;\nSET search_path TO app;\nCREATE TABLE z_parent (id integer);",
+    },
+    name: "INHERITS under SET search_path",
+    one: "CREATE SCHEMA app;\nCREATE TABLE app.z_parent (id integer);\nCREATE TABLE app.a_child (extra integer) INHERITS (app.z_parent);",
+  },
+  {
+    files: {
       "a_child.uncut.sql": "CREATE TABLE a_child (extra integer) INHERITS (z_parent);",
       "z_parent.uncut.sql": "CREATE TABLE z_parent (id integer);",
     },
@@ -185,7 +195,7 @@ for (const { files, name, one } of misnamed) {
 test("check reports a failing statement of a moved file with its path and statement number", (t) => {
   const p = project(t, postgresql, {
     "a_child.uncut.sql":
-      "CREATE TABLE a_child (id integer) INHERITS (z_parent);\nCREATE TABLE a_other (id integer);\nSELECT set_config('search_path', 'x', false);",
+      "CREATE TABLE a_child (id integer) INHERITS (z_parent);\nCREATE TABLE a_other (id integer);\nSELECT set_config('standard_conforming_strings', 'off', false);",
     "z_parent.uncut.sql": "CREATE TABLE z_parent (id integer);",
   });
   const result = p.run("check");

@@ -241,7 +241,7 @@ test("the copy lowers to a structure flow without steps", () => {
 test("the copy comes before COMMIT", () => {
   assert.deepEqual(
     codes("CREATE SEQUENCE a;", "BEGIN; COMMIT; SELECT setval('a', last_value, is_called) FROM a;"),
-    ["DataStatementAfterCommit"],
+    ["StatementAfterCommit"],
   );
 });
 

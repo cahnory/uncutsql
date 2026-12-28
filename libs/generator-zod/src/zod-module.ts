@@ -13,6 +13,7 @@ import {
   diagnosticError,
   fitsDecimalCall,
   fitsDecimalDeclaration,
+  isReadOnlyRelation,
   literalExpression,
   namedImport,
   objectLiteral,
@@ -258,18 +259,19 @@ export const renderZodModule = (
           const select = yield* schemaOf("object", (column, subjects) =>
             render(column.select, subjects),
           );
-          const insert = yield* write("insert");
-          const update = yield* write("update");
+          // A read-only relation has no operation to validate besides its reads.
+          const writes = isReadOnlyRelation(table)
+            ? []
+            : [
+                factory.createPropertyAssignment("insert", yield* write("insert")),
+                factory.createPropertyAssignment("update", yield* write("update")),
+              ];
           return [
             addJsDocComment(
               constStatement(
                 alias,
                 asConst(
-                  objectLiteral([
-                    factory.createPropertyAssignment("select", select),
-                    factory.createPropertyAssignment("insert", insert),
-                    factory.createPropertyAssignment("update", update),
-                  ]),
+                  objectLiteral([factory.createPropertyAssignment("select", select), ...writes]),
                 ),
                 exported,
               ),

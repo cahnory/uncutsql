@@ -40,11 +40,26 @@ const fails = (sql: string, code: string, message: RegExp) => {
 test("the schema, extension and comment removal forms round-trip", () => {
   const source = [
     "DROP SCHEMA app",
+    "DROP SCHEMA IF EXISTS a, b CASCADE",
     'DROP SCHEMA "Audit Log"',
     "ALTER EXTENSION citext UPDATE TO '1.8'",
+    "ALTER EXTENSION citext UPDATE",
+    'ALTER EXTENSION "uuid-ossp" SET SCHEMA tools',
+    "DROP EXTENSION IF EXISTS citext, hstore CASCADE",
     'ALTER EXTENSION "uuid-ossp" UPDATE TO v2',
     "DROP EXTENSION citext",
     'DROP EXTENSION "uuid-ossp"',
+    "ALTER EXTENSION e ADD TABLE s.t",
+    "ALTER EXTENSION e DROP SCHEMA s",
+    "ALTER EXTENSION e ADD FUNCTION f(INTEGER, VARIADIC TEXT[])",
+    "ALTER EXTENSION e ADD AGGREGATE s.a(*)",
+    "ALTER EXTENSION e ADD AGGREGATE s.a(DOUBLE PRECISION ORDER BY INTEGER)",
+    "ALTER EXTENSION e ADD CAST (INTEGER AS TEXT)",
+    "ALTER EXTENSION e DROP OPERATOR s.=== (NONE, INTEGER)",
+    "ALTER EXTENSION e ADD OPERATOR FAMILY s.f USING btree",
+    "ALTER EXTENSION e ADD PROCEDURAL LANGUAGE l",
+    "ALTER EXTENSION e ADD TRANSFORM FOR INTEGER LANGUAGE plpgsql",
+    "ALTER EXTENSION e ADD TEXT SEARCH PARSER s.p",
     "COMMENT ON TABLE app.t IS NULL",
     "COMMENT ON FUNCTION f(INTEGER) IS NULL",
     "COMMENT ON CONSTRAINT k ON t IS NULL",
@@ -59,13 +74,11 @@ test("the schema, extension and comment removal forms round-trip", () => {
 
 test("other forms are rejected by name", () => {
   for (const [sql, message] of [
-    ["DROP SCHEMA IF EXISTS s", /DROP SCHEMA IF EXISTS is not supported yet/],
-    ["DROP SCHEMA s CASCADE", /DROP SCHEMA … CASCADE is not supported yet/],
-    ["DROP SCHEMA a, b", /DROP SCHEMA of several objects is not supported yet/],
-    ["DROP EXTENSION IF EXISTS e", /DROP EXTENSION IF EXISTS is not supported yet/],
-    ["DROP EXTENSION e RESTRICT", /DROP EXTENSION … RESTRICT is not supported yet/],
-    ["ALTER EXTENSION e UPDATE", /UPDATE without TO is not supported yet/],
-    ["ALTER EXTENSION e SET SCHEMA s", /actions other than UPDATE TO are not supported yet/],
+    ["ALTER EXTENSION e ADD INDEX i", /an object kind that ALTER EXTENSION adds or drops/],
+    ["ALTER EXTENSION e ADD AGGREGATE a", /./],
+    ["ALTER EXTENSION e UPDATE TO", /./],
+    ["DROP EXTENSION", /./],
+    ["DROP EXTENSION e,", /./],
     ["COMMENT ON TABLE t IS ''", /write IS NULL to remove a comment/],
   ] as const) {
     const result = Effect.runSync(Effect.result(dialect.parse(sql)));
@@ -89,7 +102,6 @@ test("DROP SCHEMA failures", () => {
     "UndeclaredNamespace",
     /schema auth is not declared/,
   );
-  fails("DROP SCHEMA public", "IncompatibleChange", /exists in every database/);
   for (const [content, what] of [
     ["CREATE TABLE s.t (a int)", /table s\.t depends on schema s/],
     ["CREATE VIEW s.v AS SELECT 1 AS a", /view s\.v depends/],
@@ -228,4 +240,161 @@ test("COMMENT ON … IS NULL removes the comment", () => {
 test("COMMENT ON … IS NULL failures", () => {
   fails("COMMENT ON TABLE t IS NULL", "UndeclaredTable", /^COMMENT ON TABLE public\.t: /);
   fails("COMMENT ON INDEX i IS NULL", "UndeclaredCommentTarget", /public\.i/);
+});
+
+/** The model without the default `plpgsql`, which these tests leave alone. */
+const state = (sql: string): DatabaseSchema => {
+  const { extensions, ...rest } = model(sql);
+  const others = extensions?.filter((item) => item.name !== "plpgsql") ?? [];
+  return others.length === 0 ? rest : { ...rest, extensions: others };
+};
+
+test("ALTER EXTENSION … UPDATE without TO pins the catalog's default version", () => {
+  assert.deepEqual(
+    state("CREATE EXTENSION citext VERSION '1.5'; ALTER EXTENSION citext UPDATE").extensions,
+    [{ name: "citext", schema: "public", version: "1.8" }],
+  );
+  assert.deepEqual(state("CREATE EXTENSION pgcrypto; ALTER EXTENSION pgcrypto UPDATE").extensions, [
+    { name: "pgcrypto", schema: "public", version: "1.4" },
+  ]);
+});
+
+test("ALTER EXTENSION … UPDATE without TO unpins an extension the catalog does not list", () => {
+  assert.deepEqual(
+    state("CREATE EXTENSION postgis VERSION '3.4'; ALTER EXTENSION postgis UPDATE").extensions,
+    [{ name: "postgis", schema: "public" }],
+  );
+  fails("ALTER EXTENSION citext UPDATE", "UndeclaredExtension", /^ALTER EXTENSION citext: /);
+});
+
+test("ALTER EXTENSION … SET SCHEMA moves the extension and what the model names through it", () => {
+  const moved = state(`CREATE SCHEMA a; CREATE SCHEMA b;
+    CREATE EXTENSION citext SCHEMA a;
+    CREATE TABLE t (c a.citext);
+    CREATE FUNCTION f(x a.citext) RETURNS a.citext LANGUAGE sql AS 'select x';
+    ALTER EXTENSION citext SET SCHEMA b`);
+  assert.deepEqual(moved.extensions, [{ name: "citext", schema: "b" }]);
+  const same = state(`CREATE SCHEMA a; CREATE SCHEMA b;
+    CREATE EXTENSION citext SCHEMA b;
+    CREATE TABLE t (c b.citext);
+    CREATE FUNCTION f(x b.citext) RETURNS b.citext LANGUAGE sql AS 'select x'`);
+  equal(
+    `CREATE SCHEMA a; CREATE SCHEMA b;
+    CREATE EXTENSION citext SCHEMA a;
+    CREATE TABLE t (c a.citext);
+    CREATE FUNCTION f(x a.citext) RETURNS a.citext LANGUAGE sql AS 'select x';
+    ALTER EXTENSION citext SET SCHEMA b`,
+    `CREATE SCHEMA a; CREATE SCHEMA b;
+    CREATE EXTENSION citext SCHEMA b;
+    CREATE TABLE t (c b.citext);
+    CREATE FUNCTION f(x b.citext) RETURNS b.citext LANGUAGE sql AS 'select x'`,
+  );
+  void same;
+});
+
+test("ALTER EXTENSION … SET SCHEMA failures", () => {
+  fails(
+    "CREATE EXTENSION citext; ALTER EXTENSION citext SET SCHEMA nowhere",
+    "UndeclaredNamespace",
+    /schema "nowhere" does not exist/,
+  );
+  fails(
+    "ALTER EXTENSION citext SET SCHEMA public",
+    "UndeclaredExtension",
+    /^ALTER EXTENSION citext: /,
+  );
+  // Setting the schema it is in is no change.
+  assert.deepEqual(
+    state("CREATE EXTENSION citext; ALTER EXTENSION citext SET SCHEMA public").extensions,
+    [{ name: "citext", schema: "public" }],
+  );
+});
+
+test("ALTER EXTENSION … SET SCHEMA of an extension the catalog does not list moves it alone", () => {
+  assert.deepEqual(
+    state("CREATE SCHEMA s; CREATE EXTENSION postgis; ALTER EXTENSION postgis SET SCHEMA s")
+      .extensions,
+    [{ name: "postgis", schema: "s" }],
+  );
+});
+
+test("DROP EXTENSION takes lists, IF EXISTS and RESTRICT", () => {
+  const two = "CREATE EXTENSION citext; CREATE EXTENSION hstore";
+  assert.equal(state(`${two}; DROP EXTENSION citext, hstore`).extensions, undefined);
+  assert.equal(state(`${two}; DROP EXTENSION citext, hstore RESTRICT`).extensions, undefined);
+  assert.deepEqual(state(`${two}; DROP EXTENSION IF EXISTS citext, nothing`).extensions, [
+    { name: "hstore", schema: "public" },
+  ]);
+  // All or none: the failing name leaves the others declared.
+  fails(
+    `${two}; DROP EXTENSION citext, nothing`,
+    "UndeclaredExtension",
+    /^DROP EXTENSION citext, nothing: /,
+  );
+  fails(
+    `${two}; CREATE TABLE t (a citext); DROP EXTENSION hstore, citext`,
+    "DependentObject",
+    /column a of table public\.t/,
+  );
+});
+
+test("DROP EXTENSION … CASCADE drops the objects that use the extension", () => {
+  const dropped = state(`CREATE EXTENSION citext;
+    CREATE TABLE t (id int, a citext, b text);
+    CREATE VIEW v AS SELECT id, a FROM t;
+    CREATE FUNCTION f(x citext) RETURNS int LANGUAGE sql AS 'select 1';
+    DROP EXTENSION citext CASCADE`);
+  equal(
+    `CREATE EXTENSION citext;
+    CREATE TABLE t (id int, a citext, b text);
+    CREATE VIEW v AS SELECT id, a FROM t;
+    CREATE FUNCTION f(x citext) RETURNS int LANGUAGE sql AS 'select 1';
+    DROP EXTENSION citext CASCADE`,
+    "CREATE TABLE t (id int, b text)",
+  );
+  assert.equal(dropped.extensions, undefined);
+  fails(
+    "CREATE EXTENSION citext; CREATE TABLE t (a citext); DROP EXTENSION citext",
+    "DependentObject",
+    /column a of table public\.t depends on extension citext/,
+  );
+  fails(
+    "CREATE EXTENSION citext; DECLARE EXTERNAL TABLE auth.u (a public.citext); DROP EXTENSION citext CASCADE",
+    "DependentObject",
+    /external table auth\.u depends on extension citext, and DROP EXTENSION … CASCADE does not drop it/,
+  );
+});
+
+test("DROP EXTENSION … CASCADE drops an index of the extension's operator class", () => {
+  equal(
+    "CREATE EXTENSION pg_trgm; CREATE TABLE t (a text); CREATE INDEX i ON t USING gin (a gin_trgm_ops); DROP EXTENSION pg_trgm CASCADE",
+    "CREATE TABLE t (a text)",
+  );
+});
+
+test("DROP EXTENSION … CASCADE drops the columns of its types in the data flow", () => {
+  const script = `CREATE EXTENSION citext; CREATE TABLE t (id integer, a citext);
+    CREATE TABLE w (z integer, c citext);`;
+  const steps = (drop: string) =>
+    Effect.runSync(
+      Effect.flatMap(dialect.parse(`${script} ${drop}`), (ast) => dialect.toDataFlow!(ast)),
+    )
+      .flatMap((flow) => (flow._tag === "StructureFlow" ? flow.steps : []))
+      .filter((step) => step._tag !== "TableCreated")
+      .map((step) =>
+        step._tag === "ColumnDropped" ? [step._tag, step.table.name, step.column] : step._tag,
+      );
+  assert.deepEqual(steps("DROP EXTENSION citext CASCADE;"), [
+    ["ColumnDropped", "t", "a"],
+    ["ColumnDropped", "w", "c"],
+  ]);
+  assert.deepEqual(steps("DROP EXTENSION IF EXISTS nothing CASCADE;"), []);
+});
+
+test("DROP EXTENSION … CASCADE that would leave a table without columns is refused", () => {
+  fails(
+    "CREATE EXTENSION citext; CREATE TABLE t (a citext); DROP EXTENSION citext CASCADE",
+    "IncompatibleChange",
+    /a is the last column of table public\.t/,
+  );
 });

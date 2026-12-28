@@ -15,7 +15,7 @@
 // '*,mysql_no_login,mysql_no_login', reversed in cleanup — proven on pinned 8.4.13.1 by the parent
 // native experiments 2026-12-19 (the manual's LDAP/WebAuthn factor examples need Enterprise
 // server-side plugins the pinned community archive does not ship); no statement here stops or
-// replaces the server itself, and no item uses openTransaction (account statements commit
+// replaces the server itself, and no item uses oneDocument (account statements commit
 // implicitly, ADR 0071 Context fact 2).
 //
 // Native status: validate run7 on 2026-12-19 passed the final 83 forms, 209 positive probes and

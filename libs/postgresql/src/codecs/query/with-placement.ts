@@ -91,7 +91,10 @@ const placementProblem = (statement: unknown): string | undefined => {
   }
   const view = statement["_tag"] === "CreateView";
   const top = (
-    view || statement["_tag"] === "QueryStatement" || statement["_tag"] === "CreateTableAs"
+    view ||
+    statement["_tag"] === "QueryStatement" ||
+    statement["_tag"] === "CreateTableAs" ||
+    statement["_tag"] === "DeclareCursor"
       ? statement["query"]
       : statement
   ) as WithClause & Record<string, unknown>;
@@ -103,6 +106,9 @@ const placementProblem = (statement: unknown): string | undefined => {
     return statement["materialized"] === true
       ? "materialized views must not use data-modifying statements in WITH"
       : "views must not contain data-modifying statements in WITH";
+  }
+  if (statement["_tag"] === "DeclareCursor" && items.some(isWriteCte)) {
+    return "DECLARE CURSOR must not contain data-modifying statements in WITH";
   }
   if (holdsWriteCte([items.map((item) => item.query), without(top, "with")])) {
     return "WITH clause containing a data-modifying statement must be at the top level";

@@ -211,7 +211,7 @@ test("a domain CHECK calling a function replaced in place with other results is 
   assert.deepEqual(statements(before, after), [
     "ALTER DOMAIN public.d DROP CONSTRAINT d_check;",
     "ALTER DOMAIN public.d DROP DEFAULT;",
-    "CREATE OR REPLACE FUNCTION public.pos(a INTEGER) RETURNS INTEGER LANGUAGE sql STABLE AS $$SELECT 1$$;",
+    "ALTER FUNCTION public.pos(INTEGER) STABLE;",
     "ALTER DOMAIN public.d ADD CONSTRAINT d_check CHECK (public.pos(value) > 0);",
     "ALTER DOMAIN public.d SET DEFAULT public.pos(1);",
   ]);

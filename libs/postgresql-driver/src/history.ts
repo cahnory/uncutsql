@@ -44,8 +44,9 @@ const columns: readonly (readonly [string, string])[] = [
   ["applied_at", "timestamp with time zone"],
 ];
 
-/** The canonical model of an empty database: `public` only. */
+/** The canonical model of an empty database: `public` and the default `plpgsql` (ADR 0061 Decision 13.4). */
 export const emptySchema: DatabaseSchema = {
+  extensions: [{ name: "plpgsql" }],
   namespaces: [
     { identity: { name: "public" }, name: "public", options: { "postgresql:predefined": true } },
   ],
@@ -54,28 +55,65 @@ export const emptySchema: DatabaseSchema = {
 
 /** The catalog fingerprint of an empty database. */
 export const emptyFingerprint: CatalogFingerprint = {
+  accessMethods: [],
+  casts: [],
   columns: [],
   comments: [],
   constraints: [],
+  conversions: [],
+  defaultPrivileges: [],
   enums: [],
-  extensions: [],
+  // `plpgsql` is installed in every database, at version 1.0 on every supported server.
+  extensions: [{ name: "plpgsql", schema: "pg_catalog", version: "1.0" }],
+  foreignData: [],
+  foreignTables: [],
   functions: [],
   identitySequences: [],
   indexes: [],
+  languages: [],
+  operatorFamilies: [],
+  operators: [],
+  owners: [],
+  privileges: [],
+  publicationMembers: [],
+  publications: [],
   relations: [],
-  schemas: [{ name: "public" }],
+  schemas: [{ name: "public", role: null }],
+  securityLabels: [],
   sequences: [],
+  statistics: [],
+  subscriptions: [],
+  textSearch: [],
+  transforms: [],
   triggers: [],
   views: [],
 };
 
 /** Fingerprint entries added after 0.1.x, so absent from the history rows it wrote. */
 const laterEntries: ReadonlySet<string> = new Set([
+  "accessMethods",
+  "casts",
   "comments",
+  "conversions",
+  "defaultPrivileges",
   "enums",
   "extensions",
+  "foreignData",
+  "foreignTables",
   "functions",
+  "languages",
+  "operatorFamilies",
+  "operators",
+  "owners",
+  "privileges",
+  "publicationMembers",
+  "publications",
+  "securityLabels",
   "sequences",
+  "statistics",
+  "subscriptions",
+  "textSearch",
+  "transforms",
   "triggers",
 ]);
 
@@ -206,9 +244,25 @@ const decodeState = (row: Record<string, unknown>) =>
     const parsed = {
       database: yield* parse(databaseJson),
       fingerprint: {
+        accessMethods: [],
+        casts: [],
         comments: [],
+        conversions: [],
+        defaultPrivileges: [],
         enums: [],
         extensions: [],
+        foreignData: [],
+        foreignTables: [],
+        languages: [],
+        operatorFamilies: [],
+        operators: [],
+        owners: [],
+        privileges: [],
+        publications: [],
+        statistics: [],
+        subscriptions: [],
+        textSearch: [],
+        transforms: [],
         triggers: [],
         ...fingerprint,
       } as unknown as CatalogFingerprint,
