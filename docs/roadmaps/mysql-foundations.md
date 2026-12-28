@@ -43,7 +43,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 
 | ID     | Owner                     | Depends on                     | Deliverable                                                | Relative effort | Status                      |
 | ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | --------------------------- |
-| MYF-00 | All                       | —                              | Review fixes of 2026-12-21 and 2026-12-28                  | Medium–high     | 🟨 Active                   |
+| MYF-00 | All                       | —                              | Review fixes of 2026-12-21 and 2026-12-28                  | Medium–high     | 🟡 In progress              |
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 decided) |
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                   |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ✅ Done                     |
@@ -137,9 +137,9 @@ User decisions of 2026-12-28: no compatibility layer; code with no production ca
 - [x] VS Code: inline the test-only selectors of `src/providers.ts` and `findProjectConfig`; keep `renameTarget` only if it is where `nameKey` is forwarded. Done: `providers.ts` and `projectConfig.ts` deleted, the refused-list case moved to `libs/cli/tests/plugins.test.ts`.
 - [x] Changesets for every package with a user-visible change on this branch, written at milestone close. Status (2026-12-28): `myf00-core`, `myf00-cli`, `myf00-mysql` and `myf00-mariadb` written; `changeset status` accepts them. VS Code and the PostgreSQL and SQLite packages have no user-visible change (checked against their diffs), so they have none.
 - [x] `apps/syntax-coverage/tests/mysql-native.test.ts` "the positive MySQL fixture passes natively" passes alone but failed in the package run on 2026-12-28 (server-state sweep: the `mysql` tablespace `FILE_SIZE` grew): find what the concurrent native tests share and isolate it; never widen the sweep's ignored columns to hide it. Done: `FILE_SIZE` went from 26214400 to 27262976 bytes (one extent) as dictionary purge lagged under load; only the machine was shared, and the template now keeps spare extents ([record](../../apps/syntax-coverage/DEVELOPMENT.md)).
-- [ ] `pnpm verify` passes with the native MySQL tests. (2026-12-28: a cached server tree that macOS had partly purged, missing plugins, failed 408 native probes; a fresh download passed all 978 forms.)
+- [x] `pnpm verify` passes with the native MySQL tests. Done (2026-12-28): exit 0, 16731 tests passed, 32 skipped. (Earlier that day: a cached server tree that macOS had partly purged, missing plugins, failed 408 native probes; a fresh download passed all 978 forms.)
 
-**Status (2026-12-28): Active.** Open: the `pnpm verify` item only (run by the runner's validation, not recorded here). Everything else in this section is ticked or has its written reason.
+**Status (2026-12-28): Done.** Deferred to MYT-02: the `DROP CONSTRAINT` retarget.
 
 **Acceptance:** every item above is done or has a written reason in this section for the user; no capability marker, compatibility export, "legacy" path or test seam remains on the branch; PostgreSQL and SQLite tests pass unchanged.
 **Depends on:** —
