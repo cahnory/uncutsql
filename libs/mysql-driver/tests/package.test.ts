@@ -77,28 +77,8 @@ test("the connection-opener seam is internal: no runtime key anywhere, default i
   assert.equal(Effect.runSync(ConnectionOpener), openConnection);
 });
 
-test("step metadata, classifiers, the group runner and GroupHook are relative-internal only", async () => {
-  const entry = await import("@uncutsql/mysql-driver");
-  const testing = await import("@uncutsql/mysql-driver/testing");
-  for (const name of [
-    "GroupHook",
-    "capabilityOf",
-    "internalTestProfile",
-    "runGroup",
-    "splitSteps",
-    "stepBoundary",
-  ]) {
-    assert.ok(!(name in entry), `${name} stays off the package root`);
-    assert.ok(!(name in testing), `${name} stays off ./testing`);
-  }
-  assert.equal(manifest.exports["./group-hook"], undefined);
-  assert.equal(manifest.exports["./steps"], undefined);
-  assert.equal(manifest.publishConfig.exports["./testing"], undefined);
-});
-
 test("the entry point exports the executor, the error, the checks and the script protocol", async () => {
   const driver = await import("@uncutsql/mysql-driver");
-  assert.equal(Object.keys(driver).length, 22, "exact legacy root runtime key count");
   assert.deepEqual(Object.keys(driver).toSorted(), [
     "MysqlExecutionError",
     "applyMigrations",

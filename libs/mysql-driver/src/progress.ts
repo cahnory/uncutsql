@@ -5,9 +5,6 @@ import { compareCodePoints, stableJson } from "@uncutsql/core/utils";
 
 import { defaultDatabase, fingerprintDifferences } from "./catalog.ts";
 import type { CatalogFingerprint } from "./catalog.ts";
-import type { ScriptStatement } from "./script.ts";
-import { stepBoundary } from "./steps.ts";
-import type { ExecutionStep } from "./steps.ts";
 
 /** A canonical model and catalog fingerprint, as recorded in a progress row. */
 export interface ProgressState {
@@ -136,50 +133,6 @@ export const resumption = (
         kind: "differs",
       };
 };
-
-export type StepResumption =
-  | { readonly decision: Resumption; readonly from: number; readonly kind: "resume" }
-  | { readonly first: number; readonly kind: "interior"; readonly last: number }
-  | { readonly kind: "invalid" };
-
-/**
- * Step-aware resumption. Only a following legacy DDL singleton supplies statementTargets for
- * ADR0010 case 2. A following group gets exact recorded-state equality, never structural inference.
- */
-export const stepResumption = (
-  recorded: ProgressState,
-  live: ProgressState,
-  steps: readonly ExecutionStep[],
-  done: number,
-  targets: (statement: ScriptStatement) => StatementTargets,
-): StepResumption => {
-  const boundary = stepBoundary(steps, done);
-  if (boundary.kind === "invalid") {
-    return { kind: "invalid" };
-  }
-  if (boundary.kind === "interior") {
-    return { first: boundary.step.first, kind: "interior", last: boundary.step.last };
-  }
-  const following = steps[boundary.nextIndex];
-  const ddl = following?.kind === "ddl" ? following.statements[0]!.statement : undefined;
-  const decision = resumption(recorded, live, ddl === undefined ? undefined : targets(ddl));
-  return {
-    decision,
-    from: decision.kind === "statement" ? ddl!.number : done,
-    kind: "resume",
-  };
-};
-
-/** Refuses an offset inside a group instead of inferring a statement boundary from live structure. */
-export const interiorMessage = (
-  id: number,
-  done: number,
-  total: number,
-  first: number,
-  last: number,
-  down = false,
-): string =>
-  `${down ? "The rollback of migration" : "Migration"} ${id} cannot resume at statement ${done} of ${total}: that offset is inside ${first === last ? `group statement ${first}` : `group statements ${first}–${last}`}; only recorded step boundaries are valid. Restore the progress marker, then run ${down ? "down" : "apply"} again.`;
 
 /** Decision 3's refusal of case 3. */
 export const differsMessage = (
