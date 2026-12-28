@@ -36,6 +36,7 @@ const defaultSqlMode =
 const SERVER_STATUS_IN_TRANS = 0x0001;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const asError = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 const timeoutMarker: unique symbol = Symbol("timeout");
 
 const within = async <A>(
@@ -105,7 +106,7 @@ export const connectionOrError = async (
       ? new Error(`MySQL connection timed out after 30 s on ${cluster.socket}`)
       : client;
   } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
+    return asError(error);
   }
 };
 
@@ -319,7 +320,8 @@ export const renderNativeSql = (
     sql,
   );
 
-const nativePath = (directory: string, name: string): string => {
+/** The path of `name` inside `directory`, or the failure when it escapes it. */
+const nativePath = (directory: string, name: string): string | Error => {
   const target = resolve(directory, name);
   const fromDirectory = relative(directory, target);
   if (
@@ -328,8 +330,7 @@ const nativePath = (directory: string, name: string): string => {
     fromDirectory.startsWith(`..${sep}`) ||
     isAbsolute(fromDirectory)
   ) {
-    // oxlint-disable-next-line workspace/no-throw -- the probe-loop boundary reports this catalog/path violation as a named failure
-    throw new Error(`native file path escapes its workspace: ${JSON.stringify(name)}`);
+    return new Error(`native file path escapes its workspace: ${JSON.stringify(name)}`);
   }
   return target;
 };
@@ -366,12 +367,15 @@ interface PreparedProbe {
   readonly dispose: () => Promise<void>;
 }
 
-/** Create the fresh per-statement file workspace and its restricted LOCAL INFILE stream. */
+/**
+ * Creates the fresh per-statement file workspace and its restricted LOCAL INFILE stream, or returns
+ * the failure after removing the workspace.
+ */
 export const prepareProbe = async (
   secure: string,
   item: Item,
   replacements: Readonly<Record<string, string>> = {},
-): Promise<PreparedProbe> => {
+): Promise<PreparedProbe | Error> => {
   if (!itemNeedsWorkspace(item)) {
     return {
       context: { render: (sql) => renderNativeSql(sql, replacements) },
@@ -379,20 +383,30 @@ export const prepareProbe = async (
     };
   }
   const directory = await mkdtemp(join(secure, "probe-"));
+  const abandon = async (failure: Error): Promise<Error> => {
+    await rm(directory, { force: true, recursive: true });
+    return failure;
+  };
   try {
     const declared = new Map<string, string>();
+    const paths = { input: new Map<string, string>(), output: new Map<string, string>() };
     for (const [kind, names] of [
       ["input", Object.keys(item.nativeFiles?.inputs ?? {})],
       ["output", item.nativeFiles?.outputs ?? []],
     ] as const) {
       for (const name of names) {
-        nativePath(directory, name);
+        const path = nativePath(directory, name);
+        if (path instanceof Error) {
+          return await abandon(path);
+        }
+        paths[kind].set(name, path);
         const key = nativeFileIdentity(name);
         const other = declared.get(key);
         if (other !== undefined) {
-          // oxlint-disable-next-line workspace/no-throw -- the probe-loop boundary reports this collision as a named failure and disposes the workspace
-          throw new Error(
-            `native ${kind} path ${JSON.stringify(name)} duplicates ${other} after case/Unicode normalization`,
+          return await abandon(
+            new Error(
+              `native ${kind} path ${JSON.stringify(name)} duplicates ${other} after case/Unicode normalization`,
+            ),
           );
         }
         declared.set(key, `${kind} ${JSON.stringify(name)}`);
@@ -400,13 +414,13 @@ export const prepareProbe = async (
     }
     const allReplacements = { ...replacements, "{{secureFilePriv}}": directory };
     const inputs = item.nativeFiles?.inputs ?? {};
-    for (const [name, content] of Object.entries(inputs)) {
-      await writeFile(nativePath(directory, name), content, "utf8");
+    const allowedInputs = new Map<string, string>();
+    for (const [name, path] of paths.input) {
+      const content = inputs[name]!;
+      await writeFile(path, content, "utf8");
+      allowedInputs.set(path, content);
     }
-    const allowedInputs = new Map(
-      Object.entries(inputs).map(([name, content]) => [nativePath(directory, name), content]),
-    );
-    const outputs = item.nativeFiles?.outputs ?? [];
+    const outputs = [...paths.output];
     return {
       context: {
         render: (sql) => renderNativeSql(sql, allReplacements),
@@ -428,8 +442,7 @@ export const prepareProbe = async (
           ? {}
           : {
               verifyOutputs: async (): Promise<string | undefined> => {
-                for (const name of outputs) {
-                  const path = nativePath(directory, name);
+                for (const [name, path] of outputs) {
                   try {
                     const info = await stat(path);
                     if (!info.isFile() || info.size === 0) {
@@ -447,9 +460,7 @@ export const prepareProbe = async (
       dispose: async () => rm(directory, { force: true, recursive: true }),
     };
   } catch (error) {
-    await rm(directory, { force: true, recursive: true });
-    // oxlint-disable-next-line workspace/no-throw -- rethrow to the probe loop, which records the failure and always disposes
-    throw error;
+    return await abandon(asError(error));
   }
 };
 
@@ -468,30 +479,35 @@ interface SecondConnection {
  * probe never races the SLEEP's start. The returned dispose destroys the target — never the admin
  * or probe connection — and awaits the target query's caught promise; the statement loops call it
  * in finally, on success and every error path. A startup failure destroys the target here before
- * rethrowing, so the loops never hold a half-open session.
+ * it is returned, so the loops never hold a half-open session.
  */
 const startSecondConnection = async (
   admin: Connection,
   cluster: MysqlCluster,
   where: string,
-): Promise<SecondConnection> => {
+): Promise<SecondConnection | Error> => {
   let target: Connection | undefined;
   let query: Promise<unknown> | undefined;
+  const abandon = async (failure: Error): Promise<Error> => {
+    target?.destroy();
+    await query;
+    return failure;
+  };
   try {
     // cov_db is dropped between statements, so create it for the target handshake; runProbe drops
     // and recreates it before the probe, which the sleeping target survives (SLEEP holds no locks).
     await admin.query(`CREATE DATABASE IF NOT EXISTS ${quoteName(database)}`);
     const connected = await connectionOrError(cluster, database);
     if (connected instanceof Error) {
-      // oxlint-disable-next-line workspace/no-throw -- the statement loop records this as a named failure and skips the probe
-      throw connected;
+      return await abandon(connected);
     }
     target = connected;
     const [rows] = await target.query<RowDataPacket[]>("SELECT CONNECTION_ID() AS id");
     const id = Number(rows[0]?.["id"]);
     if (!Number.isInteger(id)) {
-      // oxlint-disable-next-line workspace/no-throw -- the statement loop records this as a named failure and skips the probe
-      throw new Error(`${where}: second connection returned no numeric CONNECTION_ID()`);
+      return await abandon(
+        new Error(`${where}: second connection returned no numeric CONNECTION_ID()`),
+      );
     }
     // Start the SLEEP without awaiting it; the caught promise is awaited in dispose.
     query = target.query("SELECT SLEEP(60)").catch(() => undefined);
@@ -513,45 +529,37 @@ const startSecondConnection = async (
         };
       }
       if (performance.now() >= deadline) {
-        // oxlint-disable-next-line workspace/no-throw -- the statement loop records this as a named failure and skips the probe
-        throw new Error(
-          `${where}: second connection ${id} did not appear in PROCESSLIST within 10 s`,
+        return await abandon(
+          new Error(`${where}: second connection ${id} did not appear in PROCESSLIST within 10 s`),
         );
       }
       await sleep(50);
     }
   } catch (error) {
-    target?.destroy();
-    await query;
-    // oxlint-disable-next-line workspace/no-throw -- rethrow to the statement loop, which records the failure; the target is already destroyed and its query awaited
-    throw error;
+    return await abandon(asError(error));
   }
 };
 
 /** A clone destination is a fresh sibling of data/, inside the disposable server directory. */
-export const cloneDirectoryFor = async (cluster: MysqlCluster): Promise<string> => {
+export const cloneDirectoryFor = async (cluster: MysqlCluster): Promise<string | Error> => {
   const directory = join(cluster.directory, "clone");
   const isWithin = (from: string): boolean =>
     from.length === 0 || (from !== ".." && !from.startsWith(`..${sep}`) && !isAbsolute(from));
   const fromDatadir = relative(cluster.datadir, directory);
   const fromOwnDirectory = relative(cluster.directory, directory);
   if (isWithin(fromDatadir) || fromOwnDirectory.length === 0 || !isWithin(fromOwnDirectory)) {
-    // oxlint-disable-next-line workspace/no-throw -- the own-server loop reports this containment violation as a probe failure
-    throw new Error(
+    return new Error(
       `clone destination must be outside the source datadir and inside the disposable server directory: ${directory}`,
     );
   }
   try {
     await stat(directory);
-    // oxlint-disable-next-line workspace/no-throw -- the own-server loop reports a non-fresh destination as a probe failure
-    throw new Error(`clone destination already exists: ${directory}`);
   } catch (error) {
-    if ((error as { readonly code?: unknown } | null)?.code !== "ENOENT") {
-      // oxlint-disable-next-line workspace/no-throw -- rethrow to the own-server loop, which records the failure and stops the server
-      throw error;
-    }
+    return (error as { readonly code?: unknown } | null)?.code === "ENOENT"
+      ? directory
+      : asError(error);
   }
-  return directory;
+  return new Error(`clone destination already exists: ${directory}`);
 };
 
 const verifyClone = async (admin: Connection, directory: string): Promise<string | undefined> => {
@@ -1015,15 +1023,20 @@ export const embeddedCheck = async (
         try {
           const replacements: Record<string, string> = {};
           if (statementNeedsSecondConnection(item, sql)) {
-            try {
-              second = await startSecondConnection(admin, cluster, `${section} / ${item.form}`);
-              replacements["{{secondConnectionId}}"] = String(second.id);
-            } catch (error) {
-              failures.push(`${section} / ${item.form}: second connection: ${message(error)}`);
+            const opened = await startSecondConnection(admin, cluster, `${section} / ${item.form}`);
+            if (opened instanceof Error) {
+              failures.push(`${section} / ${item.form}: second connection: ${opened.message}`);
               continue;
             }
+            second = opened;
+            replacements["{{secondConnectionId}}"] = String(second.id);
           }
-          prepared = await prepareProbe(secure, item, replacements);
+          const workspace = await prepareProbe(secure, item, replacements);
+          if (workspace instanceof Error) {
+            failures.push(`${section} / ${item.form}: probe workspace: ${workspace.message}`);
+            continue;
+          }
+          prepared = workspace;
           try {
             const result = await runProbe(
               admin,
@@ -1124,7 +1137,12 @@ export const embeddedCheck = async (
           ownAdmin = connected;
           const replacements: Record<string, string> = {};
           if (itemHasToken(item, "{{cloneDirectory}}")) {
-            cloneDirectory = await cloneDirectoryFor(own);
+            const destination = await cloneDirectoryFor(own);
+            if (destination instanceof Error) {
+              failures.push(`${section} / ${item.form}: own probe: ${destination.message}`);
+              continue;
+            }
+            cloneDirectory = destination;
             replacements["{{cloneDirectory}}"] = cloneDirectory;
           }
           if (itemHasToken(item, "{{probeDataDirectory}}")) {
@@ -1134,15 +1152,20 @@ export const embeddedCheck = async (
             replacements["{{probeDataDirectory}}"] = join(own.datadir, database);
           }
           if (statementNeedsSecondConnection(item, sql)) {
-            try {
-              second = await startSecondConnection(ownAdmin, own, `${section} / ${item.form}`);
-              replacements["{{secondConnectionId}}"] = String(second.id);
-            } catch (error) {
-              failures.push(`${section} / ${item.form}: second connection: ${message(error)}`);
+            const opened = await startSecondConnection(ownAdmin, own, `${section} / ${item.form}`);
+            if (opened instanceof Error) {
+              failures.push(`${section} / ${item.form}: second connection: ${opened.message}`);
               continue;
             }
+            second = opened;
+            replacements["{{secondConnectionId}}"] = String(second.id);
           }
-          prepared = await prepareProbe(secure, item, replacements);
+          const workspace = await prepareProbe(secure, item, replacements);
+          if (workspace instanceof Error) {
+            failures.push(`${section} / ${item.form}: own probe: ${workspace.message}`);
+            continue;
+          }
+          prepared = workspace;
           const restartsBefore = own.restartCount();
           let result: ProbeResult | undefined;
           try {

@@ -123,7 +123,7 @@ Decided by the user on 2026-12-28: the compatibility layer goes; code with no pr
 - [ ] `model/retarget.ts` `retargetConstraint`: `DROP CONSTRAINT` is retargeted like `DROP CHECK`. Deferred to MYT-02 (planner, 2026-12-28): only MySQL's `editStatements` reaches this function, and MySQL's grammar refuses `DROP CONSTRAINT`; MariaDB reads it but has no `editStatements`. The change would have no production caller. ADR 0067 Decision 8.2 brings the statement to MySQL for constraints of any kind, and the retarget lands with it.
 - [x] `database.ts` public walk: an unknown statement tag is refused, as in the internal replay.
 - [x] `libs/mysql-driver/src/index.ts`: the first iteration does not repeat the external check the preflight just ran; update `apply-externals.test.ts`. Done.
-- [ ] `apps/syntax-coverage/src/mysql-native.ts`: no `throw` (ten today); failures reach the probe loop as values, as in `postgresql-native.ts`.
+- [x] `apps/syntax-coverage/src/mysql-native.ts`: no `throw` (ten today); failures reach the probe loop as values, as in `postgresql-native.ts`. Done.
 - [x] `src/extract.ts`: `ExtractDefinitions.defaults` always applies (no "legacy" result when absent); column texts are keyed as PostgreSQL keys them, without the free-form `kind` string. Done.
 
 **Hygiene.**

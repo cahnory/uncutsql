@@ -305,6 +305,7 @@ test("native workspaces render paths, restrict LOCAL inputs and verify outputs",
       probes: ["SELECT 1"],
       reference: "r",
     });
+    assert.ok(!(prepared instanceof Error));
     const directory = prepared.directory;
     assert.ok(directory !== undefined);
     assert.equal((await stat(join(directory, "data.tsv"))).isFile(), true);
@@ -343,16 +344,23 @@ test("native workspaces reject case and Unicode aliases before writing", async (
       { inputs: { "e\u0301.txt": "input" }, outputs: ["\u00e9.txt"] },
     ];
     for (const nativeFiles of collisions) {
-      await assert.rejects(
-        prepareProbe(secure, {
-          form: "collision",
-          nativeFiles,
-          probes: ["SELECT 1"],
-          reference: "r",
-        }),
-        /after case\/Unicode normalization/,
-      );
+      const failure = await prepareProbe(secure, {
+        form: "collision",
+        nativeFiles,
+        probes: ["SELECT 1"],
+        reference: "r",
+      });
+      assert.ok(failure instanceof Error);
+      assert.match(failure.message, /after case\/Unicode normalization/);
     }
+    const escape = await prepareProbe(secure, {
+      form: "escape",
+      nativeFiles: { inputs: { "../data.tsv": "outside" } },
+      probes: ["SELECT 1"],
+      reference: "r",
+    });
+    assert.ok(escape instanceof Error);
+    assert.equal(escape.message, 'native file path escapes its workspace: "../data.tsv"');
     assert.deepEqual(await readdir(secure), []);
   } finally {
     await rm(secure, { force: true, recursive: true });
@@ -372,6 +380,7 @@ test("a second-connection id renders through prepareProbe replacements without a
       },
       { "{{secondConnectionId}}": "42" },
     );
+    assert.ok(!(prepared instanceof Error));
     assert.equal(prepared.directory, undefined);
     assert.equal(
       prepared.context.render("SET @cov_kill_id = {{secondConnectionId}};"),
@@ -440,16 +449,18 @@ test("clone destinations are fresh siblings of the disposable datadir", async ()
     const destination = await cloneDirectoryFor(cluster);
     assert.equal(destination, join(work, "clone"));
     await mkdir(destination);
-    await assert.rejects(cloneDirectoryFor(cluster), /already exists/);
-    await assert.rejects(
-      cloneDirectoryFor({ datadir: work, directory: work } as MysqlCluster),
+    const assertFailure = async (target: MysqlCluster, expected: RegExp) => {
+      const failure = await cloneDirectoryFor(target);
+      assert.ok(failure instanceof Error);
+      assert.match(failure.message, expected);
+    };
+    await assertFailure(cluster, /already exists/);
+    await assertFailure(
+      { datadir: work, directory: work } as MysqlCluster,
       /outside the source datadir/,
     );
-    await assert.rejects(
-      cloneDirectoryFor({
-        datadir: join(work, "data"),
-        directory: join(work, "data", "..sibling"),
-      } as MysqlCluster),
+    await assertFailure(
+      { datadir: join(work, "data"), directory: join(work, "data", "..sibling") } as MysqlCluster,
       /outside the source datadir/,
     );
   } finally {
