@@ -1,0 +1,8 @@
+{
+  "dialect": "@uncutsql/mysql",
+  "experimentalDialect": "mysql",
+  "schema": "./schema",
+  "mappers": {
+    "application": { "plugin": "@uncutsql/typescript" }
+  }
+}

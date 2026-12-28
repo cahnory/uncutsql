@@ -79,8 +79,8 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F3,F10 done
-    class F0,F2,F4 active
+    class F1,F2,F3,F10 done
+    class F0,F4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -170,7 +170,8 @@ User decisions of 2026-12-28: no compatibility layer; code with no production ca
 - [x] `libs/mysql/src/script-lifetimes.ts`, `script-diagnostics.ts` and `language-service.ts`: `analyze` with diagnostics, declarations, references, rename lifetimes, symbols, the parse result and declaration subjects (ADR 0043 Decisions 2 and 3a); `complete` and `name` (ADR 0025), names quoted with backticks.
       Done (2026-12-28): `name` and `unresolvedNames` are wired ([notes](../../libs/mysql/DEVELOPMENT.md#language-service-adr-0065-decision-101)).
 - [x] Export `languageService` from the entry point and from `./language-service` in `libs/mysql/package.json`, as `@uncutsql/postgresql` does.
-- [ ] VS Code: a MySQL project gets diagnostics, completion, rename, hovers and mapper types, with no "provides no UncutSQL language service" warning (`apps/vscode/src/extension.ts:88`). A test per feature.
+- [x] VS Code: a MySQL project gets diagnostics, completion, rename, hovers and mapper types, with no "provides no UncutSQL language service" warning (`apps/vscode/src/extension.ts:88`). A test per feature.
+      Done (2026-12-28): `check:editor` passes with the `apps/vscode/tests/fixtures/mysql` project.
 
 **Progress (2026-12-28):** the analyzer reads every `ALTER TABLE` action and `complete` covers its two ALTER sites ([notes](../../libs/mysql/DEVELOPMENT.md#language-service-adr-0065-decision-101)).
 

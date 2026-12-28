@@ -124,10 +124,12 @@ The extension uses the `dialect` from your configuration, loaded from your proje
 | `@uncutsql/sqlite`     | Built in. Used when there is no configuration or no `dialect` in it.       |
 | `@uncutsql/postgresql` | Unquoted names fold to lower case; unqualified tables resolve in `public`. |
 | `@uncutsql/d1`         | Same as SQLite.                                                            |
-| `@uncutsql/mysql`      | Not available yet.                                                         |
+| `@uncutsql/mysql`      | Experimental. Table names keep their case; column names ignore ASCII case. |
 | `@uncutsql/mariadb`    | Not available yet.                                                         |
 | `@uncutsql/duckdb`     | Not available yet.                                                         |
 | `@uncutsql/libsql`     | Not available yet.                                                         |
+
+`@uncutsql/mysql` needs `"experimentalDialect": "mysql"` in the configuration.
 
 If the configured dialect cannot be loaded or has no editor support, the extension shows a
 warning once and leaves that project's files alone. It never falls back to SQLite for a project
