@@ -42,14 +42,13 @@ import {
   openConnection,
   parseTarget,
   readConnectionIdentity,
-  readLowerCaseTableNames,
   sessionSqlMode,
   setUpSession,
   verifyServerVersion,
 } from "../src/connection.ts";
 import type { MysqlConnection, MysqlSession } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
-import { checkExternals, externalMismatches } from "../src/externals.ts";
+import { externalMismatches } from "../src/externals.ts";
 import { lockName } from "../src/history.ts";
 import { StatementHook } from "../src/hook.ts";
 import type { StatementEvent } from "../src/hook.ts";
@@ -162,7 +161,9 @@ native("a lock_wait_timeout configured on the server is kept", async () => {
 
 native("lower_case_table_names is read and applied to declared names", async () => {
   await withConnection(async (connection) => {
-    const setting = await Effect.runPromise(readLowerCaseTableNames(connection));
+    const { lowerCaseTableNames: setting } = await Effect.runPromise(
+      readConnectionIdentity(connection),
+    );
     const [row] = await connection.query("SELECT @@lower_case_table_names AS value");
     assert.equal(setting, Number(row?.["value"]));
     assert.ok([0, 1, 2].includes(setting));
@@ -1761,11 +1762,6 @@ native(
             "table ext_words.p_view is a view, not a base table",
           ],
         );
-        assert.equal(
-          await failureMessage(checkExternals(session, model, checkOptions)),
-          "External objects do not match their declarations: " +
-            found.map(({ message }) => message).join("; "),
-        );
         // The compatible declarations — exact ordered keys, a non-lexical live order, a DESC
         // part, a secondary invisible unique key and an exactly matching declared charset pair —
         // pass the whole check.
@@ -1777,9 +1773,9 @@ native(
           DECLARE EXTERNAL TABLE ext_words.p_pair (v VARCHAR(10)
             CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
         `);
-        assert.equal(
-          await Effect.runPromise(checkExternals(session, compatible, checkOptions)),
-          undefined,
+        assert.deepEqual(
+          await Effect.runPromise(externalMismatches(session, compatible.externals, checkOptions)),
+          [],
         );
       },
     );

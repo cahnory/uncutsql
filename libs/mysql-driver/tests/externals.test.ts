@@ -21,8 +21,6 @@ import { dialect } from "@uncutsql/mysql";
 import type { MysqlSession } from "../src/connection.ts";
 import { connectionCatalogIdentityQuery, foldConnectionName } from "../src/connection.ts";
 import {
-  checkDownExternals,
-  checkExternals,
   checkPendingExternals,
   checkRepeatExternals,
   compareExternalTable,
@@ -1067,34 +1065,6 @@ test("externalMismatches reads the candidates once, then each declared table in 
   assert.ok(statements.every((sql) => sql.trimStart().startsWith("SELECT")));
 });
 
-test("checkExternals fails with the established error shape, and passes when compatible", async () => {
-  const model = modelOf(`
-    DECLARE EXTERNAL TABLE app.b (y INT);
-    DECLARE EXTERNAL TABLE app.a (x INT);
-  `);
-  const { session } = catalogServer({
-    candidates: [tableRow({ db: "app", name: "b" })],
-    columns: [["app", "b", [liveColumn("app", "b", "y", "bigint")]]],
-    statistics: [["app", "b", []]],
-  });
-  const error = await flip(checkExternals(session, model, options()));
-  assert.equal(
-    error.message,
-    "External objects do not match their declarations: " +
-      "table app.a is missing; table app.b column y is bigint, declared int",
-  );
-  const compatible = modelOf("DECLARE EXTERNAL TABLE app.a (x INT)");
-  const ok = catalogServer({
-    candidates: [tableRow({ db: "app", name: "a" })],
-    columns: [["app", "a", [liveColumn("app", "a", "x", "int")]]],
-    statistics: [["app", "a", []]],
-  });
-  assert.equal(
-    await Effect.runPromise(checkExternals(ok.session, compatible, options())),
-    undefined,
-  );
-});
-
 test("an unqualified or oddly spelled identity stays total and escapes literals", async () => {
   const handBuilt = (identity: DatabaseTable["identity"]): DatabaseTable => ({
     columns: [{ constraints: [], dataType: { name: "int" }, key: "a", name: "a" }],
@@ -1204,24 +1174,21 @@ test("the fresh report attributes by folded identity, folded columns and ordered
     { id: 3 }, // no externals: relies on everything
     { externals: {}, id: 4 }, // empty: relies on nothing
   ];
-  assert.deepEqual(
-    formatExternalsReport("up", checked, mismatches, migrations, options()).split("\n"),
-    [
-      "External objects are not compatible with the migrations to apply; nothing was applied:",
-      "  table app.p column b is missing: needed by migrations 2, 3",
-      "  table app.p has no primary key on (a, b): needed by migrations 1, 3",
-      "  table app.p has no unique key on (a, b): needed by migration 3",
-      "  table app.q is missing: needed by migration 3",
-      "Migrations relying on each external (change one before the first or after the last):",
-      "  table app.p: 1–3",
-      "  table app.q: 3",
-    ],
-  );
+  assert.deepEqual(formatExternalsReport(checked, mismatches, migrations, options()).split("\n"), [
+    "External objects are not compatible with the migrations to apply; nothing was applied:",
+    "  table app.p column b is missing: needed by migrations 2, 3",
+    "  table app.p has no primary key on (a, b): needed by migrations 1, 3",
+    "  table app.p has no unique key on (a, b): needed by migration 3",
+    "  table app.q is missing: needed by migration 3",
+    "Migrations relying on each external (change one before the first or after the last):",
+    "  table app.p: 1–3",
+    "  table app.q: 3",
+  ]);
 });
 
 test("the fresh report lists no migration and no window with nothing pending", async () => {
   const { checked, mismatches } = await reportFixture();
-  const report = formatExternalsReport("up", checked, mismatches, [], options());
+  const report = formatExternalsReport(checked, mismatches, [], options());
   assert.ok(
     report.startsWith(
       "External objects are not compatible with the migrations to apply; nothing was applied:",
@@ -1231,27 +1198,6 @@ test("the fresh report lists no migration and no window with nothing pending", a
   for (const line of report.split("\n").slice(1)) {
     assert.match(line, /: declared in the lock; no migration to apply relies on it$/);
   }
-});
-
-test("the fresh down report names the rollback and the down script", async () => {
-  const { checked, mismatches } = await reportFixture();
-  const relied = { tables: [reliedTable(declarationP, ["a", "b"], ["PrimaryKey", "Unique"])] };
-  const report = formatExternalsReport(
-    "down",
-    checked,
-    mismatches,
-    [{ externals: relied, id: 7 }],
-    options(),
-  );
-  assert.deepEqual(report.split("\n"), [
-    "External objects are not compatible with the rollback of migration 7; nothing was rolled back:",
-    "  table app.p column b is missing: needed by the down script of migration 7",
-    "  table app.p has no primary key on (a, b): needed by the down script of migration 7",
-    "  table app.p has no unique key on (a, b): needed by the down script of migration 7",
-    "  table app.q is missing: declared in the lock; no migration to apply relies on it",
-    "Migrations relying on each external (change one before the first or after the last):",
-    "  table app.p: 7",
-  ]);
 });
 
 test("attribution folds the table identity and the column names", async () => {
@@ -1275,7 +1221,6 @@ test("attribution folds the table identity and the column names", async () => {
   );
   const relied = modelOf("DECLARE EXTERNAL TABLE app.p (a INT NOT NULL)").externals!;
   const foldedReport = formatExternalsReport(
-    "up",
     checked,
     mismatches,
     [{ externals: relied, id: 5 }],
@@ -1285,7 +1230,6 @@ test("attribution folds the table identity and the column names", async () => {
   // At setting 0 the identities are exact and differ: the same migration does not rely on it.
   const exact = options({ lowerCaseTableNames: 0 });
   const exactReport = formatExternalsReport(
-    "up",
     checked,
     await mismatchesAt(exact),
     [{ externals: relied, id: 5 }],
@@ -1299,7 +1243,6 @@ test("attribution folds the table identity and the column names", async () => {
   // does not attribute even at setting 1.
   const otherColumn = modelOf("DECLARE EXTERNAL TABLE app.p (b INT NOT NULL)").externals!;
   const other = formatExternalsReport(
-    "up",
     checked,
     mismatches,
     [{ externals: otherColumn, id: 6 }],
@@ -1353,7 +1296,6 @@ test("repeat reports use single-migration attribution and truthful non-fresh wor
   }
   // The fresh preflight keeps the ADR 0038 headers, unlike the repeat forms.
   const fresh = formatExternalsReport(
-    "up",
     checked,
     mismatches,
     [{ externals: relied, id: 7 }],
@@ -1440,18 +1382,12 @@ test("the check helpers read only SELECTs and fail with their report form", asyn
   assert.equal(absent.statements.length, 0);
 });
 
-test("the down helpers check only what the down source declares", async () => {
+test("a down check covers only what the down source declares", async () => {
   const model = modelOf("DECLARE EXTERNAL TABLE app.p (a INT NOT NULL, UNIQUE (a))");
   const externals = model.externals!;
   // A down source without externals checks nothing and reads nothing.
   const without = migrationSource({ down: "SELECT 1", id: 7, up: "SELECT 1" });
   assert.equal(downExternals(without), undefined);
-  const idle = fakeSession(() => [tableRow()]);
-  assert.equal(
-    await Effect.runPromise(checkDownExternals(idle.session, without, options())),
-    undefined,
-  );
-  assert.equal(idle.statements.length, 0);
   const repeatIdle = fakeSession(() => [tableRow()]);
   assert.equal(
     await Effect.runPromise(
@@ -1480,14 +1416,6 @@ test("the down helpers check only what the down source declares", async () => {
       columns: [["app", "p", [liveColumn("app", "p", "a", "bigint")]]],
       statistics: [["app", "p", []]],
     });
-  const fresh = mismatching();
-  const freshError = await flip(checkDownExternals(fresh.session, withExternals, options()));
-  assert.ok(
-    freshError.message.startsWith(
-      "External objects are not compatible with the rollback of migration 7; nothing was rolled back:",
-    ),
-  );
-  assert.match(freshError.message, /needed by the down script of migration 7/);
   const repeat = mismatching();
   const repeatError = await flip(
     checkRepeatExternals(
@@ -1510,23 +1438,18 @@ test("the down helpers check only what the down source declares", async () => {
 
 test("a migration source without externals relies on everything, an empty one on nothing", async () => {
   const { checked, mismatches } = await reportFixture();
+  assert.deepEqual(formatExternalsReport(checked, mismatches, [{ id: 1 }], options()).split("\n"), [
+    "External objects are not compatible with the migrations to apply; nothing was applied:",
+    "  table app.p column b is missing: needed by migration 1",
+    "  table app.p has no primary key on (a, b): needed by migration 1",
+    "  table app.p has no unique key on (a, b): needed by migration 1",
+    "  table app.q is missing: needed by migration 1",
+    "Migrations relying on each external (change one before the first or after the last):",
+    "  table app.p: 1",
+    "  table app.q: 1",
+  ]);
   assert.deepEqual(
-    formatExternalsReport("up", checked, mismatches, [{ id: 1 }], options()).split("\n"),
-    [
-      "External objects are not compatible with the migrations to apply; nothing was applied:",
-      "  table app.p column b is missing: needed by migration 1",
-      "  table app.p has no primary key on (a, b): needed by migration 1",
-      "  table app.p has no unique key on (a, b): needed by migration 1",
-      "  table app.q is missing: needed by migration 1",
-      "Migrations relying on each external (change one before the first or after the last):",
-      "  table app.p: 1",
-      "  table app.q: 1",
-    ],
-  );
-  assert.deepEqual(
-    formatExternalsReport("up", checked, mismatches, [{ externals: {}, id: 2 }], options()).split(
-      "\n",
-    ),
+    formatExternalsReport(checked, mismatches, [{ externals: {}, id: 2 }], options()).split("\n"),
     [
       "External objects are not compatible with the migrations to apply; nothing was applied:",
       "  table app.p column b is missing: declared in the lock; no migration to apply relies on it",
@@ -2126,7 +2049,6 @@ test("non-ASCII duplicates, mixed per-part identity and attribution use the same
   );
   const exactReliance = { tables: [handTable("app", "ΟΣ")] };
   const exactReport = formatExternalsReport(
-    "up",
     checked,
     mismatches,
     [{ externals: exactReliance, id: 3 }],
@@ -2135,7 +2057,6 @@ test("non-ASCII duplicates, mixed per-part identity and attribution use the same
   assert.match(exactReport, /table app\.ΟΣ is missing: needed by migration 3/);
   const aliasReliance = { tables: [handTable("app", "ος")] };
   const aliasReport = formatExternalsReport(
-    "up",
     checked,
     mismatches,
     [{ externals: aliasReliance, id: 4 }],
@@ -2165,9 +2086,7 @@ test("the fresh report sorts its reliance windows by external key, whatever the 
       part: { kind: "object" },
     },
   ];
-  const lines = formatExternalsReport("up", checked, mismatches, [{ id: 1 }], options()).split(
-    "\n",
-  );
+  const lines = formatExternalsReport(checked, mismatches, [{ id: 1 }], options()).split("\n");
   const header =
     "Migrations relying on each external (change one before the first or after the last):";
   assert.deepEqual(lines.slice(lines.indexOf(header) + 1), [

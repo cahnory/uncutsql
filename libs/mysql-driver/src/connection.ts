@@ -392,8 +392,6 @@ export interface MysqlCatalogIdentity {
    * spelling is unresolved and non-ASCII ownership fails closed.
    */
   readonly catalogDatabase: string | null;
-  /** Every `SCHEMA_NAME` spelling visible to the connection, as `INFORMATION_SCHEMA.SCHEMATA` retains them. */
-  readonly catalogSchemas: readonly string[];
 }
 
 /**
@@ -434,8 +432,8 @@ export const readConnectionIdentity = (
   });
 
 /**
- * Reads the catalog side of the connection identity — every schema spelling plus the server-
- * flagged row of the connection database. Called only when external tables actually require it.
+ * Reads the catalog side of the connection identity, from the server-flagged row of the
+ * connection database. Called only when external tables actually require it.
  */
 export const readConnectionCatalogIdentity = (
   session: MysqlSession,
@@ -451,16 +449,8 @@ export const readConnectionCatalogIdentity = (
     const flagged = schemata.filter((schema) => flagOf(schema["is_current"]));
     return {
       catalogDatabase: flagged.length === 1 ? text(flagged[0]!["name"]) : null,
-      catalogSchemas: schemata.map((schema) => text(schema["name"])),
     };
   });
-
-/** Reads the server's `lower_case_table_names` (0, 1 or 2), once per connection. */
-export const readLowerCaseTableNames = (
-  session: MysqlSession,
-  target?: MysqlTarget,
-): Effect.Effect<number, MysqlExecutionError> =>
-  Effect.map(readConnectionIdentity(session, target), (identity) => identity.lowerCaseTableNames);
 
 /**
  * The connection-name fold shared by the lock name and the run's managed name checks: the

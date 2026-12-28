@@ -9,12 +9,12 @@
 // the approved native files serially. DO NOT run it in pure CI loops.
 //
 // Measurement (parent records it; NO latency or row threshold is asserted anywhere): every run
-// wraps the real connection through the internal ConnectionOpener seam and records each exact
+// wraps the real connection (fake-server.ts) and records each exact
 // broad INFORMATION_SCHEMA.TABLES read (the no-WHERE candidate query) with its visible row count
 // and elapsed ms. Each test emits one `t.diagnostic` JSON document:
 //   {"scenario": string, "runs": [{"run": string, "broadReads": number,
 //     "reads": [{"rows": number, "ms": number}]}], "totalBroadReads": number}
-// The pure N+2/up/no-op/down count pins of apply-externals.test.ts remain the controls; the
+// The pure N+1/up/no-op/down count pins of apply-externals.test.ts remain the controls; the
 // counts asserted below are the same control flow observed natively, not new thresholds.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -29,14 +29,13 @@ import type { DatabaseSchema, MigrationCheckpoint, MigrationSource } from "@uncu
 import { dialect, toDatabaseSchema } from "@uncutsql/mysql";
 import { nativeServer } from "@uncutsql/mysql/native-testing";
 
-import { ConnectionOpener } from "../src/connection-opener.ts";
-import { openConnection } from "../src/connection.ts";
-import type { MysqlConnection, MysqlSessionSettings, MysqlTarget } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
 import { mysqlExternalCatalogQueries } from "../src/externals.ts";
 import { StatementHook } from "../src/hook.ts";
 import type { StatementEvent } from "../src/hook.ts";
 import { applyMigrations, rollbackMigration } from "../src/index.ts";
+import { interceptStatements } from "./fake-server.ts";
+import type { Row } from "./fake-server.ts";
 
 const server = nativeServer();
 
@@ -129,37 +128,30 @@ interface RunRecord {
 }
 
 /**
- * One run's recorder: provides a ConnectionOpener that wraps the REAL connection and records
- * every exact broad TABLES read with its visible row count and elapsed milliseconds. Anything
- * else delegates untouched, so the executor under test is the real one. An optional `observer`
- * runs after every successful statement, which lets a test react to exact driver statements
- * (for example the history COMMIT) at the moment they complete.
+ * One run's recorder: its `intercept` passes every statement to the REAL connection and records
+ * every exact broad TABLES read with its visible row count and elapsed milliseconds, so the
+ * executor under test is the real one. An optional `observer` runs after every successful
+ * statement, which lets a test react to exact driver statements (for example the history COMMIT)
+ * at the moment they complete.
  */
 const recorder = (scenario: string, run: string, observer?: (sql: string) => Promise<void>) => {
   const reads: BroadRead[] = [];
-  const opener = (target: MysqlTarget, settings?: MysqlSessionSettings) =>
-    Effect.map(openConnection(target, settings), (connection): MysqlConnection => {
-      return {
-        close: () => connection.close(),
-        destroy: () => connection.destroy(),
-        query: async (sql: string) => {
-          const broad = sql === BROAD_TABLES_READ;
-          const started = broad ? performance.now() : 0;
-          const rows = await connection.query(sql);
-          if (broad) {
-            reads.push({
-              ms: Math.round((performance.now() - started) * 1000) / 1000,
-              rows: rows.length,
-            });
-          }
-          await observer?.(sql);
-          return rows;
-        },
-      };
-    });
+  const intercept = async (sql: string, send: () => Promise<readonly Row[]>) => {
+    const broad = sql === BROAD_TABLES_READ;
+    const started = broad ? performance.now() : 0;
+    const rows = await send();
+    if (broad) {
+      reads.push({
+        ms: Math.round((performance.now() - started) * 1000) / 1000,
+        rows: rows.length,
+      });
+    }
+    await observer?.(sql);
+    return rows;
+  };
   const record: RunRecord = { broadReads: 0, reads, run };
   return {
-    opener,
+    intercept,
     record: (): RunRecord => ({ ...record, broadReads: reads.length }),
     scenario,
   };
@@ -174,10 +166,8 @@ const applyRecorded = (
   desired: DatabaseSchema,
   start?: MigrationCheckpoint,
 ) =>
-  Effect.runPromise(
-    applyMigrations(target, files, desired, verify, start).pipe(
-      Effect.provideService(ConnectionOpener, rec.opener),
-    ),
+  interceptStatements(rec.intercept, () =>
+    Effect.runPromise(applyMigrations(target, files, desired, verify, start)),
   );
 
 const applyRecordedFailure = async (
@@ -187,12 +177,8 @@ const applyRecordedFailure = async (
   desired: DatabaseSchema,
   start?: MigrationCheckpoint,
 ): Promise<MysqlExecutionError> => {
-  const error = await Effect.runPromise(
-    Effect.flip(
-      applyMigrations(target, files, desired, verify, start).pipe(
-        Effect.provideService(ConnectionOpener, rec.opener),
-      ),
-    ),
+  const error = await interceptStatements(rec.intercept, () =>
+    Effect.runPromise(Effect.flip(applyMigrations(target, files, desired, verify, start))),
   );
   assert.ok(error instanceof MysqlExecutionError, String(error));
   return error;
@@ -205,12 +191,8 @@ const rollbackRecordedFailure = async (
   desired: DatabaseSchema,
   start: MigrationCheckpoint,
 ): Promise<MysqlExecutionError> => {
-  const error = await Effect.runPromise(
-    Effect.flip(
-      rollbackMigration(target, files, desired, verify, start).pipe(
-        Effect.provideService(ConnectionOpener, rec.opener),
-      ),
-    ),
+  const error = await interceptStatements(rec.intercept, () =>
+    Effect.runPromise(Effect.flip(rollbackMigration(target, files, desired, verify, start))),
   );
   assert.ok(error instanceof MysqlExecutionError, String(error));
   return error;
@@ -394,7 +376,7 @@ native(
       // The change happens only after migration 1's history transaction has COMMITTED.
       // finishMigration runs START TRANSACTION, INSERT INTO `__uncutsql_migrations` …, DELETE of
       // the progress row, COMMIT in one transaction (history.ts). The exactly-once query observer
-      // around the real ConnectionOpener recognizes that COMMIT — gated on having seen the history
+      // around the real connection recognizes that COMMIT — gated on having seen the history
       // INSERT, so the progress transactions' COMMITs never trigger it — and only then reads the
       // committed history through the harness client and changes the external. A statement hook
       // could not prove this ordering: its after-event runs before the driver's inspection,
@@ -474,9 +456,9 @@ native(
         "no progress row was written for migration 2",
       );
 
-      // Three broad reads: fresh preflight + the repeat before migration 1 + the repeat before
+      // Two broad reads: the fresh preflight, which covers migration 1, and the repeat before
       // migration 2 that fails. The run stops before migration 2's statements and the final recheck.
-      assert.equal(rec.record().broadReads, 3);
+      assert.equal(rec.record().broadReads, 2);
     });
     emitDiagnostic(t, scenario, runs);
   },
@@ -512,7 +494,7 @@ native("N1-3: a changed relied-on external stops the rollback before further SQL
       lastAppliedId: 1,
     });
     runs.push(upRec.record());
-    assert.equal(upRec.record().broadReads, 3, "N=1 control: preflight + repeat + final recheck");
+    assert.equal(upRec.record().broadReads, 2, "N=1 control: preflight + final recheck");
 
     await breakPair(client);
 
@@ -549,8 +531,7 @@ native("N1-3: a changed relied-on external stops the rollback before further SQL
     );
     assert.deepEqual(await progressRows(client), []);
 
-    // One broad read: the down preflight fails before the per-migration repeat (a successful
-    // down reads twice — the pure control pin).
+    // One broad read: the down preflight.
     assert.equal(downRec.record().broadReads, 1);
   });
   emitDiagnostic(t, scenario, runs);
@@ -590,18 +571,19 @@ native(
         return false;
       };
       const run1 = recorder(scenario, "run1-interrupted");
-      const stopped = await Effect.runPromise(
-        Effect.flip(
-          applyMigrations(target, [m1], desired, verify).pipe(
-            Effect.provideService(StatementHook, stopHook),
-            Effect.provideService(ConnectionOpener, run1.opener),
+      const stopped = await interceptStatements(run1.intercept, () =>
+        Effect.runPromise(
+          Effect.flip(
+            applyMigrations(target, [m1], desired, verify).pipe(
+              Effect.provideService(StatementHook, stopHook),
+            ),
           ),
         ),
       );
       assert.ok(stopped instanceof MysqlExecutionError, String(stopped));
       runs.push(run1.record());
       assert.match(stopped.message, /^Migration 1 stopped at statement 3 of 3 \(/);
-      assert.equal(run1.record().broadReads, 2, "fresh preflight + the repeat before migration 1");
+      assert.equal(run1.record().broadReads, 1, "the fresh preflight");
 
       // Statements 1–2 committed; statement 3 did not run; the progress row holds statements 1–2.
       assert.equal(await tableInSchema(client, "app", "first"), true);
@@ -634,7 +616,7 @@ native(
       assert.ok(!refused.message.includes("nothing was applied"), refused.message);
       assert.equal(refused.migrationId, 1);
       assert.deepEqual(refused.appliedIds, []);
-      assert.equal(run2.record().broadReads, 1, "the preflight-position repeat fails");
+      assert.equal(run2.record().broadReads, 1, "the preflight fails");
 
       // Progress, committed IDs and DDL are unchanged by the refusal: the COMPLETE progress row —
       // every selected column including sha256, direction, statements_total, both JSON columns,
@@ -661,10 +643,11 @@ native(
         return false;
       };
       const run3 = recorder(scenario, "run3-resumed");
-      const result = await Effect.runPromise(
-        applyMigrations(target, [m1], desired, verify).pipe(
-          Effect.provideService(StatementHook, recordHook),
-          Effect.provideService(ConnectionOpener, run3.opener),
+      const result = await interceptStatements(run3.intercept, () =>
+        Effect.runPromise(
+          applyMigrations(target, [m1], desired, verify).pipe(
+            Effect.provideService(StatementHook, recordHook),
+          ),
         ),
       );
       runs.push(run3.record());
@@ -685,9 +668,8 @@ native(
         [1],
       );
 
-      // Three broad reads: the preflight-position repeat + the per-migration repeat of the
-      // resumption + the final no-op recheck.
-      assert.equal(run3.record().broadReads, 3);
+      // Two broad reads: the preflight of the resumption and the final no-op recheck.
+      assert.equal(run3.record().broadReads, 2);
     });
     emitDiagnostic(t, scenario, runs);
   },
@@ -728,15 +710,16 @@ native(
         return false;
       };
       const run1 = recorder(scenario, "run1-apply");
-      const applied = await Effect.runPromise(
-        applyMigrations(target, [m1], desired, verify).pipe(
-          Effect.provideService(StatementHook, captureHook),
-          Effect.provideService(ConnectionOpener, run1.opener),
+      const applied = await interceptStatements(run1.intercept, () =>
+        Effect.runPromise(
+          applyMigrations(target, [m1], desired, verify).pipe(
+            Effect.provideService(StatementHook, captureHook),
+          ),
         ),
       );
       runs.push(run1.record());
       assert.deepEqual(applied, { appliedIds: [1], lastAppliedId: 1 });
-      assert.equal(run1.record().broadReads, 3, "N=1 control: preflight + repeat + final recheck");
+      assert.equal(run1.record().broadReads, 2, "N=1 control: preflight + final recheck");
 
       // The managed foreign key to the auth table applied and verified.
       assert.equal(await tableInSchema(client, "app", "child"), true);

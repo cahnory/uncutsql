@@ -908,24 +908,6 @@ export const externalMismatches = (
     ].flat();
   });
 
-/** Fails with every mismatch of {@link externalMismatches} for the externals of `model`. */
-export const checkExternals = (
-  session: MysqlSession,
-  model: DatabaseSchema,
-  options: ExternalCheckOptions,
-): Effect.Effect<void, MysqlExecutionError> =>
-  Effect.gen(function* () {
-    const mismatches = yield* externalMismatches(session, model.externals, options);
-    if (mismatches.length) {
-      const list = mismatches.map(({ message }) => message).join("; ");
-      return yield* Effect.fail(
-        new MysqlExecutionError({
-          message: `External objects do not match their declarations: ${list}`,
-        }),
-      );
-    }
-  });
-
 // ---------------------------------------------------------------------------
 // Attribution and reports (ADR 0038 Decisions 2 and 3, adapted to MySQL).
 
@@ -986,17 +968,15 @@ const migrationList = (ids: readonly number[]): string =>
  * the migrations relying on it, then the window of each external the range relies on, sorted by
  * external key. With nothing pending, no migration and no window is listed. Used only by the
  * preflight of a genuinely fresh run (no prior progress or DDL), whose headers truthfully claim
- * that nothing was applied or rolled back; every other check uses
+ * that nothing was applied; every other check uses
  * {@link formatRepeatExternalsReport}.
  */
 export const formatExternalsReport = (
-  direction: "down" | "up",
   checked: DatabaseExternals | undefined,
   mismatches: readonly ExternalMismatch[],
   migrations: readonly ExternalReliance[],
   options: ExternalCheckOptions,
 ): string => {
-  const down = direction === "down";
   const idsRelyingOn = (key: string, part?: ExternalPart) =>
     migrations
       .filter(({ externals }) => reliesOn(externals, key, options, part))
@@ -1004,7 +984,7 @@ export const formatExternalsReport = (
   const needs = mismatches.map(({ external, message, part }) => {
     const ids = idsRelyingOn(external.key, part);
     const need = ids.length
-      ? `needed by ${down ? "the down script of " : ""}${migrationList(ids)}`
+      ? `needed by ${migrationList(ids)}`
       : "declared in the lock; no migration to apply relies on it";
     return `  ${message}: ${need}`;
   });
@@ -1018,11 +998,8 @@ export const formatExternalsReport = (
         ? []
         : [`  ${label}: ${first === last ? first : `${first}–${last}`}`];
     });
-  const header = down
-    ? `External objects are not compatible with the rollback of ${migrationList(migrations.map(({ id }) => id))}; nothing was rolled back:`
-    : "External objects are not compatible with the migrations to apply; nothing was applied:";
   return [
-    header,
+    "External objects are not compatible with the migrations to apply; nothing was applied:",
     ...needs,
     ...(windows.length
       ? ["Migrations relying on each external (change one before the first or after the last):"]
@@ -1087,7 +1064,7 @@ export const checkPendingExternals = (
     const mismatches = yield* externalMismatches(session, desired.externals, options);
     if (mismatches.length) {
       return yield* failWith(
-        formatExternalsReport("up", desired.externals, mismatches, pending, options),
+        formatExternalsReport(desired.externals, mismatches, pending, options),
       );
     }
   });
@@ -1095,37 +1072,6 @@ export const checkPendingExternals = (
 /** What the down SQL of `migration` relies on, when its source says. */
 export const downExternals = ({ down }: MigrationSource): DatabaseExternals | undefined =>
   "sql" in down ? down.externals : undefined;
-
-/**
- * The fresh-form locked preflight report of a rollback (ADR 0038 Decision 2): only the tip's
- * `down.externals`, attributed to that migration. A down source without `externals` checks
- * nothing. The executor does not call this helper: a rollback always has prior DDL (its history
- * tip), so its preflight uses {@link checkRepeatExternals} with truthful non-fresh wording; this
- * helper keeps the fresh-form down report available for direct use.
- */
-export const checkDownExternals = (
-  session: MysqlSession,
-  migration: MigrationSource,
-  options: ExternalCheckOptions,
-): Effect.Effect<void, MysqlExecutionError> =>
-  Effect.gen(function* () {
-    const externals = downExternals(migration);
-    if (externals === undefined) {
-      return;
-    }
-    const mismatches = yield* externalMismatches(session, externals, options);
-    if (mismatches.length) {
-      return yield* failWith(
-        formatExternalsReport(
-          "down",
-          externals,
-          mismatches,
-          [{ externals, id: migration.id }],
-          options,
-        ),
-      );
-    }
-  });
 
 /**
  * A repeat check (ADR 0038 Decision 3, adapted to MySQL's per-statement commits): the relevant

@@ -22,7 +22,6 @@ import {
   openConnection,
   readConnectionCatalogIdentity,
   readConnectionIdentity,
-  readLowerCaseTableNames,
   setUpSession,
 } from "../src/connection.ts";
 import type { MysqlSession } from "../src/connection.ts";
@@ -231,15 +230,9 @@ test("the basic connection identity reads DATABASE() and lower_case_table_names 
   // The actual DATABASE() spelling is kept as the server returns it, case included. The basic
   // identity carries no catalog spellings: those are read separately, only when needed.
   assert.deepEqual(identity, { database: "Shop", lowerCaseTableNames: 2 });
-  // The historical reader delegates to the same single read.
-  statements.length = 0;
-  assert.equal(await Effect.runPromise(readLowerCaseTableNames(session)), 2);
-  assert.deepEqual(statements, [
-    "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names",
-  ]);
 });
 
-test("the catalog identity reads the SCHEMATA spellings with the server-flagged current row", async () => {
+test("the catalog identity reads the spelling of the server-flagged current SCHEMATA row", async () => {
   const statements: string[] = [];
   const session: MysqlSession = {
     query: async (sql) => {
@@ -252,12 +245,9 @@ test("the catalog identity reads the SCHEMATA spellings with the server-flagged 
   };
   const identity = await Effect.runPromise(readConnectionCatalogIdentity(session));
   assert.deepEqual(statements, [connectionCatalogIdentityQuery]);
-  // Every schema spelling is kept as the catalog retains it, and the server-flagged row gives
-  // the connection database's catalog spelling independently of DATABASE().
-  assert.deepEqual(identity, {
-    catalogDatabase: "Shop",
-    catalogSchemas: ["app", "Shop"],
-  });
+  // The server-flagged row gives the connection database's catalog spelling independently of
+  // DATABASE().
+  assert.deepEqual(identity, { catalogDatabase: "Shop" });
   // Zero or several flagged rows leave the catalog spelling unresolved (null), fail-closed.
   const ambiguous: MysqlSession = {
     query: async () => [

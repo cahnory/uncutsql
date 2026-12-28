@@ -1,8 +1,6 @@
-// The apply-loop external checks (ADR 0038 Decisions 2 and 3, adapted to MySQL) against a
-// statement-recording fake connection, provided through the internal ConnectionOpener seam
-// (connection-opener.ts, relatively imported and not package-exported): the whole executor runs
-// without a server, and every statement the loop issues is recorded and asserted in order. No
-// native test runs here.
+// The apply-loop external checks (ADR 0038 Decisions 2 and 3, adapted to MySQL) against the
+// statement-recording fake server: the whole executor runs without a server, and every statement
+// the loop issues is recorded and asserted in order. No native test runs here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -12,16 +10,14 @@ import { migrationSource } from "@uncutsql/conformance";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { dialect } from "@uncutsql/mysql";
 
-import { ConnectionOpener } from "../src/connection-opener.ts";
-import type { MysqlConnection, MysqlSessionSettings, MysqlTarget } from "../src/connection.ts";
-import { lowerCaseNamesMessage, sessionSqlMode } from "../src/connection.ts";
+import { lowerCaseNamesMessage } from "../src/connection.ts";
 import { connectionCatalogIdentityQuery } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
 import { mysqlExternalCatalogQueries } from "../src/externals.ts";
 import { mysqlExecutor, mysqlProfile } from "../src/index.ts";
 import { databaseList } from "../src/inspect.ts";
-
-type Row = Readonly<Record<string, unknown>>;
+import { fakeServer, historyRow, progressRow, withConnections } from "./fake-server.ts";
+import type { FakeServer, Row } from "./fake-server.ts";
 
 const modelOf = (text: string): DatabaseSchema =>
   Effect.runSync(Effect.flatMap(dialect.parse(text), (ast) => dialect.toDatabaseSchema(ast)));
@@ -63,298 +59,6 @@ const liveStat = (db: string, tbl: string, name: string, position: number, col: 
 });
 
 // ---------------------------------------------------------------------------
-// The statement-recording fake server. Core statements (session, identity, locks, history and
-// progress reads and writes, introspection and fingerprint reads) are answered here; anything
-// else — the external catalog reads and the migration DDL — defers to the test's `answer`, which
-// returns undefined for statements it does not know (then the fake throws).
-
-const historyColumns: readonly (readonly [string, string])[] = [
-  ["id", "int"],
-  ["sha256", "char(64)"],
-  ["dialect", "varchar(64)"],
-  ["format_version", "int"],
-  ["database_json", "longtext"],
-  ["catalog_json", "longtext"],
-  ["server_version", "varchar(64)"],
-  ["applied_at", "datetime(6)"],
-];
-
-const progressColumns: readonly (readonly [string, string])[] = [
-  ["id", "int"],
-  ["sha256", "char(64)"],
-  ["direction", "varchar(4)"],
-  ["statements_total", "int"],
-  ["statements_done", "int"],
-  ["database_json", "longtext"],
-  ["catalog_json", "longtext"],
-  ["last_error", "text"],
-  ["updated_at", "datetime(6)"],
-];
-
-const validationRows = (table: string): Row[] =>
-  (table === "__uncutsql_migrations" ? historyColumns : progressColumns).map(
-    ([name, type], index) => ({
-      col_key: index === 0 ? "PRI" : "",
-      coll: /^(char|varchar|text|longtext)\b/.test(type) ? "utf8mb4_bin" : null,
-      dflt: null,
-      extra: "",
-      generation: "",
-      name,
-      nullable: name === "last_error" ? "YES" : "NO",
-      type,
-    }),
-  );
-
-const unquote = (value: string): string => value.replaceAll("''", "'").replaceAll("\\\\", "\\");
-
-const EMPTY_SNAPSHOT = JSON.stringify({ namespaces: [], tables: [] });
-
-/** A scripted history row of `migration`, as the history table writes it. */
-const historyRow = (migration: MigrationSource): Row => ({
-  catalog_json: "{}",
-  database_json: EMPTY_SNAPSHOT,
-  dialect: "mysql",
-  format_version: 1,
-  id: migration.id,
-  server_version: "8.4.13",
-  sha256: migration.sha256,
-});
-
-/** A scripted progress row of `migration` in `direction` after `done` of `total` statements. */
-const progressRow = (
-  migration: MigrationSource,
-  direction: "down" | "up",
-  done: number,
-  total: number,
-): Row => ({
-  catalog_json: "{}",
-  database_json: EMPTY_SNAPSHOT,
-  direction,
-  id: migration.id,
-  last_error: null,
-  sha256: migration.sha256,
-  statements_done: done,
-  statements_total: total,
-});
-
-interface FakeServer {
-  readonly connection: MysqlConnection;
-  readonly existingTables: Set<string>;
-  readonly historyRows: Row[];
-  readonly openerCalls: { settings: MysqlSessionSettings | undefined; target: MysqlTarget }[];
-  progressRow: Row | undefined;
-  readonly statements: string[];
-}
-
-const fakeServer = (
-  answer: (sql: string, statements: readonly string[]) => readonly Row[] | undefined,
-  init: {
-    catalogIdentityRows?: Row[];
-    connectionDb?: string;
-    existingTables?: string[];
-    historyRows?: Row[];
-    lowerCaseTableNames?: number;
-    managedDatabases?: string[];
-    progressRow?: Row;
-  } = {},
-): FakeServer => {
-  const statements: string[] = [];
-  const openerCalls: { settings: MysqlSessionSettings | undefined; target: MysqlTarget }[] = [];
-  const historyRows = [...(init.historyRows ?? [])];
-  const existingTables = new Set(init.existingTables ?? []);
-  let currentProgress = init.progressRow;
-  // The introspection and fingerprint statements for the managed databases only: by default the
-  // connection database `shop` and the desired namespace `app`; an external-only desired model
-  // introspects just the connection database. The external database must never appear.
-  const managed = databaseList(init.managedDatabases ?? ["shop", "app"]);
-  const introspection = new Map(
-    Object.entries(mysqlProfile.introspection.queries(managed)).map(([key, sql]) => [sql, key]),
-  );
-  const fingerprint = new Set(Object.values(mysqlProfile.fingerprint(managed)));
-  const connection: MysqlConnection = {
-    close: async () => {},
-    destroy: () => {},
-    query: async (sql) => {
-      statements.push(sql);
-      // Session setup, version, identity and locks.
-      if (sql === "SELECT @@SESSION.lock_wait_timeout AS lock_wait_timeout") {
-        return [{ lock_wait_timeout: 31536000 }];
-      }
-      if (sql.startsWith("SELECT @@SESSION.character_set_client")) {
-        return [
-          {
-            character_set_client: "utf8mb4",
-            character_set_connection: "utf8mb4",
-            character_set_results: "utf8mb4",
-            collation_connection: "utf8mb4_0900_ai_ci",
-            foreign_key_checks: 1,
-            lock_wait_timeout: 5,
-            sql_mode: sessionSqlMode,
-          },
-        ];
-      }
-      if (sql.startsWith("SET ")) {
-        return [];
-      }
-      if (sql === "SELECT VERSION() AS version") {
-        return [{ version: "8.4.13" }];
-      }
-      if (
-        sql === "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names"
-      ) {
-        return [
-          {
-            db: init.connectionDb ?? "shop",
-            lower_case_table_names: init.lowerCaseTableNames ?? 0,
-          },
-        ];
-      }
-      if (sql === connectionCatalogIdentityQuery) {
-        // The catalog spellings, read independently of DATABASE(): by default the connection
-        // database `shop` is flagged current alongside the managed `app` and external
-        // `ext_words` schemas; tests script other spellings through init.catalogIdentityRows.
-        return (
-          init.catalogIdentityRows ?? [
-            { is_current: 0, name: "app" },
-            { is_current: 0, name: "ext_words" },
-            { is_current: 1, name: init.connectionDb ?? "shop" },
-          ]
-        );
-      }
-      if (sql.startsWith("SELECT GET_LOCK(")) {
-        return [{ acquired: 1 }];
-      }
-      if (sql.startsWith("SELECT RELEASE_LOCK(")) {
-        return [];
-      }
-      // Introspection and fingerprint of the managed databases.
-      if (sql === "SELECT DATABASE() AS db") {
-        return [{ db: "shop" }];
-      }
-      if (
-        sql ===
-        "SELECT DATABASE() AS db, @@character_set_server AS charset, @@collation_server AS coll"
-      ) {
-        return [{ charset: "utf8mb4", coll: "utf8mb4_0900_ai_ci", db: "shop" }];
-      }
-      const introspected = introspection.get(sql);
-      if (introspected !== undefined) {
-        return introspected === "schemata"
-          ? [{ charset: "utf8mb4", coll: "utf8mb4_0900_ai_ci", name: "shop" }]
-          : [];
-      }
-      if (fingerprint.has(sql)) {
-        return [];
-      }
-      // History and progress table validation, reads and writes.
-      if (sql.startsWith("SELECT TABLE_TYPE AS type FROM INFORMATION_SCHEMA.TABLES")) {
-        const table = /TABLE_NAME = '([^']+)'/.exec(sql)?.[1] ?? "";
-        return existingTables.has(table) ? [{ type: "BASE TABLE" }] : [];
-      }
-      if (
-        sql.includes("GENERATION_EXPRESSION AS generation") &&
-        sql.includes("TABLE_SCHEMA = DATABASE()")
-      ) {
-        const table = /TABLE_NAME = '([^']+)'/.exec(sql)?.[1] ?? "";
-        return existingTables.has(table) ? validationRows(table) : [];
-      }
-      const historyRead = /FROM `__uncutsql_migrations` ORDER BY id DESC LIMIT (\d+)/.exec(sql);
-      if (historyRead) {
-        return [...historyRows].reverse().slice(0, Number(historyRead[1]));
-      }
-      if (sql.includes("FROM `__uncutsql_progress` ORDER BY id")) {
-        return currentProgress === undefined ? [] : [currentProgress];
-      }
-      if (sql.startsWith("CREATE TABLE IF NOT EXISTS `__uncutsql_migrations`")) {
-        existingTables.add("__uncutsql_migrations");
-        return [];
-      }
-      if (sql.startsWith("CREATE TABLE IF NOT EXISTS `__uncutsql_progress`")) {
-        existingTables.add("__uncutsql_progress");
-        return [];
-      }
-      if (sql === "START TRANSACTION" || sql === "COMMIT" || sql === "ROLLBACK") {
-        return [];
-      }
-      const progressInsert =
-        /INSERT INTO `__uncutsql_progress`[\s\S]*?VALUES \(\s*(\d+),\s*'((?:[^']|'')*)',\s*'((?:[^']|'')*)',\s*(\d+),\s*(\d+),\s*'((?:[^']|'')*)',\s*'((?:[^']|'')*)',\s*NULL,\s*UTC_TIMESTAMP\(6\)\s*\)/.exec(
-          sql,
-        );
-      if (progressInsert) {
-        currentProgress = {
-          catalog_json: unquote(progressInsert[7]!),
-          database_json: unquote(progressInsert[6]!),
-          direction: unquote(progressInsert[3]!),
-          id: Number(progressInsert[1]),
-          last_error: null,
-          sha256: unquote(progressInsert[2]!),
-          statements_done: Number(progressInsert[5]),
-          statements_total: Number(progressInsert[4]),
-        };
-        return [];
-      }
-      const progressUpdate = /UPDATE `__uncutsql_progress` SET statements_done = (\d+)/.exec(sql);
-      if (progressUpdate) {
-        if (currentProgress !== undefined) {
-          currentProgress = { ...currentProgress, statements_done: Number(progressUpdate[1]) };
-        }
-        return [];
-      }
-      if (sql.startsWith("UPDATE `__uncutsql_progress` SET last_error")) {
-        return [];
-      }
-      const historyInsert =
-        /INSERT INTO `__uncutsql_migrations`[\s\S]*?VALUES \(\s*(\d+),\s*'((?:[^']|'')*)',\s*'((?:[^']|'')*)',\s*1,\s*'((?:[^']|'')*)',\s*'((?:[^']|'')*)',\s*'((?:[^']|'')*)',\s*UTC_TIMESTAMP\(6\)\s*\)/.exec(
-          sql,
-        );
-      if (historyInsert) {
-        historyRows.push({
-          catalog_json: unquote(historyInsert[5]!),
-          database_json: unquote(historyInsert[4]!),
-          dialect: unquote(historyInsert[3]!),
-          format_version: 1,
-          id: Number(historyInsert[1]),
-          server_version: unquote(historyInsert[6]!),
-          sha256: unquote(historyInsert[2]!),
-        });
-        return [];
-      }
-      if (sql.startsWith("DELETE FROM `__uncutsql_progress`")) {
-        currentProgress = undefined;
-        return [];
-      }
-      const historyDelete = /DELETE FROM `__uncutsql_migrations` WHERE id = (\d+)/.exec(sql);
-      if (historyDelete) {
-        const id = Number(historyDelete[1]);
-        const index = historyRows.findIndex((row) => row["id"] === id);
-        if (index >= 0) {
-          historyRows.splice(index, 1);
-        }
-        return [];
-      }
-      const answered = answer(sql, statements);
-      if (answered === undefined) {
-        throw new Error(`unexpected statement: ${sql}`);
-      }
-      return answered;
-    },
-  };
-  return {
-    connection,
-    existingTables,
-    historyRows,
-    openerCalls,
-    get progressRow() {
-      return currentProgress;
-    },
-    set progressRow(row: Row | undefined) {
-      currentProgress = row;
-    },
-    statements,
-  };
-};
-
-// ---------------------------------------------------------------------------
 // The run helpers and the shared model.
 
 const desired = modelOf(`
@@ -364,21 +68,14 @@ const desired = modelOf(`
 
 const verify = () => Effect.void;
 
-const opener = (server: FakeServer) => (target: MysqlTarget, settings?: MysqlSessionSettings) => {
-  server.openerCalls.push({ settings, target });
-  return Effect.succeed(server.connection);
-};
-
 const apply = (
   server: FakeServer,
   migrations: readonly MigrationSource[],
   target = TARGET,
   model: DatabaseSchema = desired,
 ) =>
-  Effect.runPromise(
-    mysqlExecutor(mysqlProfile)
-      .apply(target, migrations, model, verify)
-      .pipe(Effect.provideService(ConnectionOpener, opener(server))),
+  withConnections(server.open, () =>
+    Effect.runPromise(mysqlExecutor(mysqlProfile).apply(target, migrations, model, verify)),
   );
 
 const rollback = (
@@ -387,10 +84,8 @@ const rollback = (
   target = TARGET,
   model: DatabaseSchema = desired,
 ) =>
-  Effect.runPromise(
-    mysqlExecutor(mysqlProfile)
-      .rollback(target, migrations, model, verify)
-      .pipe(Effect.provideService(ConnectionOpener, opener(server))),
+  withConnections(server.open, () =>
+    Effect.runPromise(mysqlExecutor(mysqlProfile).rollback(target, migrations, model, verify)),
   );
 
 const flip = async (promise: Promise<unknown>): Promise<MysqlExecutionError> => {
@@ -474,13 +169,12 @@ test("fresh up preflight: external reads after the history and progress reads, b
   assert.match(error.message, /table ext_words\.p is missing: needed by migration 1/);
   assert.equal(error.migrationId, 1, "the preflight failure carries the current migration");
   assert.deepEqual(error.appliedIds, []);
-  // The opener received the parsed target and the active profile's session settings.
-  assert.equal(server.openerCalls.length, 1);
-  const call = server.openerCalls[0]!;
-  assert.equal(call.target.database, "shop");
-  assert.equal(call.target.host, "localhost");
-  assert.equal(call.target.socket, "/tmp/fake.sock");
-  assert.equal(call.settings, mysqlProfile.session, "the active profile's session settings");
+  // One connection, to the parsed target with the active profile's session charset.
+  assert.equal(server.openedWith.length, 1);
+  const opened = server.openedWith[0]!;
+  assert.equal(opened.database, "shop");
+  assert.equal(opened.socketPath, "/tmp/fake.sock");
+  assert.equal(opened.charset, mysqlProfile.session.clientCharset);
   // Order: the validation reads, then the external read, and no write at all.
   assertBefore(server.statements, "SELECT TABLE_TYPE AS type", TABLES_READ);
   assert.equal(countReads(server.statements, TABLES_READ), 1);
@@ -490,7 +184,7 @@ test("fresh up preflight: external reads after the history and progress reads, b
   );
 });
 
-test("fresh up run: the repeat check runs after checkScript and before createTables, startProgress and every statement", async () => {
+test("fresh up run: one external read before createTables, startProgress and every statement", async () => {
   const b1 = migrationSource({
     down: "DROP TABLE app.t1; DROP TABLE app.t2",
     id: 1,
@@ -518,19 +212,16 @@ test("fresh up run: the repeat check runs after checkScript and before createTab
   assert.equal(error.statementCount, 2);
   assert.equal(error.migrationId, 1);
   assert.deepEqual(error.appliedIds, []);
-  // Order: preflight read, then the repeat read, then the writes and statements.
-  assert.equal(countReads(server.statements, TABLES_READ), 2, "preflight and repeat reads");
-  const [preflightRead, repeatRead] = [
-    server.statements.indexOf(TABLES_READ),
-    server.statements.lastIndexOf(TABLES_READ),
-  ];
+  // Order: the preflight read, then the writes and statements.
+  assert.equal(countReads(server.statements, TABLES_READ), 1, "the preflight read only");
+  const preflightRead = server.statements.indexOf(TABLES_READ);
   const createTables = indexOf(
     server.statements,
     "CREATE TABLE IF NOT EXISTS `__uncutsql_migrations`",
   );
   const startProgress = indexOf(server.statements, "INSERT INTO `__uncutsql_progress`");
   const statement1 = indexOf(server.statements, "CREATE TABLE app.t1 (a INT NOT NULL)");
-  assert.ok(preflightRead < repeatRead && repeatRead < createTables);
+  assert.ok(preflightRead < createTables);
   assert.ok(createTables < startProgress && startProgress < statement1);
   assertBefore(
     server.statements,
@@ -604,7 +295,7 @@ test("valid up resumption: a preflight failure uses truthful non-fresh wording w
   assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
 });
 
-test("valid up resumption succeeds: repeat before createTables and the remaining statements, no startProgress", async () => {
+test("valid up resumption succeeds: preflight before createTables and the remaining statements, no startProgress", async () => {
   const server = fakeServer(withDdl(externalAnswers(true)), {
     existingTables: ["__uncutsql_migrations", "__uncutsql_progress"],
     historyRows: [historyRow(m1)],
@@ -613,20 +304,17 @@ test("valid up resumption succeeds: repeat before createTables and the remaining
   const result = await apply(server, [m1, m2]);
   assert.deepEqual(result.appliedIds, [2]);
   assert.equal(result.lastAppliedId, 2);
-  // Three external reads: the non-fresh preflight, the repeat, and the no-op recheck.
-  assert.equal(countReads(server.statements, TABLES_READ), 3);
-  const [preflightRead, repeatRead] = [
-    server.statements.indexOf(TABLES_READ),
-    server.statements.indexOf(TABLES_READ, server.statements.indexOf(TABLES_READ) + 1),
-  ];
-  // Validation reads first, then the preflight, then the repeat before any write.
+  // Two external reads: the non-fresh preflight and the no-op recheck.
+  assert.equal(countReads(server.statements, TABLES_READ), 2);
+  const preflightRead = server.statements.indexOf(TABLES_READ);
+  // Validation reads first, then the preflight, before any write.
   assertBefore(server.statements, "FROM `__uncutsql_migrations` ORDER BY id DESC", TABLES_READ);
   assertBefore(server.statements, "FROM `__uncutsql_progress` ORDER BY id", TABLES_READ);
   const createTables = indexOf(
     server.statements,
     "CREATE TABLE IF NOT EXISTS `__uncutsql_migrations`",
   );
-  assert.ok(preflightRead < createTables && repeatRead < createTables);
+  assert.ok(preflightRead < createTables);
   // Resumption: no startProgress insert, statement 1 is not re-run, statement 2 runs once.
   assert.equal(indexOf(server.statements, "INSERT INTO `__uncutsql_progress`"), -1);
   assert.equal(indexOf(server.statements, "CREATE TABLE app.t2 (a INT NOT NULL)"), -1);
@@ -705,8 +393,8 @@ test("no-op apply rechecks the desired externals with the desired-model wording"
 });
 
 test("a repeat failure after a committed migration keeps appliedIds and the committed wording", async () => {
-  // The external table changes after migration 1 commits: the preflight and migration 1's repeat
-  // pass, and migration 2's repeat fails.
+  // The external table changes after migration 1 commits: the preflight passes, and migration
+  // 2's repeat fails.
   const server = fakeServer((sql, statements) => {
     const committed = statements.some((statement) =>
       statement.startsWith("INSERT INTO `__uncutsql_migrations`"),
@@ -817,12 +505,6 @@ test("an external report failure redacts the target password directly", async ()
   );
   assert.match(error.message, /table ext_words\.\*\*\* is missing/, error.message);
   assert.ok(!error.message.includes("s3cret"), error.message);
-  // The opener captured the parsed target, which holds no password.
-  assert.equal(server.openerCalls.length, 1);
-  const call = server.openerCalls[0]!;
-  assert.ok(!JSON.stringify(call.target).includes("s3cret"));
-  assert.match(call.target.redacted, /\*\*\*/);
-  assert.equal(call.settings, mysqlProfile.session);
 });
 
 // ---------------------------------------------------------------------------
@@ -922,7 +604,7 @@ test("settings 0 and 2 accept uppercase external names, with identity versus fol
   });
   const exactResult = await apply(exact, [m1], TARGET, upperDesired("P"));
   assert.deepEqual(exactResult.appliedIds, [1]);
-  assert.equal(countReads(exact.statements, TABLES_READ), 3, "preflight + repeat + no-op recheck");
+  assert.equal(countReads(exact.statements, TABLES_READ), 2, "preflight + no-op recheck");
   // Setting 2 keeps declared spelling but resolves through the fold: declared P matches live p.
   const folded = fakeServer(withDdl(externalMatchFor("ext_words", "p")), {
     lowerCaseTableNames: 2,
@@ -935,17 +617,24 @@ test("settings 0 and 2 accept uppercase external names, with identity versus fol
   assert.deepEqual(lowerResult.appliedIds, [1]);
 });
 
-test("successful fresh up runs read the broad TABLES statement N+2 times for N pending migrations", async () => {
-  // Planner counts, verified against the control flow: range preflight (1) + one repeat per
-  // pending migration (N) + the final no-op recheck (1). Pure proof only; no latency threshold.
+test("successful fresh up runs read the broad TABLES statement N+1 times for N pending migrations", async () => {
+  // The preflight, which covers the first pending migration (1), one repeat per later migration
+  // (N-1) and the final no-op recheck (1).
   const two = fakeServer(withDdl(externalAnswers(true)));
   const twoResult = await apply(two, [m1, m2]);
   assert.deepEqual(twoResult.appliedIds, [1, 2]);
-  assert.equal(countReads(two.statements, TABLES_READ), 4, "N=2: preflight + 2 repeats + recheck");
+  assert.equal(countReads(two.statements, TABLES_READ), 3, "N=2: preflight + repeat + recheck");
+  // The second migration's repeat precedes its progress write.
+  const secondRead = two.statements.indexOf(TABLES_READ, two.statements.indexOf(TABLES_READ) + 1);
+  assert.ok(secondRead > indexOf(two.statements, "INSERT INTO `__uncutsql_migrations`"));
+  assert.ok(
+    secondRead <
+      two.statements.findLastIndex((sql) => sql.includes("INSERT INTO `__uncutsql_progress`")),
+  );
   const one = fakeServer(withDdl(externalAnswers(true)));
   const oneResult = await apply(one, [m1]);
   assert.deepEqual(oneResult.appliedIds, [1]);
-  assert.equal(countReads(one.statements, TABLES_READ), 3, "N=1: preflight + repeat + recheck");
+  assert.equal(countReads(one.statements, TABLES_READ), 2, "N=1: preflight + recheck");
   // N=0 (nothing pending): the preflight is skipped and the no-op recheck reads once.
   const zero = fakeServer(withDdl(externalAnswers(true)));
   const zeroResult = await apply(zero, []);
@@ -953,7 +642,7 @@ test("successful fresh up runs read the broad TABLES statement N+2 times for N p
   assert.equal(countReads(zero.statements, TABLES_READ), 1, "N=0: the no-op recheck only");
 });
 
-test("successful down runs read the broad TABLES statement twice with relied externals, never without", async () => {
+test("successful down runs read the broad TABLES statement once with relied externals, never without", async () => {
   const externals = desired.externals;
   assert.ok(externals !== undefined);
   const relied = migrationSource({
@@ -962,8 +651,8 @@ test("successful down runs read the broad TABLES statement twice with relied ext
     id: 1,
     up: "CREATE TABLE app.t1 (a INT NOT NULL)",
   });
-  // With relied-on externals: the down preflight and the repeat each read once (2 total); a
-  // rollback returns after its single migration, so there is no final no-op recheck.
+  // With relied-on externals: the down preflight reads once; a rollback returns after its
+  // single migration, so there is no repeat and no final no-op recheck.
   const withRelied = fakeServer(withDdl(externalAnswers(true)), {
     existingTables: ["__uncutsql_migrations", "__uncutsql_progress"],
     historyRows: [historyRow(relied)],
@@ -971,7 +660,8 @@ test("successful down runs read the broad TABLES statement twice with relied ext
   const rolledBack = await rollback(withRelied, [relied]);
   assert.equal(rolledBack.rolledBackId, 1);
   assert.equal(rolledBack.lastAppliedId, 0);
-  assert.equal(countReads(withRelied.statements, TABLES_READ), 2, "preflight + repeat");
+  assert.equal(countReads(withRelied.statements, TABLES_READ), 1, "the preflight only");
+  assertBefore(withRelied.statements, TABLES_READ, "INSERT INTO `__uncutsql_progress`");
   // Without relied-on externals both down checks read nothing, even with desired externals.
   const withoutRelied = fakeServer(withDdl(externalAnswers(true)), {
     existingTables: ["__uncutsql_migrations", "__uncutsql_progress"],
@@ -1064,16 +754,12 @@ test("setting 1 still runs a lowercase reliance identity absent from desired (in
   const result = await rollback(server, [relied]);
   assert.equal(result.rolledBackId, 1);
   assert.equal(result.lastAppliedId, 0);
-  assert.equal(countReads(server.statements, TABLES_READ), 2, "down preflight + repeat unchanged");
+  assert.equal(countReads(server.statements, TABLES_READ), 1, "the down preflight");
 });
 
 // ---------------------------------------------------------------------------
-// Non-ASCII external identities through the whole executor (decision item 11,
-// fail-closed non-ASCII): the dedicated diagnostics, the ordinary-missing
-// controls and the connection-ownership wiring, at every setting.
-
-const ALIAS = "unproven non-ASCII alias";
-const OWNERSHIP = "unproven connection-database ownership";
+// Non-ASCII external identities through the whole executor: one alias refusal and one ownership
+// refusal, each before any write. externals.test.ts holds the whole matrix.
 
 const nonAsciiDesired = (schema: string, table: string): DatabaseSchema =>
   modelOf(`
@@ -1110,50 +796,16 @@ const handDesired = (schema: string, table: string): DatabaseSchema => ({
   tables: [],
 });
 
-test("executor refuses an unproven non-ASCII alias at settings 1 and 2, ordinarily missing at setting 0", async () => {
-  for (const setting of [1, 2] as const) {
-    // Stored οσ; the declaration ος is a lowercase non-ASCII alias. At setting 1 the unchanged
-    // uppercase policy does not mask the external check (ος carries no upper-case letter), so
-    // the dedicated diagnostic proves the checker itself refuses.
-    const server = fakeServer(withDdl(externalMatchFor("ext_words", "οσ")), {
-      lowerCaseTableNames: setting,
-    });
-    const error = await flip(apply(server, [m1], TARGET, nonAsciiDesired("ext_words", "ος")));
-    assert.ok(error.message.includes(ALIAS), error.message);
-    assert.ok(error.message.includes("cannot rule out"), error.message);
-    assert.deepEqual(error.appliedIds, []);
-    // The fresh preflight read the broad statement once and wrote nothing.
-    assert.equal(countReads(server.statements, TABLES_READ), 1);
-    assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
-  }
-  // Setting 0 is exact: the same kind of pair is an ordinary missing, not the dedicated
-  // diagnostic — aliasing is ruled out by exact identity.
-  const exact = fakeServer(withDdl(externalMatchFor("ext_words", "οσ")), {
-    lowerCaseTableNames: 0,
+test("executor refuses an unproven non-ASCII alias before any write", async () => {
+  // Stored οσ; the declaration ος is a lowercase non-ASCII alias.
+  const server = fakeServer(withDdl(externalMatchFor("ext_words", "οσ")), {
+    lowerCaseTableNames: 2,
   });
-  const exactError = await flip(apply(exact, [m1], TARGET, nonAsciiDesired("ext_words", "ΟΣ")));
-  assert.ok(exactError.message.includes("is missing"), exactError.message);
-  assert.ok(!exactError.message.includes(ALIAS), exactError.message);
-  assert.deepEqual(exactError.appliedIds, []);
-});
-
-test("executor accepts exact non-ASCII spellings at settings 0, 1 and 2 with stored-spelling follow-ups", async () => {
-  for (const setting of [0, 1, 2] as const) {
-    const server = fakeServer(withDdl(externalMatchFor("ext_words", "οσ")), {
-      lowerCaseTableNames: setting,
-    });
-    const result = await apply(server, [m1], TARGET, nonAsciiDesired("ext_words", "οσ"));
-    assert.deepEqual(result.appliedIds, [1]);
-    assert.equal(countReads(server.statements, TABLES_READ), 3, "preflight + repeat + recheck");
-    assert.ok(
-      server.statements.includes(mysqlExternalCatalogQueries.columns("ext_words", "οσ")),
-      "COLUMNS used the actual stored spelling",
-    );
-    assert.ok(
-      server.statements.includes(mysqlExternalCatalogQueries.statistics("ext_words", "οσ")),
-      "STATISTICS used the actual stored spelling",
-    );
-  }
+  const error = await flip(apply(server, [m1], TARGET, nonAsciiDesired("ext_words", "ος")));
+  assert.ok(error.message.includes("unproven non-ASCII alias"), error.message);
+  assert.deepEqual(error.appliedIds, []);
+  assert.equal(countReads(server.statements, TABLES_READ), 1);
+  assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
 });
 
 test("executor refuses a connection-owned non-ASCII schema by its catalog spelling before any read", async () => {
@@ -1180,85 +832,4 @@ test("executor refuses a connection-owned non-ASCII schema by its catalog spelli
     "no external follow-up reads",
   );
   assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
-  // Distinct-database control through the same wiring: an all-ASCII schema proven distinct from
-  // the connection database proceeds to the catalog and ordinarily misses there.
-  const distinct = fakeServer(withDdl(externalAnswers(false)), {
-    catalogIdentityRows: [
-      { is_current: 0, name: "other" },
-      { is_current: 1, name: "İ" },
-    ],
-    connectionDb: "i",
-    lowerCaseTableNames: 2,
-  });
-  const distinctError = await flip(apply(distinct, [m1], TARGET, nonAsciiDesired("other", "q")));
-  assert.ok(distinctError.message.includes("is missing"), distinctError.message);
-  assert.ok(!distinctError.message.includes(OWNERSHIP), distinctError.message);
-  assert.equal(countReads(distinct.statements, TABLES_READ), 1);
-  // Unresolved ownership fails closed through the wiring: no SCHEMATA row is flagged current,
-  // so the catalog spelling is unresolved and the non-ASCII declaration is refused before reads.
-  const unresolved = fakeServer(withDdl(externalAnswers(true)), {
-    catalogIdentityRows: [{ is_current: 0, name: "i" }],
-    connectionDb: "i",
-    lowerCaseTableNames: 2,
-  });
-  const unresolvedError = await flip(apply(unresolved, [m1], TARGET, handDesired("İ", "own")));
-  assert.ok(unresolvedError.message.includes(OWNERSHIP), unresolvedError.message);
-  assert.equal(countReads(unresolved.statements, connectionCatalogIdentityQuery), 1);
-  assert.equal(countReads(unresolved.statements, TABLES_READ), 0);
-  assert.ok(unresolved.statements.every((sql) => !WRITES.test(sql.trimStart())));
-  // Tightened fail-closed ownership (review turn 17 blocker 3): no clearance rule infers
-  // distinctness from a relation-matching catalog row — that would assume the server refuses
-  // every fold-duplicate schema name, proven for ASCII pairs only — so a distinct exact
-  // non-ASCII schema at settings 1/2 is refused as unresolved before the broad TABLES read. This
-  // is the ownership-versus-exact-acceptance tension reported for a user-contract decision.
-  const nonAsciiSchema = fakeServer(withDdl(externalAnswers(true)), {
-    catalogIdentityRows: [
-      { is_current: 0, name: "öther" },
-      { is_current: 1, name: "shop" },
-    ],
-    lowerCaseTableNames: 2,
-  });
-  const nonAsciiSchemaError = await flip(
-    apply(nonAsciiSchema, [m1], TARGET, handDesired("öther", "x")),
-  );
-  assert.ok(nonAsciiSchemaError.message.includes(OWNERSHIP), nonAsciiSchemaError.message);
-  assert.deepEqual(nonAsciiSchemaError.appliedIds, []);
-  assert.equal(countReads(nonAsciiSchema.statements, connectionCatalogIdentityQuery), 1);
-  assert.equal(
-    countReads(nonAsciiSchema.statements, TABLES_READ),
-    0,
-    "refused before any TABLES read",
-  );
-  assert.ok(nonAsciiSchema.statements.every((sql) => !WRITES.test(sql.trimStart())));
-});
-
-test("setting 0 accepts an exact non-ASCII external schema end to end with an external-only model", async () => {
-  // Review turn 18 blocker 4: the model workstream's canonicalization refusal is CONDITIONAL,
-  // not universal — probed: an external-only `DECLARE EXTERNAL TABLE öther.x …` parses and
-  // builds fine (namespaces: [], tables: []), while the same declaration plus a managed
-  // `CREATE DATABASE app` is refused with UnprovenCaseAlias (the schema may alias the managed
-  // namespace). The earlier universal claim is narrowed to that reproduced case, and the
-  // setting-0 whole-loop acceptance control below uses a valid external-only desired model.
-  const externalOnly = (schema: string, table: string): DatabaseSchema =>
-    modelOf(`DECLARE EXTERNAL TABLE ${schema}.${table} (a INT NOT NULL, PRIMARY KEY (a));`);
-  const server = fakeServer(withDdl(externalMatchFor("öther", "x")), {
-    catalogIdentityRows: [
-      { is_current: 0, name: "öther" },
-      { is_current: 1, name: "shop" },
-    ],
-    lowerCaseTableNames: 0,
-    managedDatabases: ["shop"],
-  });
-  const result = await apply(server, [m1], TARGET, externalOnly("öther", "x"));
-  assert.deepEqual(result.appliedIds, [1]);
-  // Preflight + per-migration repeat + final no-op recheck, all against the stored spelling.
-  assert.equal(countReads(server.statements, TABLES_READ), 3, "preflight + repeat + recheck");
-  assert.ok(
-    server.statements.includes(mysqlExternalCatalogQueries.columns("öther", "x")),
-    "COLUMNS used the actual stored spelling",
-  );
-  assert.ok(
-    server.statements.includes(mysqlExternalCatalogQueries.statistics("öther", "x")),
-    "STATISTICS used the actual stored spelling",
-  );
 });

@@ -125,7 +125,6 @@ import {
 } from "@uncutsql/mysql/native-testing";
 import type { Cluster } from "@uncutsql/mysql/native-testing";
 
-import { ConnectionOpener } from "../src/connection-opener.ts";
 import {
   connectionCatalogIdentityQuery,
   foldConnectionName,
@@ -136,13 +135,7 @@ import {
   readConnectionIdentity,
   setUpSession,
 } from "../src/connection.ts";
-import type {
-  MysqlConnection,
-  MysqlConnectionIdentity,
-  MysqlSession,
-  MysqlSessionSettings,
-  MysqlTarget,
-} from "../src/connection.ts";
+import type { MysqlConnection, MysqlConnectionIdentity, MysqlSession } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
 import { externalMismatches, mysqlExternalCatalogQueries } from "../src/externals.ts";
 import type { ExternalCheckOptions } from "../src/externals.ts";
@@ -163,6 +156,7 @@ import {
   verifyCleanupComplete,
 } from "./external-mode-cleanup.ts";
 import type { ExternalModeCleanup, ProbeExpectation } from "./external-mode-cleanup.ts";
+import { interceptStatements } from "./fake-server.ts";
 
 const BROAD_TABLES_READ = mysqlExternalCatalogQueries.tables();
 
@@ -312,19 +306,15 @@ interface Recorded {
 }
 
 /** Wraps a real driver connection, recording every statement and each broad read with rows/ms. */
-const wrapConnection = (
-  connection: MysqlConnection,
-  recorded: Recorded,
-  tracker?: ExternalModeCleanup,
-): MysqlConnection => ({
-  close: () => connection.close(),
-  destroy: () => connection.destroy(),
-  query: async (sql: string) => {
+/** Sends one statement with `send` and records it, for a wrapped session or driver run. */
+const recordStatements =
+  (recorded: Recorded, tracker?: ExternalModeCleanup) =>
+  async (sql: string, send: () => ReturnType<MysqlConnection["query"]>) => {
     recorded.statements.push(sql);
     const broad = sql === BROAD_TABLES_READ;
     const started = broad ? performance.now() : 0;
     try {
-      const rows = await connection.query(sql);
+      const rows = await send();
       // External-URL mode: a successful CREATE DATABASE (the migration's own DDL included) is
       // tracked for the cleanup, exactly like the raw client's creates.
       tracker?.track(sql);
@@ -337,18 +327,25 @@ const wrapConnection = (
       }
       return rows;
     } catch (error) {
-      // Unknown execution outcome (review turn 18 blocker 3, strict packet since turn 19/20):
-      // the connection may have failed AFTER the server applied a CREATE — record it ambiguous
-      // unless the server demonstrably refused (strict packet: positive safe-integer errno,
-      // valid five-character SQLSTATE, sqlMessage marker), so the cleanup fails visibly instead
-      // of silently leaking. Embedded mode passes no tracker and behaves exactly as before.
+      // Unknown execution outcome: the connection may have failed AFTER the server applied a
+      // CREATE — record it ambiguous unless the server demonstrably refused (strict packet:
+      // positive safe-integer errno, valid five-character SQLSTATE, sqlMessage marker), so the
+      // cleanup fails visibly instead of silently leaking. Embedded mode passes no tracker.
       if (!isServerRefusal(error)) {
         tracker?.trackUnknown(sql);
       }
       throw error;
     }
-  },
-});
+  };
+
+const wrapConnection = (connection: MysqlConnection, recorded: Recorded): MysqlConnection => {
+  const record = recordStatements(recorded);
+  return {
+    close: () => connection.close(),
+    destroy: () => connection.destroy(),
+    query: (sql: string) => record(sql, () => connection.query(sql)),
+  };
+};
 
 interface CheckContext {
   readonly identity: MysqlConnectionIdentity;
@@ -676,8 +673,12 @@ const probeSetting = async (
           stored.appDb,
           `exactly one SCHEMATA row must be flagged current, with the expected catalog spelling ${JSON.stringify(stored.appDb)}; got ${JSON.stringify(catalog)}`,
         );
+        const schemata = await rowsOf(
+          client,
+          "SELECT SCHEMA_NAME AS name FROM INFORMATION_SCHEMA.SCHEMATA",
+        );
         assert.ok(
-          catalog.catalogSchemas.includes(stored.appDb),
+          schemata.some((schema) => schema["name"] === stored.appDb),
           "the catalog spellings include the connection database",
         );
         diagnostic["identity"] = {
@@ -1703,11 +1704,7 @@ const probeSetting = async (
         // Uppercase external declaration refused BEFORE GET_LOCK and before any write or catalog read.
         const statements: string[] = [];
         const broadReads: BroadRead[] = [];
-        const opener = (target: MysqlTarget, settings?: MysqlSessionSettings) =>
-          Effect.map(openConnection(target, settings), (connection): MysqlConnection => {
-            const recorded: Recorded = { broadReads, broadRows: [], statements };
-            return wrapConnection(connection, recorded, tracker);
-          });
+        const record = recordStatements({ broadReads, broadRows: [], statements }, tracker);
         try {
           const desired = modelOf(
             "DECLARE EXTERNAL TABLE IDM_AUTH.P (a INT NOT NULL, PRIMARY KEY (a));",
@@ -1717,11 +1714,9 @@ const probeSetting = async (
             id: 1,
             up: "CREATE TABLE idm_app.t1 (a INT NOT NULL)",
           });
-          const error = await Effect.runPromise(
-            Effect.flip(
-              applyMigrations(cluster.target(stored.appDb), [m1], desired, verify).pipe(
-                Effect.provideService(ConnectionOpener, opener),
-              ),
+          const error = await interceptStatements(record, () =>
+            Effect.runPromise(
+              Effect.flip(applyMigrations(cluster.target(stored.appDb), [m1], desired, verify)),
             ),
           );
           assert.ok(error instanceof MysqlExecutionError, String(error));
@@ -1764,30 +1759,24 @@ const probeSetting = async (
         });
         const statements: string[] = [];
         const broadReads: BroadRead[] = [];
-        const opener = (target: MysqlTarget, settings?: MysqlSessionSettings) =>
-          Effect.map(openConnection(target, settings), (connection): MysqlConnection => {
-            const recorded: Recorded = { broadReads, broadRows: [], statements };
-            return wrapConnection(connection, recorded, tracker);
-          });
+        const record = recordStatements({ broadReads, broadRows: [], statements }, tracker);
         try {
           const desired = modelOf(`
           CREATE DATABASE idm_app2;
           DECLARE EXTERNAL TABLE ${variantAuthDb}.${variantAuthTable} (a INT NOT NULL, PRIMARY KEY (a));
           CREATE TABLE idm_app2.t (a INT NOT NULL);
         `);
-          const result = await Effect.runPromise(
-            applyMigrations(cluster.target("idm_run"), [m1], desired, verify).pipe(
-              Effect.provideService(ConnectionOpener, opener),
-            ),
+          const result = await interceptStatements(record, () =>
+            Effect.runPromise(applyMigrations(cluster.target("idm_run"), [m1], desired, verify)),
           );
           assert.deepEqual(result.appliedIds, [1], "setting 2 fold acceptance end to end");
-          // Non-vacuous against skipped external checks: exactly THREE broad reads (fresh preflight
-          // + migration repeat + final no-op recheck — the established N+2 flow for N=1) and both
-          // follow-ups with the RESOLVED STORED spelling.
+          // Non-vacuous against skipped external checks: exactly TWO broad reads (fresh preflight
+          // + final no-op recheck — the N+1 flow for N=1) and both follow-ups with the RESOLVED
+          // STORED spelling.
           assert.equal(
             broadReads.length,
-            3,
-            "preflight + migration repeat + final no-op recheck each read the broad statement",
+            2,
+            "preflight + final no-op recheck each read the broad statement",
           );
           assert.ok(
             statements.includes(
@@ -1842,26 +1831,19 @@ const probeSetting = async (
         assert.ok(sigmaVariant !== undefined, "a non-ASCII sigma variant exists");
         const unicodeStatements: string[] = [];
         const unicodeBroadReads: BroadRead[] = [];
-        const unicodeOpener = (target: MysqlTarget, settings?: MysqlSessionSettings) =>
-          Effect.map(openConnection(target, settings), (connection): MysqlConnection => {
-            const recorded: Recorded = {
-              broadReads: unicodeBroadReads,
-              broadRows: [],
-              statements: unicodeStatements,
-            };
-            return wrapConnection(connection, recorded, tracker);
-          });
+        const unicodeRecord = recordStatements(
+          { broadReads: unicodeBroadReads, broadRows: [], statements: unicodeStatements },
+          tracker,
+        );
         try {
           const unicodeDesired = modelOf(`
           CREATE DATABASE idm_app2;
           DECLARE EXTERNAL TABLE ${sigmaPair.db}.${sigmaVariant} (a INT NOT NULL, PRIMARY KEY (a));
           CREATE TABLE idm_app2.t (a INT NOT NULL);
         `);
-          const unicodeError = await Effect.runPromise(
-            Effect.flip(
-              applyMigrations(cluster.target("idm_run"), [m1], unicodeDesired, verify).pipe(
-                Effect.provideService(ConnectionOpener, unicodeOpener),
-              ),
+          const unicodeError = await interceptStatements(unicodeRecord, () =>
+            Effect.runPromise(
+              Effect.flip(applyMigrations(cluster.target("idm_run"), [m1], unicodeDesired, verify)),
             ),
           );
           assert.ok(unicodeError instanceof MysqlExecutionError, String(unicodeError));

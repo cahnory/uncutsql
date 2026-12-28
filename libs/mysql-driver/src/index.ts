@@ -18,10 +18,10 @@ import type {
 } from "@uncutsql/core";
 
 import { catalogFingerprint, fingerprintDifferences } from "./catalog.ts";
-import { ConnectionOpener } from "./connection-opener.ts";
 import {
   checkNameCase,
   foldConnectionName,
+  openConnection,
   parseTarget,
   readConnectionIdentity,
   redactMessageOf,
@@ -246,10 +246,8 @@ const withConnection = <A, E, R>(
 ): Effect.Effect<A, E | MysqlExecutionError, R> =>
   Effect.gen(function* () {
     const parsed = yield* parseTarget(target, undefined, profile);
-    // The internal seam: pure tests provide a statement-recording fake connection.
-    const open = yield* ConnectionOpener;
     return yield* Effect.acquireUseRelease(
-      open(parsed, profile.session),
+      openConnection(parsed, profile.session),
       (connection) =>
         Effect.gen(function* () {
           yield* setUpSession(connection, parsed, profile.session);
@@ -277,6 +275,27 @@ const checkpointOf =
         (error) => new MysqlExecutionError({ message: redact(driver, error.message, target) }),
       ),
     );
+
+/**
+ * Checks the externals `migration` runs against in `direction` (the desired ones up, its own
+ * down externals for a rollback), attributed to it alone.
+ */
+const checkMigrationExternals = (
+  session: MysqlConnection,
+  direction: "down" | "up",
+  desired: DatabaseSchema,
+  migration: MigrationSource,
+  options: ExternalCheckOptions,
+) => {
+  const relied = direction === "down" ? downExternals(migration) : migration.externals;
+  return checkRepeatExternals(
+    session,
+    direction,
+    direction === "down" ? relied : desired.externals,
+    { externals: relied, id: migration.id },
+    options,
+  );
+};
 
 const runMigrations = <V extends Error, RV>(
   driver: Driver,
@@ -425,9 +444,12 @@ const runMigrations = <V extends Error, RV>(
                 );
               }
             }
+            // Whether this iteration's externals are checked by the preflight below.
+            let preflightRan = false;
             if (!preflighted) {
               preflighted = true;
               if (externalOptions !== undefined && next !== undefined) {
+                preflightRan = true;
                 // ADR 0038 Decision 2: the locked preflight, after the SELECT-only history,
                 // progress and validation reads and before any history or progress table
                 // creation or migration SQL. A genuinely fresh run (no prior progress or DDL)
@@ -438,21 +460,12 @@ const runMigrations = <V extends Error, RV>(
                 if (!down && history.lastId === 0 && progress === undefined) {
                   const pending = migrations.slice(migrations.indexOf(next));
                   yield* checkPendingExternals(session, desired, pending, externalOptions);
-                } else if (down) {
-                  const relied = downExternals(next);
-                  yield* checkRepeatExternals(
-                    session,
-                    "down",
-                    relied,
-                    { externals: relied, id: next.id },
-                    externalOptions,
-                  );
                 } else {
-                  yield* checkRepeatExternals(
+                  yield* checkMigrationExternals(
                     session,
-                    "up",
-                    desired.externals,
-                    { externals: next.externals, id: next.id },
+                    direction,
+                    desired,
+                    next,
                     externalOptions,
                   );
                 }
@@ -514,29 +527,13 @@ const runMigrations = <V extends Error, RV>(
               sql = next.down.sql;
             }
             const statements = yield* driver.script.checkScript(sql);
-            if (externalOptions !== undefined) {
+            if (externalOptions !== undefined && !preflightRan) {
               // ADR 0038 Decision 3, adapted to MySQL's per-statement commits: the repeat check
               // runs after the script is selected and checked, and before any history or
               // progress table creation, progress write or statement. It attributes to this
-              // migration alone, with wording that does not claim nothing was applied.
-              if (down) {
-                const relied = downExternals(next);
-                yield* checkRepeatExternals(
-                  session,
-                  "down",
-                  relied,
-                  { externals: relied, id: next.id },
-                  externalOptions,
-                );
-              } else {
-                yield* checkRepeatExternals(
-                  session,
-                  "up",
-                  desired.externals,
-                  { externals: next.externals, id: next.id },
-                  externalOptions,
-                );
-              }
+              // migration alone, with wording that does not claim nothing was applied. The
+              // iteration that ran the preflight has just read these externals.
+              yield* checkMigrationExternals(session, direction, desired, next, externalOptions);
             }
             if (!tablesReady) {
               yield* createTables(session, driver.history);
