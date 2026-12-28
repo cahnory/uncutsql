@@ -296,19 +296,12 @@ export type NonAsciiAliasCandidate =
  * - the verdict names the side that carries the non-ASCII spelling: `target` when the reference
  *   itself does, `declaration` with the candidate otherwise, so every message stays truthful.
  *
- * A reference whose parts are proven distinct from every declaration — an all-ASCII name whose
- * proven fold differs, an all-ASCII database whose proven fold differs — is genuinely missing
- * and keeps its ordinary absence. Purely managed documents involve no externals and keep their
+ * A reference whose name or database is proven distinct from every declaration's
+ * (`compareNameParts`) is genuinely missing and keeps its ordinary absence. Purely managed documents involve no externals and keep their
  * managed behavior untouched, and managed declarations never trigger this — only external ones
  * do. The function is total: an ill-typed identity (a JSON-restored model the shape gates have
  * not refused yet) yields no verdict rather than a defect, and the writer refuses it with its
  * own typed error.
- *
- * The candidacy is deliberately fail-closed wherever a non-ASCII character is involved (review
- * turn 21 blocker 3): no code-point length or position premise is claimed, so an unresolved
- * reference near a non-ASCII declaration — including a different-length true-missing name — is
- * refused too. That over-refusal is the documented price of inventing no Unicode mapping; the
- * native-proven İ/i and ΟΣ/οσ directions stay refused either way.
  */
 export const nonAsciiAliasCandidate = (
   externals: VisibleExternals,

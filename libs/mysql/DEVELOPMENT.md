@@ -672,6 +672,15 @@ Statements come in the phase order of ADR 0010 Decision 2, in these forms:
 Names are bare or in backticks, never in `"`. The script has no transaction control, `SET`,
 `USE`, `LOCK TABLES`, `DELIMITER`, version comment or optimizer hint.
 
+## External name comparison
+
+References to external tables never fold a non-ASCII letter. Two database or table name parts are
+distinct when they have different numbers of code points or, at some position, two different ASCII
+characters after the ASCII fold, or a non-ASCII difference involving a non-letter. Parts that are
+neither equal nor distinct under this rule, nor ASCII case variants, may alias: the reference is
+refused (`UnprovenCaseAlias`). The driver applies the same rule to catalog rows and
+connection-database ownership under `lower_case_table_names` 1 and 2; setting 0 is exact.
+
 ## Breaking changes
 
 - SCR-06-5: `ModelProfile` gains the required `addedNames`, `columnChecks`, `derivedNames`,

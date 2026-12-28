@@ -47,47 +47,43 @@ export const referencePartKey = (name: string): string =>
 /** The proven relation between two spellings of one name part (fail-closed non-ASCII, decision 2026-12-25 item 11). */
 export type NamePartRelation = "case-variant" | "distinct" | "exact" | "unproven";
 
+const alphabetic = /\p{Alphabetic}/u;
+
 /**
- * Whether two spellings of one name part can be case variants under SOME identifier fold — the
- * fail-closed candidacy test (decision 2026-12-25 item 11, review turns 20-21). It decides only
- * what is PROVEN, and claims no universal fold property:
- * - two all-ASCII spellings are decided completely by the proven ASCII fold: equal folds can be
- *   case variants, different folds are proven distinct (the ASCII fold is proven and complete
- *   for ASCII letters);
- * - a pair with a non-ASCII character involved is NEVER proven distinct here: no code-point
- *   length preservation, position alignment or per-character mapping is claimed for every
- *   supported fold and setting — the native probes prove only the pairs they ran (İ stored as
- *   i, Σ stored as σ) — so the pair conservatively remains a possible alias and callers refuse
- *   it with the dedicated diagnostic instead of an ordinary absence.
- *
- * Exact spellings and proven ASCII case variants satisfy the test trivially. It is a superset
- * relation used only to decide candidacy, never to resolve: no Unicode mapping is invented, and
- * a pair it accepts is refused rather than resolved. The price is documented over-refusal: an
- * unresolved reference near a non-ASCII declaration — including a different-length true-missing
- * name — is refused rather than reported as ordinarily missing. Private to this module: the
- * relation callers read is `compareNameParts` below.
+ * Whether two spellings of one name part can be case variants. A server fold maps one code point
+ * to one and only changes letters, so the spellings must have as many code points and, at each
+ * position, hold equal characters, two ASCII characters with equal ASCII folds, or two letters of
+ * which at least one is non-ASCII (no fold of those is proven). It decides candidacy only, never
+ * resolution: a pair it accepts is refused, not resolved. The driver applies the same rule.
  */
 const possibleCaseVariant = (left: string, right: string): boolean => {
-  if (isAsciiName(left) && isAsciiName(right)) {
-    return lowercaseAscii(left) === lowercaseAscii(right);
-  }
-  return true;
+  const characters = [...left];
+  const others = [...right];
+  return (
+    characters.length === others.length &&
+    characters.every((character, index) => {
+      const other = others[index] ?? "";
+      if (character === other) {
+        return true;
+      }
+      return isAsciiName(character) && isAsciiName(other)
+        ? lowercaseAscii(character) === lowercaseAscii(other)
+        : alphabetic.test(character) && alphabetic.test(other);
+    })
+  );
 };
 
 /**
  * The proven relation between two spellings of one database, table or view name part:
  * - `exact` — the spellings are identical;
  * - `case-variant` — the part keys are equal but the spellings differ. A non-ASCII part keys
- *   exactly, so the differing characters must be ASCII letters differing only in case: the case
- *   difference is PROVEN by the ASCII fold, whatever the setting;
- * - `distinct` — PROVEN distinct: both spellings are all-ASCII and their proven folds differ.
- *   No non-ASCII pair is ever called distinct — no length or position premise is claimed (review
- *   turn 21 blocker 3);
- * - `unproven` — a non-ASCII character is involved and the spellings are neither exact nor
- *   proven fold-equal. No fold is proven in either direction (MySQL stored ΟΣ as οσ where
- *   JavaScript folds to ος, and İ as i where JavaScript produces i+U+0307), so the pair may
- *   alias: callers refuse it with the dedicated diagnostic instead of asserting a case relation
- *   or reporting an ordinary absence. No Unicode mapping is invented to decide any of it.
+ *   exactly, so both spellings are all-ASCII: the case difference is proven by the ASCII fold,
+ *   whatever the setting;
+ * - `distinct` — the spellings cannot be case variants (see `possibleCaseVariant`);
+ * - `unproven` — the spellings differ in non-ASCII letters, whose folds are not proven (MySQL
+ *   stored ΟΣ as οσ where JavaScript folds to ος, and İ as i where JavaScript produces
+ *   i+U+0307), so the pair may alias: callers refuse it with the dedicated diagnostic instead of
+ *   asserting a case relation or reporting an ordinary absence. No Unicode mapping is invented.
  *
  * Managed name comparison keeps `caseKey` above, unchanged; this relation serves the external
  * declaration, namespace, seed and reference paths only.

@@ -1653,10 +1653,8 @@ test("a procedure target or drop guard that may alias an external declaration is
       what,
     );
   }
-  // A managed procedure is unchanged, and a genuinely missing target stays allowed when every
-  // declaration is all-ASCII and proven distinct from it (the proven ASCII fold decides), as
-  // before the fail-closed relation existed. Near a non-ASCII declaration a missing target is
-  // over-refused instead — the documented fail-closed price (review turn 21 blocker 3).
+  // A managed procedure is unchanged, and a missing target proven distinct from every
+  // declaration stays allowed.
   const managed = lower(
     { procedures: [{ _tag: "DropTable", table: model.tables[0]! }] },
     model,
@@ -1818,42 +1816,5 @@ test("a foreign key or view read that may alias an external declaration is refus
   assert.ok(
     Result.isSuccess(viewExactResult),
     Result.isFailure(viewExactResult) ? viewExactResult.failure.message : "",
-  );
-});
-
-test("a combining-mark procedure target against a non-ASCII declaration is refused (review turn 21, blocker 3)", () => {
-  // İ is one code point and i+U+0307 is two: no length premise is claimed, so the hand-restored
-  // target is an unproven alias of the declaration and is refused — where the length shortcut
-  // once called the pair proven distinct and the DropTable lowered successfully.
-  const I_DOT = "İ";
-  const combining = "i\u0307";
-  const model = modelOf(`DECLARE EXTERNAL TABLE ext.${I_DOT} (id INT PRIMARY KEY);
-    CREATE TABLE c (x INT);`);
-  const external = (model.externals?.tables ?? [])[0]!;
-  const result = lower(
-    {
-      procedures: [
-        {
-          _tag: "DropTable",
-          table: { ...external, identity: { name: combining, schema: "ext" }, name: combining },
-        },
-      ],
-    },
-    model,
-    model,
-  );
-  assert.ok(Result.isFailure(result), "the combining-mark DropTable lowered");
-  assert.ok(result.failure instanceof MigrationPlanError);
-  assert.deepEqual(
-    result.failure.diagnostics.map(({ code }) => code),
-    ["UnprovenCaseAlias"],
-  );
-  assert.match(result.failure.diagnostics[0]!.message, /no Unicode fold is proven/);
-  // The exact control keeps its UnsupportedExternal refusal.
-  const exact = lower({ procedures: [{ _tag: "DropTable", table: external }] }, model, model);
-  assert.ok(Result.isFailure(exact) && exact.failure instanceof MigrationPlanError);
-  assert.deepEqual(
-    exact.failure.diagnostics.map(({ code }) => code),
-    ["UnsupportedExternal"],
   );
 });

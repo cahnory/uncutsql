@@ -450,34 +450,6 @@ test("canonical refuses a managed reference that may alias an omitted external (
   assert.ok(Result.isSuccess(canonicalResult(unrelated)));
 });
 
-test("canonical refuses a combining-mark alias of a non-ASCII external reference (review turn 21, blocker 3)", () => {
-  // İ is one code point and i+U+0307 is two: no length premise is claimed, so the hand-restored
-  // alias is unproven and canonical refuses it before omitting the externals — where the length
-  // shortcut once accepted the model and omitted the externals silently.
-  const I_DOT = "İ";
-  const combining = "i\u0307";
-  const exact = modelOf(`DECLARE EXTERNAL TABLE ext.${I_DOT} (id INT PRIMARY KEY);
-    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${I_DOT} (id));`);
-  assert.ok(Result.isSuccess(canonicalResult(exact)), "the exact model canonicalizes");
-  const aliased: DatabaseSchema = {
-    ...exact,
-    tables: exact.tables.map((item) => ({
-      ...item,
-      constraints: item.constraints.map((constraint) =>
-        constraint.kind === "ForeignKey"
-          ? { ...constraint, properties: { ...constraint.properties, table: combining } }
-          : constraint,
-      ),
-    })),
-  };
-  const result = canonicalResult(aliased);
-  assert.ok(Result.isFailure(result), "the combining-mark alias canonicalized");
-  assert.match(result.failure.message, /no Unicode fold is proven/);
-  // The writer refuses the same restored model, in its own channel.
-  const written = Effect.runSync(Effect.result(fromDatabaseSchema(aliased)));
-  assert.ok(Result.isFailure(written));
-});
-
 // Review turn 22, item 2: the shared gateway proves declarations in an external-only model that
 // cannot see the managed relations, and the whole-model reference gate checks references, not
 // declaration identities — so a hand-restored managed/external declaration alias once dropped

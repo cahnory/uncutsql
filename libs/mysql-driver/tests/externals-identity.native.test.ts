@@ -70,7 +70,7 @@
 // while setting 0 keeps exact schema acceptance (review turn 17 blocker 3; the acceptance tension
 // is reported for a user-contract decision). A zero-match
 // declaration is an ordinary "is missing" ONLY when the declaration and candidate evidence rule
-// non-ASCII aliasing out (no possibly-aliasing candidate row, or all-ASCII on both sides);
+// non-ASCII aliasing out (no candidate row differs from it only by ASCII case and non-ASCII letters);
 // otherwise it gets the dedicated truthful disjunction "is missing or has an unproven non-ASCII
 // alias … cannot rule out", which never claims an alias exists. The server may still accept such
 // aliases in SQL — its answers are recorded, not asserted consistent, for non-ASCII pairs; ASCII
@@ -1653,13 +1653,14 @@ const probeSetting = async (
             variantResult.fk = fk;
             const refused = messages.some((message) => message.includes(ALIAS));
             variantResult.refused = refused;
-            if (setting === 0) {
+            // Another code-point length proves the variant distinct at every setting.
+            if (setting === 0 || [...variantName].length !== [...storedName].length) {
               assert.ok(
                 messages.some((message) => message.includes("is missing")) && !refused,
-                `setting 0 exact identity: variant ${JSON.stringify(variantName)} is ordinarily missing, got ${messages.join("; ")}`,
+                `setting ${setting}: variant ${JSON.stringify(variantName)} is ordinarily missing, got ${messages.join("; ")}`,
               );
               notes.push(
-                `setting 0 non-ASCII variant ${JSON.stringify(variantName)}: server FK answer recorded (platform-dependent lookup), checker exactness asserted`,
+                `setting ${setting} non-ASCII variant ${JSON.stringify(variantName)}: server FK answer recorded, ordinary missing asserted`,
               );
             } else {
               assert.ok(

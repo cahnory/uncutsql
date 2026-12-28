@@ -861,10 +861,7 @@ const walkSchema = (
           // managed path. The managed-precedence guard above uses the same fail-closed part key,
           // so a managed relation keeps precedence only on an exact or proven-ASCII match, and
           // purely managed documents involve no externals, so managed behavior is untouched. The
-          // candidacy is deliberately broad (see `nonAsciiAliasCandidate`): an all-ASCII reference
-          // in a database that declares a non-ASCII external name is refused too — the price of
-          // inventing no Unicode mapping — and the message names the side that carries the
-          // non-ASCII spelling.
+          // message names the side that carries the non-ASCII spelling.
           const alias = nonAsciiAliasCandidate(resolution, declarationEvents, target);
           if (alias !== undefined) {
             local(

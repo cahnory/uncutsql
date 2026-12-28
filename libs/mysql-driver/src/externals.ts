@@ -26,9 +26,8 @@
 // the broad statement uncached to observe intervening changes. One relation-match resolves the
 // table, and its ACTUAL returned TABLE_SCHEMA/TABLE_NAME spelling drives the COLUMNS and
 // STATISTICS reads; more than one match is ambiguous and fails closed. Zero matches are an
-// ordinary "is missing" ONLY when non-ASCII aliasing is ruled out by the evidence — no
-// possibly-aliasing candidate row exists, or the declaration and every possibly-aliasing
-// candidate are all-ASCII, where the proven fold is complete on both sides; otherwise the check
+// ordinary "is missing" ONLY when no candidate row could alias the declaration (couldAliasPart:
+// lengths, ASCII positions or non-letters prove the rest distinct); otherwise the check
 // refuses with a truthful disjunction ("is missing or has an unproven non-ASCII alias …"), which
 // never claims an alias exists, only that the declaration and catalog evidence cannot rule one
 // out. Those follow-ups select TABLE_SCHEMA/TABLE_NAME and the check filters their rows by the
@@ -43,9 +42,9 @@
 // INFORMATION_SCHEMA.SCHEMATA retains (so an exact non-ASCII match can never bypass ownership)
 // requires the SCHEMATA read, which therefore runs only after the static pass found nothing and
 // at least one table remains, and always before the broad TABLES read. When neither spelling
-// relation-matches: setting 0 is exact and decides; two all-ASCII spellings are decided by the
-// proven fold; everything else — any non-ASCII part on either side — is UNRESOLVED and fails
-// closed with its own dedicated refusal rather than proceeding as an external. No rule clears a
+// relation-matches: setting 0 is exact and decides; a declaration that cannot alias the
+// connection spelling is distinct; one differing from it in non-ASCII letters is UNRESOLVED and
+// fails closed with its own dedicated refusal rather than proceeding as an external. No rule clears a
 // declaration by relation-matching some OTHER catalog row: that would assume the server refuses
 // every fold-duplicate schema name, proven for ASCII pairs only, so potentially aliasing rows
 // are never treated as proof of distinctness.
@@ -238,44 +237,41 @@ const externalPartKey = (part: string, lowerCaseTableNames: number): string =>
 const externalPartsEqual = (left: string, right: string, lowerCaseTableNames: number): boolean =>
   externalPartKey(left, lowerCaseTableNames) === externalPartKey(right, lowerCaseTableNames);
 
-/**
- * Whether two identity parts could be server-fold aliases of each other: relation-equal, or
- * either side non-ASCII, whose server fold is unproven. This invents no mapping — it only
- * refuses to rule aliasing out where the proven ASCII fold cannot decide.
- */
-const couldAliasPart = (left: string, right: string, lowerCaseTableNames: number): boolean =>
-  externalPartsEqual(left, right, lowerCaseTableNames) || !isAsciiPart(left) || !isAsciiPart(right);
+const alphabetic = /\p{Alphabetic}/u;
 
 /**
- * Whether non-ASCII aliasing is RULED OUT for an unresolved declaration, from both the
- * declaration and the candidate evidence (decision item 11). Aliasing is ruled out only when no
- * possibly-aliasing candidate row exists (nothing visible to alias to), or when the declaration
- * and every possibly-aliasing candidate are all-ASCII, where the proven fold is complete on
- * both sides. A candidate is possibly-aliasing when both of its parts could alias the
- * declaration's parts; a row in a proven-distinct all-ASCII schema is not evidence. Everything
- * else cannot rule aliasing out and gets the dedicated truthful refusal, which claims no alias
- * exists — only that the evidence cannot rule one out.
+ * Whether two identity parts could be server-fold aliases of each other under settings 1 and 2,
+ * by the dialect's rule: as many code points and, at each position, equal characters, two ASCII
+ * characters with equal ASCII folds, or two letters of which at least one is non-ASCII (no fold
+ * of those is proven). This invents no mapping: a pair it rejects is proven distinct.
  */
-const aliasingRuledOut = (
-  candidates: readonly Row[],
-  database: string,
-  name: string,
-  lowerCaseTableNames: number,
-): boolean => {
-  const relevant = candidates.filter(
-    (row) =>
-      couldAliasPart(database, text(row["db"]), lowerCaseTableNames) &&
-      couldAliasPart(name, text(row["name"]), lowerCaseTableNames),
+const couldAliasPart = (left: string, right: string): boolean => {
+  const characters = [...left];
+  const others = [...right];
+  return (
+    characters.length === others.length &&
+    characters.every((character, index) => {
+      const other = others[index] ?? "";
+      if (character === other) {
+        return true;
+      }
+      return isAsciiPart(character) && isAsciiPart(other)
+        ? asciiFoldPart(character) === asciiFoldPart(other)
+        : alphabetic.test(character) && alphabetic.test(other);
+    })
   );
-  if (relevant.length === 0) {
-    return true;
-  }
-  const declarationNonAscii = !isAsciiPart(database) || !isAsciiPart(name);
-  const candidateNonAscii = relevant.some(
-    (row) => !isAsciiPart(text(row["db"])) || !isAsciiPart(text(row["name"])),
-  );
-  return !declarationNonAscii && !candidateNonAscii;
 };
+
+/**
+ * Whether aliasing is RULED OUT for an unresolved declaration under settings 1 and 2: no
+ * candidate row has both parts able to alias the declaration's. Such a row did not resolve, so it
+ * differs in non-ASCII letters and gets the dedicated refusal, which claims no alias exists —
+ * only that the evidence cannot rule one out.
+ */
+const aliasingRuledOut = (candidates: readonly Row[], database: string, name: string): boolean =>
+  !candidates.some(
+    (row) => couldAliasPart(database, text(row["db"])) && couldAliasPart(name, text(row["name"])),
+  );
 
 /**
  * An external table's identity for attribution and its name in messages. The key canonicalizes
@@ -638,10 +634,9 @@ export const mysqlExternalCatalogQueries: ExternalCatalogQueries = Object.freeze
  * catalog spelling INFORMATION_SCHEMA.SCHEMATA retains, read independently in connection.ts —
  * under the per-part relation, so an exact non-ASCII match can never bypass ownership (the
  * setting-2 reproduction: DATABASE() = i, catalog TABLE_SCHEMA = İ, declaration İ.own). When
- * neither spelling relation-matches: setting 0 is exact and decides; two all-ASCII spellings are
- * decided by the proven fold — which already said no match, and the catalog spelling of the same
- * database folds identically, so no catalog row can re-match an all-ASCII declaration the
- * connection spelling refused. Everything else — any non-ASCII part on either side — is
+ * neither spelling relation-matches: setting 0 is exact and decides; a declaration that cannot
+ * alias the connection spelling (see {@link couldAliasPart}) is distinct, since the catalog
+ * spelling is the same database. A declaration differing from it in non-ASCII letters is
  * UNRESOLVED and fails closed. No clearance rule infers distinctness from a relation-matching
  * catalog row OTHER than the connection database's: that would assume the server refuses every
  * fold-duplicate schema name, which is proven for ASCII pairs only — not for non-ASCII alias
@@ -662,10 +657,7 @@ const connectionOwnership = (
   if (setting === 0) {
     return "distinct";
   }
-  if (isAsciiPart(database) && isAsciiPart(options.connectionDatabase)) {
-    return "distinct";
-  }
-  return "unresolved";
+  return couldAliasPart(database, options.connectionDatabase) ? "unresolved" : "distinct";
 };
 
 /**
@@ -803,14 +795,13 @@ const checkTable = (
         externalPartsEqual(text(row["name"]), table.name, options.lowerCaseTableNames),
     );
     if (matching.length === 0) {
-      // Fail-closed non-ASCII (decision item 11): an unresolved declaration is an ordinary
-      // missing ONLY when the declaration and candidate evidence rule non-ASCII aliasing out.
+      // An unresolved declaration is an ordinary missing only when no candidate could alias it.
       // Otherwise the check refuses with a truthful disjunction — it never claims an alias
       // exists, only that the evidence cannot rule one out — and demands the exact stored
       // spelling rather than inventing a Unicode mapping.
       if (
         options.lowerCaseTableNames !== 0 &&
-        !aliasingRuledOut(candidates, database, table.name, options.lowerCaseTableNames)
+        !aliasingRuledOut(candidates, database, table.name)
       ) {
         return [
           mismatchOf(

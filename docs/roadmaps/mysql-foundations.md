@@ -116,7 +116,7 @@ Decided by the user on 2026-12-28: the compatibility layer goes; code with no pr
 
 **Bugs.**
 
-- [ ] `libs/mysql/src/model/names.ts` `possibleCaseVariant`: a pair is `distinct` whenever ASCII positions or code-point lengths prove it; only pairs whose differing characters are all non-ASCII letters stay `unproven`. Tests: `ext.café` beside `ext.orders` is accepted; an FK to missing `ext.orders` next to `ext.café` is an ordinary absence; `bäse.t` does not affect references to `other.t`; the native İ/i and Σ/σ cases stay unproven.
+- [x] `libs/mysql/src/model/names.ts` `possibleCaseVariant`: a pair is `distinct` whenever ASCII positions or code-point lengths prove it; only pairs whose differing characters are all non-ASCII letters stay `unproven`. Tests: `ext.café` beside `ext.orders` is accepted; an FK to missing `ext.orders` next to `ext.café` is an ordinary absence; `bäse.t` does not affect references to `other.t`; the native İ/i and Σ/σ cases stay unproven. Status: done; the driver follows the same rule.
 - [ ] Language service with externals: `analyze` and `complete` pass `context.externals` to `toDatabaseSchema` as PostgreSQL does, so a `.down.sql` in a project with external tables is analyzed; remove `externalsAreEmpty`. Test from the CLI `down-context.ts` shape.
 - [x] `model/data-resolution.ts` `resolveInsert`: an `INSERT` into a table with a `CHECK` is `NotModelledYet` (as `DEFAULT`, `AUTO_INCREMENT` and generated columns are), until the check is evaluated.
 - [x] `database.ts` `proveSeedTables`: a seed that fails its proof is reported (`NotModelledYet` naming the table), never dropped.

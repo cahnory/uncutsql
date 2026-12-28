@@ -181,10 +181,8 @@ const foreignKeyDiagnostics = (
         // external declaration, is refused with the dedicated diagnostic instead of being
         // silently skipped — generate must not emit SQL naming a possible alias (review turn 20,
         // blocker 3). Managed precedence (the exact maps and the guard above) and view precedence
-        // are unchanged. A target PROVEN DISTINCT from every declaration — an all-ASCII miss
-        // whose proven folds differ — stays deferred to the server, as before; near a non-ASCII
-        // declaration a miss is over-refused instead, the documented fail-closed price of
-        // claiming no universal fold property (review turn 21, blocker 3).
+        // are unchanged. A target PROVEN DISTINCT from every declaration (`compareNameParts`)
+        // stays deferred to the server.
         if (
           identity.schema === undefined ||
           typeof identity.name !== "string" ||
@@ -408,9 +406,8 @@ const viewDiagnostics = (model: DatabaseSchema): readonly MigrationDiagnostic[] 
       // A read that matches no relation exactly and may alias an external declaration is refused
       // with the dedicated diagnostic before the missing-relation one — generate must not emit
       // SQL naming a possible alias. Managed precedence keeps the existing diagnostic, as the
-      // replay walk's guard gives it. A read PROVEN DISTINCT from every declaration — an
-      // all-ASCII miss — keeps the missing-relation diagnostic too; near a non-ASCII declaration
-      // it is over-refused instead, the documented fail-closed price (review turn 21, blocker 3).
+      // replay walk's guard gives it. A read PROVEN DISTINCT from every declaration — a
+      // target `compareNameParts` tells apart — keeps the missing-relation diagnostic too.
       const alias = managedPrecedence
         ? undefined
         : nonAsciiAliasCandidate(aliasContext.externals, aliasContext.events, target);
@@ -891,9 +888,8 @@ const externalProcedureDiagnostics = (
     // but may alias an external declaration — the part key intentionally keeps non-ASCII
     // spellings exact, so the registries alone cannot see the alias — is refused with the
     // dedicated diagnostic. No SQL naming a possible alias is ever emitted, and no requested
-    // operation returns an empty success. A target PROVEN DISTINCT from every declaration — an
-    // all-ASCII miss — stays allowed, as before; near a non-ASCII declaration a miss is
-    // over-refused instead, the documented fail-closed price (review turn 21, blocker 3).
+    // operation returns an empty success. A target PROVEN DISTINCT from every declaration
+    // (`compareNameParts`) stays allowed.
     const alias = nonAsciiAliasCandidate(
       registries.externals,
       registries.events,
