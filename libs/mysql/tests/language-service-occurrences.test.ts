@@ -215,15 +215,7 @@ test("RENAME TABLE sources are occurrences and destinations declarations, atomic
   );
 });
 
-test("occurrences stay out of closed, refused and external statements", () => {
-  // An ALTER action outside the minimal whitelist keeps the accepted document-wide closure,
-  // which suppresses occurrences too; whitelisted ALTER occurrences are pinned in
-  // language-service-alter.test.ts.
-  const closed = analyze(
-    "CREATE TABLE t (a INT, PRIMARY KEY (a)); ALTER TABLE t MODIFY COLUMN a BIGINT; CREATE INDEX ci ON t (a); DROP TABLE t;",
-  );
-  assert.equal(closed.occurrences, undefined);
-
+test("occurrences stay out of refused and external statements", () => {
   // Refused statements convert nothing: the duplicate index emits nothing, the first does.
   const refusedSource =
     "CREATE TABLE t (a INT); CREATE INDEX ci ON t (a); CREATE INDEX ci ON t (a);";

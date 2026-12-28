@@ -121,8 +121,11 @@ export const describeAction = (action: AlterTableAction): string => {
   }
 };
 
-/** The name of the existing column an action targets. */
-const targetOf = (action: AlterTableAction): string | undefined => {
+/**
+ * The name of the existing column an action targets, as it is before the statement. Exported
+ * module-internally for the language service.
+ */
+export const targetOf = (action: AlterTableAction): string | undefined => {
   switch (action._tag) {
     case "ModifyColumn":
       return action.column.name;

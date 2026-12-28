@@ -1,7 +1,6 @@
 // The MySQL language service (ADR 0036 Decision 6, ADR 0065 Decision 10.1): `analyze` and the
-// `complete` of ADR 0025, without `name`. Of the ALTER TABLE actions, AddColumn, AddPrimaryKey,
-// AddIndex and AddForeignKey are analyzed; any other one closes the whole name graph. A DECLARE
-// EXTERNAL TABLE binds nothing, and context externals seed every combined replay.
+// `complete` of ADR 0025, without `name`. A DECLARE EXTERNAL TABLE binds nothing, and context
+// externals seed every combined replay.
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
@@ -22,7 +21,7 @@ import type {
 } from "@uncutsql/core";
 import { followingDiagnostics, followingScript, SchemaDiffError } from "@uncutsql/core";
 
-import type { AlterTableAction } from "./codecs/alter-table.ts";
+import type { AlterTableAction, ColumnPosition } from "./codecs/alter-table.ts";
 import type { ForeignKeyElement } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { identifier } from "./codecs/lexical.ts";
@@ -32,6 +31,7 @@ import { schema } from "./grammar.ts";
 import { foldAsciiNameKey, isValidName, preserveNameKey } from "./language-service-name.ts";
 import { identifierCharacter } from "./lexer/characters.ts";
 import { skipMysqlTrivia } from "./lexer/trivia.ts";
+import { targetOf } from "./model/alterations.ts";
 import { relationIdentity } from "./model/identity.ts";
 import { foldKey } from "./model/names.ts";
 import { queryRelations } from "./model/views.ts";
@@ -92,6 +92,8 @@ interface Declared {
   /** Everything but `key`, `scope` and `subject`: `kind`, `nameKey`, `qualifiedText`, `selection`, `text`. */
   readonly fields: Omit<SchemaDeclaration, "key" | "scope" | "subject">;
   readonly key: Key;
+  /** The scope while the name lives, when `scope` changes once it ends; completion reads it. */
+  readonly liveScope?: Key;
   /**
    * The declaration's owning relation, read when the post-walk metadata is assembled — the FINAL
    * owner after any renames. A live column declaration travels with its relation across renames,
@@ -189,35 +191,37 @@ const invalidFinalOwner = (item: Declared): boolean => {
 
 /**
  * The declaration a completion returns for `item`: the fields it was pushed with, its post-walk
- * key and scope, revalidated against the final owner, so an invalid one gives no candidate. A
- * declaration ended after the site was live there and keeps its kind.
+ * key and its live scope, revalidated against the final owner, so an invalid one gives no
+ * candidate. A declaration ended after the site was live there and keeps its kind.
  */
-const completionDeclaration = (item: Declared): SchemaDeclaration =>
-  invalidFinalOwner(item)
-    ? { key: item.key(), selection: item.fields.selection }
-    : {
-        ...item.fields,
-        key: item.key(),
-        ...(item.scope === undefined ? {} : { scope: item.scope() }),
-      };
-
-/** The analyzed ALTER TABLE actions; any other one closes the document's name graph. */
-const alterActionWhitelisted = (action: AlterTableAction): boolean =>
-  action._tag === "AddColumn" ||
-  action._tag === "AddPrimaryKey" ||
-  action._tag === "AddIndex" ||
-  action._tag === "AddForeignKey";
+const completionDeclaration = (item: Declared): SchemaDeclaration => {
+  if (invalidFinalOwner(item)) {
+    return { key: item.key(), selection: item.fields.selection };
+  }
+  const scope = item.liveScope ?? item.scope;
+  return {
+    ...item.fields,
+    key: item.key(),
+    ...(scope === undefined ? {} : { scope: scope() }),
+  };
+};
 
 /**
- * Whether the statements close the graph: some ALTER TABLE statement carries an action outside the
- * minimal whitelist. Shared by the walk and by `complete`'s independent closure check of the
- * original documents, so both read the same boundary.
+ * The column name an ALTER action ends: a dropped or renamed one, and a CHANGE COLUMN's old name
+ * when the new one differs as MySQL compares column names.
  */
-const statementsGraphClosed = (statements: readonly Statement[]): boolean =>
-  statements.some(
-    (statement) =>
-      statement._tag === "AlterTable" && !statement.actions.every(alterActionWhitelisted),
-  );
+const releasedColumn = (action: AlterTableAction): string | undefined => {
+  switch (action._tag) {
+    case "DropColumn":
+      return action.column;
+    case "RenameColumn":
+      return action.name;
+    case "ChangeColumn":
+      return foldKey(action.name) === foldKey(action.column.name) ? undefined : action.name;
+    default:
+      return undefined;
+  }
+};
 
 /**
  * The ASCII-folded key of a written relation name, for target-ambiguity refusal: a target that
@@ -246,12 +250,6 @@ interface Site {
 interface Walked {
   readonly analysis: SchemaAnalysis<readonly Statement[]>;
   readonly declared: readonly Declared[];
-  /**
-   * Whether the walked statements close the graph (an ALTER action outside the minimal
-   * whitelist). A graph-closed probe refuses completion outright — it is not an ordinary parse or
-   * no-site outcome that may fall back to the repaired statement alone.
-   */
-  readonly graphClosed: boolean;
   /** The parse failure offset, when the walked text did not parse. */
   readonly parseFailure: number | undefined;
   readonly sites: readonly Site[];
@@ -260,9 +258,7 @@ interface Walked {
 /**
  * The analysis of one document, and what `complete` reads beside it. The graph — declarations,
  * references, subjects — is built on the script lifetimes, so keys are read after the whole
- * document is walked. An ALTER TABLE statement with any action outside the minimal
- * whitelist closes the whole graph (the AST, replay diagnostics and independent managed Outline
- * symbols are retained), and a name a DECLARE EXTERNAL TABLE declares never binds a reference.
+ * document is walked. A name a DECLARE EXTERNAL TABLE declares never binds a reference.
  * `probe` is an offset in the statement being completed, which applies even though its placeholder
  * denotes nothing; the completion sites are collected at the proven direct positions only.
  * `externals` seeds the replay of a `source` that holds the context documents too.
@@ -287,7 +283,6 @@ const walk = (
     return {
       analysis: { declarations: [], diagnostics, references: [], symbols: [] },
       declared,
-      graphClosed: false,
       parseFailure: offset,
       sites,
     };
@@ -313,9 +308,6 @@ const walk = (
     diagnostics.push(...found.map(({ message }) => ({ ...span(node), message })));
   }
 
-  // An ALTER action outside the whitelist, in any statement, closes the graph of the whole
-  // document, not only of its relation.
-  const graphClosed = statementsGraphClosed(statements);
   /** The exact written relation keys a DECLARE EXTERNAL TABLE declares. */
   const externalKeys = new Set(
     statements.flatMap((statement) =>
@@ -343,7 +335,7 @@ const walk = (
    */
   const views = new Set<Relation>();
   /**
-   * The external placeholders this document's whitelisted ALTERs created for relations other
+   * The external placeholders this document's ALTERs created for relations other
    * documents declare. `names.dropDatabase` skips external lifetimes by design — another
    * document's relations stay live — but a placeholder is THIS document's own change to such a
    * relation, so an applied DROP DATABASE ends it too (the DropDatabase case reads this set),
@@ -392,7 +384,6 @@ const walk = (
       symbols,
     },
     declared,
-    graphClosed,
     parseFailure: undefined,
     sites,
   });
@@ -425,9 +416,8 @@ const walk = (
     const written = relationKey(database, name);
     const found = names.relations.at(written, statement);
     if (found !== undefined) {
-      // Origin is preserved when resolving an existing lifetime: a placeholder an earlier
-      // whitelisted ALTER created is external, so later declarations on it never gain a managed
-      // subject.
+      // Origin is preserved when resolving an existing lifetime: a placeholder an earlier ALTER
+      // created is external, so later declarations on it never gain a managed subject.
       return { found, key: names.relationKeyOf(found, database, name), managed: !found.external };
     }
     if (
@@ -609,6 +599,48 @@ const walk = (
     });
   };
 
+  /**
+   * Declares a column of `relation`, written on the relation `written`. The owning relation and
+   * database are validated with the column itself: an invalid part suppresses this declaration's
+   * metadata, not unrelated ones'.
+   */
+  const declareColumn = (
+    relation: Relation,
+    written: WrittenName,
+    column: string,
+    selection: SourceSpan,
+    statement: number,
+    managed: boolean,
+  ): void => {
+    const lifetime = names.declare(relation.columns, column, column, statement);
+    const base = {
+      born: statement,
+      endedAt: () => lifetime.endedAt ?? relation.droppedAt,
+      key: names.columnKeyOf(relation, lifetime),
+      owner: () => ({ database: relation.database, name: relation.name }),
+    };
+    declared.push(
+      validColumnName(written.database, written.name, column)
+        ? {
+            ...base,
+            fields: columnFields(column, selection),
+            liveScope: names.relationScope(relation),
+            scope: names.columnScopeOf(relation, lifetime),
+            ...(managed
+              ? {
+                  subject: () => ({
+                    column: {
+                      key: foldKey(lifetime.name),
+                      table: relationIdentity(relation.database, relation.name),
+                    },
+                  }),
+                }
+              : {}),
+          }
+        : { ...base, fields: { selection } },
+    );
+  };
+
   for (const [index, outer] of sourceMap.entries()) {
     const statement = statements[index]!;
     const node = own(outer);
@@ -626,8 +658,8 @@ const walk = (
       }
       case "CreateIndex": {
         // Index Outline only; the target and bare terms are occurrences, never references (ADR
-        // 0018 Decision 2), read only from an unfailed statement of an open graph. The target key
-        // is the statement-time one: replay refuses a target declared later.
+        // 0018 Decision 2), read only from an unfailed statement. The target key is the
+        // statement-time one: replay refuses a target declared later.
         symbols.push({
           children: [],
           kind: "index",
@@ -635,7 +667,7 @@ const walk = (
           range: span(outer),
           selection: span(identifiers(node)[0]!),
         });
-        if (!graphClosed && !failed.has(index)) {
+        if (!failed.has(index)) {
           const target = node.children.find((child) => child.kind === "QualifiedName");
           if (target !== undefined) {
             const { external, found, key } = resolve(statement.database, statement.table, index);
@@ -697,7 +729,7 @@ const walk = (
         }
         // A refused statement converts nothing: no lifetime, declaration, reference or occurrence
         // is registered, but the independent Outline symbol above is retained.
-        if (graphClosed || failed.has(index)) {
+        if (failed.has(index)) {
           break;
         }
         // Views enter the relation lifetimes, so view FROM references resolve through them and
@@ -729,10 +761,9 @@ const walk = (
         // A refused statement converts nothing: no lifetime, declaration, reference or occurrence
         // is registered, so a duplicate or otherwise refused CREATE cannot add columns to an
         // earlier relation. The independent Outline symbol and its column children are retained.
-        const found =
-          graphClosed || failed.has(index)
-            ? undefined
-            : names.create(statement.database, statement.name, index);
+        const found = failed.has(index)
+          ? undefined
+          : names.create(statement.database, statement.name, index);
         if (found !== undefined) {
           const selection = span(finalToken(target));
           const base = {
@@ -776,39 +807,7 @@ const walk = (
               selection: span(nameNode),
             });
             if (found !== undefined) {
-              const lifetime = names.declare(
-                found.relation.columns,
-                element.name,
-                element.name,
-                index,
-              );
-              const selection = span(nameNode);
-              const base = {
-                born: index,
-                endedAt: () => lifetime.endedAt ?? found.relation.droppedAt,
-                key: names.columnKeyOf(found.relation, lifetime),
-                owner: () => ({
-                  database: found.relation.database,
-                  name: found.relation.name,
-                }),
-              };
-              // The column's owning relation and database are validated with the column itself:
-              // an invalid part suppresses this declaration's metadata, not unrelated ones'.
-              declared.push(
-                validColumnName(statement.database, statement.name, element.name)
-                  ? {
-                      ...base,
-                      fields: columnFields(element.name, selection),
-                      scope: names.columnScopeOf(found.relation, lifetime),
-                      subject: () => ({
-                        column: {
-                          key: foldKey(lifetime.name),
-                          table: relationIdentity(found.relation.database, found.relation.name),
-                        },
-                      }),
-                    }
-                  : { ...base, fields: { selection } },
-              );
+              declareColumn(found.relation, statement, element.name, span(nameNode), index, true);
             }
           } else if (element._tag === "ForeignKey" && found !== undefined) {
             foreignKey(element, elementNode, statement.database, index);
@@ -844,13 +843,12 @@ const walk = (
         break;
       }
       case "RenameTable": {
-        if (graphClosed || failed.has(index)) {
+        if (failed.has(index)) {
           break;
         }
-        // An external placeholder — a relation another document declares that a whitelisted ALTER
-        // changed here — is never a rename source: renaming it would manufacture a managed
-        // destination subject for a relation this document does not own. Fail closed, atomically.
-        // No placeholder exists without a whitelisted ALTER, so earlier behavior is unchanged.
+        // An external placeholder — a relation another document declares that an ALTER changed
+        // here — is never a rename source: renaming it would manufacture a managed destination
+        // subject for a relation this document does not own. Fail closed, atomically.
         const externalSource = statement.renames.some((pair) => {
           const source = names.relations.live(relationKey(pair.from.database, pair.from.name));
           return source !== undefined && source.external;
@@ -912,7 +910,7 @@ const walk = (
         break;
       }
       case "DropTable": {
-        if (graphClosed || failed.has(index)) {
+        if (failed.has(index)) {
           break;
         }
         // DROP ends the subjects of the names it drops and declares nothing; each target is an
@@ -938,7 +936,7 @@ const walk = (
         break;
       }
       case "DropView": {
-        if (graphClosed || failed.has(index)) {
+        if (failed.has(index)) {
           break;
         }
         // DROP VIEW ends the view relation's lifetime, as DROP TABLE ends a table's; each target
@@ -961,7 +959,7 @@ const walk = (
         break;
       }
       case "DropDatabase": {
-        if (graphClosed || failed.has(index)) {
+        if (failed.has(index)) {
           break;
         }
         // Ends the relations of the database, tables and views alike.
@@ -980,11 +978,9 @@ const walk = (
         break;
       }
       case "AlterTable": {
-        // Only a statement whose every action is in the minimal whitelist reaches here with an
-        // open graph: graphClosed already closed the document for any other action, and the
-        // failed gate refuses a statement the selected replay mode did not apply — atomically,
-        // all actions or none. ALTER outlines nothing.
-        if (graphClosed || failed.has(index)) {
+        // A statement the selected replay mode did not apply changes nothing — atomically, all
+        // actions or none. ALTER outlines nothing.
+        if (failed.has(index)) {
           break;
         }
         const target = node.children.find((child) => child.kind === "QualifiedName");
@@ -1002,9 +998,11 @@ const walk = (
         const database = statement.table.database;
         const name = statement.table.name;
         // The target is one exact name token, never the qualifier — an occurrence of the relation
-        // the statement changes, keyed exactly as the declarations build theirs. The target itself
-        // is not a completion site.
-        occur(finalToken(target), key);
+        // the statement changes, keyed exactly as the declarations build theirs, and a completion
+        // site.
+        const token = finalToken(target);
+        occur(token, key);
+        site(token, index, "table", () => databaseScope(database), target.start === token.start);
         // The scope the target relation's columns are read in at the proven completion sites: the
         // relation's own lifetime-aware scope when this document resolves it, plain otherwise, so
         // another document's columns still match through equal opaque keys.
@@ -1012,73 +1010,78 @@ const walk = (
           found === undefined
             ? () => relationKey(database, name)
             : names.relationScope(found.relation);
+        // MySQL reads every target column in the table as it is before the statement: all targets
+        // resolve, then all dropped and replaced names end, before any action declares one, so a
+        // statement can swap names or add a column under a name it frees.
+        const targetKeys = statement.actions.map((action) => {
+          const column = targetOf(action);
+          return column === undefined
+            ? undefined
+            : names.columnKey(found, database, name, column, index);
+        });
+        for (const action of statement.actions) {
+          const released = releasedColumn(action);
+          if (found !== undefined && released !== undefined) {
+            names.endColumn(found.relation, released, index);
+          }
+        }
+        // An added or new name declares into the target relation: managed, with its subject; the
+        // external placeholder of a context-declared relation, with plain keys and no subject;
+        // nowhere declared, no declaration at all. A column already live is not declared twice.
+        const addColumn = (column: string, node: SourceNode): void => {
+          if (found !== undefined && !found.relation.columns.live(column)) {
+            declareColumn(found.relation, { database, name }, column, span(node), index, managed);
+          }
+        };
         for (const [order, action] of statement.actions.entries()) {
           const actionNode = actionNodes[order]!;
+          const direct = identifiers(actionNode);
+          /** The name token of the action's column definition. */
+          const defined = () =>
+            identifiers(
+              actionNode.children.find((child) => child.kind === "ColumnDefinition")!,
+            )[0]!;
+          // AFTER names one column of the resulting table; FIRST and no position name none.
+          const after = (position: ColumnPosition | undefined): void => {
+            if (position !== undefined && "after" in position) {
+              columnOccurrence(direct.at(-1)!, found, database, name, index);
+            }
+          };
           switch (action._tag) {
             case "AddColumn": {
-              const definition = actionNode.children.find(
-                (child) => child.kind === "ColumnDefinition",
-              );
-              if (definition === undefined) {
-                break;
+              addColumn(action.column.name, defined());
+              after(action.position);
+              break;
+            }
+            case "ModifyColumn": {
+              occur(defined(), targetKeys[order]!);
+              after(action.position);
+              break;
+            }
+            case "ChangeColumn": {
+              occur(direct[0]!, targetKeys[order]!);
+              if (releasedColumn(action) === undefined) {
+                occur(defined(), targetKeys[order]!);
+              } else {
+                addColumn(action.column.name, defined());
               }
-              const nameNode = identifiers(definition)[0]!;
-              // The added column declares into the target relation: managed, with its subject;
-              // the external placeholder of a context-declared relation, with plain keys and no
-              // managed subject; nowhere declared, no declaration at all. A column already live is
-              // not declared twice — the replay refuses the duplicate, and this guard never guesses.
-              if (found !== undefined && !found.relation.columns.live(action.column.name)) {
-                const lifetime = names.declare(
-                  found.relation.columns,
-                  action.column.name,
-                  action.column.name,
-                  index,
-                );
-                const selection = span(nameNode);
-                const base = {
-                  born: index,
-                  endedAt: () => lifetime.endedAt ?? found.relation.droppedAt,
-                  key: names.columnKeyOf(found.relation, lifetime),
-                  owner: () => ({
-                    database: found.relation.database,
-                    name: found.relation.name,
-                  }),
-                };
-                // The same validity rules as a CREATE TABLE column: an invalid part suppresses
-                // this declaration's metadata, not unrelated declarations'.
-                declared.push(
-                  validColumnName(database, name, action.column.name)
-                    ? {
-                        ...base,
-                        fields: columnFields(action.column.name, selection),
-                        scope: names.columnScopeOf(found.relation, lifetime),
-                        ...(managed
-                          ? {
-                              subject: () => ({
-                                column: {
-                                  key: foldKey(lifetime.name),
-                                  table: relationIdentity(
-                                    found.relation.database,
-                                    found.relation.name,
-                                  ),
-                                },
-                              }),
-                            }
-                          : {}),
-                      }
-                    : { ...base, fields: { selection } },
-                );
-              }
-              // AFTER names one existing column — an occurrence of it in the target relation;
-              // FIRST and no position name none. A node-to-AST mismatch reads nothing.
-              const after = identifiers(actionNode);
-              if (
-                action.position !== undefined &&
-                "after" in action.position &&
-                after.length === 1
-              ) {
-                columnOccurrence(after[0]!, found, database, name, index);
-              }
+              after(action.position);
+              break;
+            }
+            case "RenameColumn": {
+              occur(direct[0]!, targetKeys[order]!);
+              addColumn(action.target, direct[1]!);
+              break;
+            }
+            case "DropColumn": {
+              occur(direct[0]!, targetKeys[order]!);
+              break;
+            }
+            case "SetDefault":
+            case "DropDefault": {
+              occur(direct[0]!, targetKeys[order]!);
+              // The site sees the columns as they are before the statement.
+              site(direct[0]!, index - 1, "column", targetColumnScope);
               break;
             }
             case "AddPrimaryKey":
@@ -1119,9 +1122,20 @@ const walk = (
               }
               break;
             }
-            default: {
-              // Unreachable: graphClosed covers every action outside the whitelist.
+            // Index and constraint names are not renamable, and the names inside a CHECK are
+            // expression names: these actions declare and use nothing.
+            case "AddCheck":
+            case "DefaultCharset":
+            case "DropCheck":
+            case "DropConstraint":
+            case "DropForeignKey":
+            case "DropIndex":
+            case "DropPrimaryKey":
+            case "RenameIndex": {
               break;
+            }
+            default: {
+              action satisfies never;
             }
           }
         }
@@ -1154,9 +1168,16 @@ const listTails = [
 
 /**
  * Tried after a word or `.`: the REFERENCES parent and the CREATE INDEX target, which the grammar
- * requires to be followed by a column list — again in both statement shapes.
+ * requires to be followed by a column list — again in both statement shapes — then the ALTER
+ * TABLE target, which needs an action, and `ALTER COLUMN c`, which needs a default change.
  */
-const wordTails = [...closers, " (uncutsql_column));", " (uncutsql_column);"];
+const wordTails = [
+  ...closers,
+  " (uncutsql_column));",
+  " (uncutsql_column);",
+  " DROP PRIMARY KEY;",
+  " DROP DEFAULT;",
+];
 
 /** The bounds of the backward scan for the start of the statement being typed (ADR 0025). */
 const maxBoundaries = 4;
@@ -1248,10 +1269,22 @@ const completionAt = (
       if (original === undefined) {
         return [];
       }
+      // An ended lifetime shares the candidate of a running one of the same name.
+      const running =
+        item.endedAt() === undefined || item.fields.kind === undefined
+          ? undefined
+          : walked.declared.find(
+              (other) =>
+                other.endedAt() === undefined &&
+                other.fields.kind === item.fields.kind &&
+                other.fields.nameKey === item.fields.nameKey &&
+                (other.liveScope ?? other.scope)?.() === (item.liveScope ?? item.scope)?.(),
+            );
       const { document, ...selection } = original;
       return [
         {
           ...completionDeclaration(item),
+          ...(running === undefined ? {} : { key: running.key() }),
           ...(document === undefined ? {} : { document }),
           selection,
         },
@@ -1362,19 +1395,9 @@ const hasScopeChangingStatement = (source: string): boolean => {
 };
 
 /**
- * The outcome of the full-document probe: the completion it gives, or the graph closure that
- * refuses it. Graph closure is distinguished from an ordinary parse or no-site outcome, either of
- * which may still fall back to the repaired statement alone — a graph-closed document never may.
- */
-interface DocumentProbe {
-  readonly completion: Omit<SchemaCompletion, "span"> | undefined;
-  readonly graphClosed: boolean;
-}
-
-/**
- * The completion with the statements around the probed one; `undefined` when no variant parses.
- * The context documents and the repaired one walk as one script, so context declarations keep
- * their document indexes. The first parseable variant answers, with its graph closure.
+ * The completion with the statements around the probed one; `undefined` when no variant parses
+ * or the first parseable one has no site. The context documents and the repaired one walk as one
+ * script, so context declarations keep their document indexes.
  */
 const inDocument = (
   source: string,
@@ -1385,7 +1408,7 @@ const inDocument = (
   preceding: ReturnType<typeof precedingOf> | undefined,
   run: ReturnType<typeof completionRun>,
   externals: SchemaContext["externals"],
-): DocumentProbe | undefined => {
+): Omit<SchemaCompletion, "span"> | undefined => {
   const repaired = head + placeholder + tail + (tail.endsWith(";") ? "" : ";");
   const rest = statementEnd(source, offset);
   for (const after of [source.slice(rest), ""]) {
@@ -1406,59 +1429,27 @@ const inDocument = (
       continue;
     }
     const resumed = boundary + repaired.length;
-    return {
-      completion: completionAt(
-        walked,
-        {
-          boundary: base + boundary,
-          original: (found) => {
-            if (preceding && found.start < base) {
-              return preceding.locate(found);
-            }
-            const start = found.start - base;
-            const end = found.end - base;
-            return end <= boundary + head.length
-              ? { end, start }
-              : start >= resumed
-                ? { end: end - resumed + rest, start: start - resumed + rest }
-                : undefined;
-          },
+    return completionAt(
+      walked,
+      {
+        boundary: base + boundary,
+        original: (found) => {
+          if (preceding && found.start < base) {
+            return preceding.locate(found);
+          }
+          const start = found.start - base;
+          const end = found.end - base;
+          return end <= boundary + head.length
+            ? { end, start }
+            : start >= resumed
+              ? { end: end - resumed + rest, start: start - resumed + rest }
+              : undefined;
         },
-        head.length,
-      ),
-      graphClosed: walked.graphClosed,
-    };
+      },
+      head.length,
+    );
   }
   return undefined;
-};
-
-/**
- * Whether an original document that parses closes the graph. Checked before the probe repair,
- * which deletes the rest of the probed statement and could remove the closing action.
- */
-const originalGraphClosed = (
-  source: string,
-  context: SchemaContext | undefined,
-  run: ReturnType<typeof completionRun>,
-): boolean =>
-  [...(context?.documents ?? []), source].some((document) => {
-    const parsed = run.parse(document);
-    return parsed._tag === "Success" && statementsGraphClosed(parsed.success.value);
-  });
-
-/**
- * Whether the source with the placeholder at the cursor, its suffix kept, parses and closes the
- * graph: this catches a closing action after the cursor when only the missing name stops the
- * original from parsing.
- */
-const insertedGraphClosed = (
-  source: string,
-  start: number,
-  offset: number,
-  run: ReturnType<typeof completionRun>,
-): boolean => {
-  const parsed = run.parse(source.slice(0, start) + placeholder + source.slice(offset));
-  return parsed._tag === "Success" && statementsGraphClosed(parsed.success.value);
 };
 
 /**
@@ -1476,20 +1467,7 @@ const complete = (
   // One fresh invocation-local parse frame per call, threaded through every probe
   // below; it caches parse results only, never walks or analyses.
   const run = completionRun();
-  // A graph-closed original document refuses completion outright, before any probe repair can
-  // delete suffix syntax: a non-whitelisted ALTER action after the cursor still refuses, and the
-  // repaired statement alone never revives a site the original document's graph boundary closes.
-  if (originalGraphClosed(source, context, run)) {
-    return undefined;
-  }
   const start = prefixStart(source, offset);
-  // Closure-only insert probe: when the original parse failure is caused by the missing
-  // completion identifier, the original check above skips the document — and the replacement
-  // probe would delete the suffix hiding a non-whitelisted action. Inserting the placeholder at
-  // the cursor, suffix preserved, reveals it. No refusal when the insert does not parse.
-  if (insertedGraphClosed(source, start, offset, run)) {
-    return undefined;
-  }
   const preceding = context && precedingOf(context, run);
   let previous = start - 1;
   while (previous >= 0 && /\s/.test(source[previous]!)) {
@@ -1529,7 +1507,7 @@ const complete = (
       if (!preceding && !hasScopeChangingStatement(source)) {
         return { ...alone, span: { end: offset, start } };
       }
-      const probed = inDocument(
+      const found = inDocument(
         source,
         offset,
         boundary,
@@ -1539,13 +1517,7 @@ const complete = (
         run,
         context?.externals,
       );
-      // A graph-closed full-document probe refuses the completion outright: the repaired statement
-      // alone must never revive a site that the document's graph boundary closes. An ordinary
-      // parse or no-site outcome still falls back to the statement alone.
-      if (probed?.graphClosed) {
-        return undefined;
-      }
-      return { ...(probed?.completion ?? alone), span: { end: offset, start } };
+      return { ...(found ?? alone), span: { end: offset, start } };
     }
   }
   return undefined;

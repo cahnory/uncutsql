@@ -1,23 +1,19 @@
 // Characterization of the bounded MYF-02 DIRECT COMPLETION slice (ADR 0025): `complete` offers
 // candidates only at the proven direct sites — the CREATE TABLE local PRIMARY KEY/UNIQUE/FOREIGN
 // KEY column lists, the FOREIGN KEY parent (qualified or not) and referenced-column lists, the
-// CREATE INDEX target and bare terms (unique or not), and the ALTER TABLE ADD PRIMARY KEY / ADD
-// FOREIGN KEY local columns and foreign-key sites — by repairing the typed statement with the
-// `uncutsql_completion` placeholder and re-walking it in probe mode, which ignores the failure of
-// the statement being completed without hiding any other. Excluded positions — ALTER ADD INDEX and
-// the ALTER target, Modify/Change/Rename/DropColumn, defaults, checks, generated and expression
-// bodies, view FROM, functional terms, column definitions, DROP targets, constraint and index
-// renames, inline plain INDEX elements, AFTER columns, external tables — give no completion.
-// Conditional backticks, qualifiedText and the 64-code-point fail-closed metadata rules apply to
-// the candidates. Context externals seed the replay and are never candidates. The probe is hardened:
-// graph closure is read syntax-aware from the ORIGINAL documents (AST checks, so a non-whitelisted
-// action after the cursor still refuses — even when the original parse failure is caused by the
-// missing completion identifier, caught by a closure-only insert-at-cursor probe — and keywords in
-// strings or comments never count), a graph-closed probe refuses outright instead of falling back
-// to the repaired statement alone, every declaration visible at the site is revalidated against
+// CREATE INDEX target and bare terms (unique or not), the ALTER TABLE target and ALTER COLUMN
+// column, and the ALTER TABLE ADD PRIMARY KEY / ADD FOREIGN KEY local columns and foreign-key
+// sites — by repairing the typed statement with the `uncutsql_completion` placeholder and
+// re-walking it in probe mode, which ignores the failure of the statement being completed without
+// hiding any other. Excluded positions — ALTER ADD INDEX, Modify/Change/Rename/DropColumn,
+// defaults, checks, generated and expression bodies, view FROM, functional terms, column
+// definitions, DROP targets, constraint and index renames, inline plain INDEX elements, AFTER
+// columns, external tables — give no completion. Conditional backticks, qualifiedText and the
+// 64-code-point fail-closed metadata rules apply to the candidates. Context externals seed the
+// replay and are never candidates. Every declaration visible at the site is revalidated against
 // its final owner, and the forward statement boundary is SQL-aware (strings, quoted identifiers,
 // comments). The replacement probe omits ordinary post-cursor same-statement declarations by
-// contract. No benchmark rows, package exports or VS Code wiring.
+// contract.
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
@@ -264,10 +260,9 @@ test("adds no completion site at excluded positions", () => {
     // An inline plain INDEX element keeps occurrences only, as ALTER ADD INDEX does.
     "CREATE TABLE t (a INT, INDEX i (▮));",
     "CREATE TABLE t (a INT); ALTER TABLE t ADD INDEX i (▮)",
-    // The ALTER target is an occurrence only.
-    "CREATE TABLE t (a INT); ALTER TABLE ▮ ADD PRIMARY KEY (a);",
-    // Actions outside the minimal whitelist keep the document-wide fail-closed boundary.
+    // Dropped columns, changed definitions and index names are not sites.
     "CREATE TABLE t (a INT); ALTER TABLE t DROP COLUMN ▮",
+    "CREATE TABLE t (a INT); ALTER TABLE t MODIFY COLUMN ▮ BIGINT;",
     "CREATE TABLE t (a INT, INDEX i (a)); ALTER TABLE t RENAME INDEX i TO ▮",
     // DROP targets, view FROM, column definitions and expression bodies are not sites.
     "CREATE TABLE t (a INT); DROP TABLE ▮",
@@ -547,37 +542,33 @@ test("applies the conditional-backtick and 64-code-point fail-closed rules to ca
   ]);
 });
 
-test("refuses completion when the full-document probe is graph-closed", () => {
-  // An unsupported ALTER before the site closes the document's graph: no fallback to the repaired
-  // statement alone may revive the site.
-  assert.equal(
-    completeAt(
-      "CREATE TABLE t (a INT); ALTER TABLE t DROP COLUMN a; CREATE TABLE u (b INT, PRIMARY KEY (▮));",
-    ),
-    undefined,
-  );
-  // An unsupported ALTER after the site closes it too.
-  assert.equal(
-    completeAt(
-      "CREATE TABLE t (a INT); CREATE TABLE u (b INT, PRIMARY KEY (▮)); ALTER TABLE t DROP COLUMN a;",
-    ),
-    undefined,
-  );
-  // A context document's unsupported ALTER closes the merged probe.
-  assert.equal(
-    completeAt("CREATE TABLE u (b INT, PRIMARY KEY (▮));", {
-      documents: ["CREATE TABLE t (a INT); ALTER TABLE t DROP COLUMN a;"],
-    }),
-    undefined,
-  );
-  // Controls: a whitelisted ALTER leaves the graph open, and an ordinary parse failure still falls
-  // back to the repaired statement alone rather than refusing.
-  assert.deepEqual(
-    candidates(
-      "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN c INT; CREATE TABLE u (b INT, PRIMARY KEY (▮));",
-    ),
-    ["b"],
-  );
+test("completes at the existing sites in documents holding any ALTER action", () => {
+  const actions = [
+    "MODIFY COLUMN a BIGINT",
+    "CHANGE COLUMN a c INT",
+    "RENAME COLUMN a TO c",
+    "DROP COLUMN a",
+    "ALTER COLUMN a SET DEFAULT 1",
+    "ALTER COLUMN a DROP DEFAULT",
+    "ADD CHECK (z > 0)",
+    "RENAME INDEX ix TO iy",
+    "DROP INDEX ix",
+    "DEFAULT CHARACTER SET utf8mb4",
+  ];
+  const table = "CREATE TABLE t (z INT, a INT, INDEX ix (z));";
+  const site = "CREATE TABLE u (b INT, PRIMARY KEY (▮));";
+  for (const action of actions) {
+    const alter = `ALTER TABLE t ${action};`;
+    assert.deepEqual(candidates(`${table} ${alter} ${site}`), ["b"], action);
+    assert.deepEqual(candidates(`${table} ${site} ${alter}`), ["b"], action);
+    assert.deepEqual(candidates(site, { documents: [`${table} ${alter}`] }), ["b"], action);
+  }
+  // An action written after the cursor in the same statement, which the probe replaces.
+  const head = "CREATE TABLE t (a INT, b INT); ALTER TABLE t ADD PRIMARY KEY (▮";
+  for (const suffix of ["), MODIFY COLUMN a BIGINT;", "a), DROP COLUMN b;"]) {
+    assert.deepEqual(candidates(head + suffix), ["a", "b"], suffix);
+  }
+  // An ordinary parse failure still falls back to the repaired statement alone.
   const fallback =
     "CREATE TABLE t (a INT); CREATE TABLE u (b INT, PRIMARY KEY (▮)); RENAME TABLE u TO z; not sql";
   const completion = completeAt(fallback);
@@ -654,65 +645,83 @@ test("scans the forward statement boundary SQL-aware", () => {
   assert.equal(unterminated.scope, '[null,null,"t"]');
 });
 
-test("refuses completion when an original suffix action closes the graph", () => {
-  // The cursor sits inside the ADD PRIMARY KEY list, and the original statement continues after
-  // the cursor with a non-whitelisted action. The replacement probe deletes that suffix, so graph
-  // closure must be read from the ORIGINAL document — syntax-aware, never from a keyword regex.
-  const prefix = "CREATE TABLE t (a INT, INDEX ix (a)); ALTER TABLE t ADD PRIMARY KEY (a";
-  const suffixes: readonly (readonly [string, string])[] = [
-    ["), MODIFY COLUMN a BIGINT;", "ModifyColumn"],
-    ["), DROP COLUMN a;", "DropColumn"],
-    ["), ADD CHECK (a > 0);", "AddCheck"],
-    ["), RENAME INDEX ix TO iy;", "RenameIndex"],
-  ];
-  for (const [suffix, tag] of suffixes) {
-    const { offset, source } = marked(`${prefix}▮${suffix}`);
-    const analysis = analyze(source);
-    // The original parses both statements…
-    const ast = analysis.ast;
-    assert.ok(ast, suffix);
-    // …and its ALTER TABLE carries the non-whitelisted action written after the cursor…
-    const alter = ast.find((statement) => statement._tag === "AlterTable");
-    if (alter?._tag !== "AlterTable") {
-      assert.fail(`expected an ALTER TABLE statement: ${suffix}`);
-    }
-    assert.deepEqual(
-      alter.actions.map((action) => action._tag),
-      ["AddPrimaryKey", tag],
-      suffix,
-    );
-    // …so analyze closes the graph and declares nothing…
-    assert.deepEqual(analysis.declarations, [], suffix);
-    // …and complete refuses, never falling back to the repaired statement alone.
-    assert.equal(complete!(source, offset), undefined, suffix);
-  }
+test("completes the ALTER TABLE target, qualifying only an unqualified one", () => {
+  const unqualified = completeAt("CREATE TABLE t (a INT); ALTER TABLE ▮");
+  assert.ok(unqualified);
+  assert.equal(unqualified.expected, "table");
+  assert.equal(unqualified.qualify, true);
+  assert.equal(unqualified.scope, "[null,null]");
+  assert.deepEqual(candidates("CREATE TABLE t (a INT); ALTER TABLE ▮"), ["t"]);
+  assert.deepEqual(candidates("CREATE TABLE t (a INT); ALTER TABLE ▮ ADD PRIMARY KEY (a);"), ["t"]);
+
+  const text = "CREATE DATABASE db; CREATE TABLE db.p (x INT); ALTER TABLE db.▮";
+  const qualified = completeAt(text);
+  assert.ok(qualified);
+  assert.equal(qualified.qualify, undefined);
+  assert.equal(qualified.scope, '[null,"db"]');
+  assert.deepEqual(candidates(text), ["p"]);
 });
 
-test("reads graph closure syntax-aware from the original documents", () => {
-  // Keywords inside strings and comments are not actions: these originals parse, so the
-  // independent AST check runs, finds no ALTER TABLE statement, and completion is offered.
+/** The candidate texts of the completion's own declarations alone. */
+const ownCandidates = (text: string): string[] => {
+  const completion = completeAt(text);
+  assert.ok(completion, text);
+  return completionCandidates(completion, [{ declarations: completion.declarations ?? [] }]).map(
+    (candidate) => candidate.text,
+  );
+};
+
+test("completes the column of ALTER TABLE … ALTER COLUMN as the table is before the statement", () => {
+  const text = "CREATE TABLE t (a INT, b INT); ALTER TABLE t ALTER COLUMN ▮";
+  const completion = completeAt(text);
+  assert.ok(completion);
+  assert.equal(completion.expected, "column");
+  assert.equal(completion.scope, '[null,null,"t"]');
+  assert.deepEqual(candidates(text), ["a", "b"]);
+  assert.deepEqual(candidates(`${text} SET DEFAULT 1;`), ["a", "b"]);
+  // Names the same statement frees or adds are not those of the existing table.
+  const same =
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t RENAME COLUMN a TO c, ADD COLUMN d INT, ALTER COLUMN ▮";
+  assert.deepEqual(ownCandidates(same), ["a", "b"]);
+  // An earlier statement's drop, rename and addition apply.
+  const earlier =
+    "CREATE TABLE t (a INT, b INT, c INT); ALTER TABLE t DROP COLUMN a, RENAME COLUMN b TO d; ALTER TABLE t ALTER COLUMN ▮";
+  assert.deepEqual(ownCandidates(earlier), ["c", "d"]);
+  assert.deepEqual(
+    candidates("ALTER TABLE t ALTER COLUMN ▮", { documents: [text.split(";")[0]!] }),
+    ["a", "b"],
+  );
+});
+
+test("offers a column that a later statement drops or renames", () => {
+  for (const action of ["DROP COLUMN a", "RENAME COLUMN a TO c"]) {
+    const text = `CREATE TABLE t (a INT, b INT); CREATE INDEX i ON t (▮); ALTER TABLE t ${action};`;
+    assert.deepEqual(ownCandidates(text), ["a", "b"], action);
+  }
+  // A dropped column declared again later is one candidate, under the running declaration's key.
+  const again = completeAt(
+    "CREATE TABLE t (a INT, b INT); CREATE INDEX i ON t (▮); ALTER TABLE t DROP COLUMN a; ALTER TABLE t ADD COLUMN a INT;",
+  );
+  assert.deepEqual(
+    again?.declarations?.map((declaration) => declaration.key),
+    ['[null,null,"t"]', '[null,null,"t","a"]', '[null,null,"t","b"]'],
+  );
+});
+
+test("reads ALTER keywords in strings and comments as no statement", () => {
   for (const text of [
     "CREATE TABLE t (a INT DEFAULT 'ALTER TABLE t DROP COLUMN a; RENAME INDEX ix TO iy'); CREATE TABLE u (b INT, PRIMARY KEY (b▮));",
     "-- ALTER TABLE t DROP COLUMN a; RENAME INDEX ix TO iy;\nCREATE TABLE u (b INT, PRIMARY KEY (b▮));",
     "/* ALTER TABLE t DROP COLUMN a; ADD CHECK (a > 0); */ CREATE TABLE u (b INT, PRIMARY KEY (b▮));",
     "# ALTER TABLE t MODIFY COLUMN a BIGINT;\nCREATE TABLE u (b INT, PRIMARY KEY (b▮));",
   ]) {
-    const { offset, source } = marked(text);
-    assert.ok(analyze(source).ast, text);
-    const completion = complete!(source, offset);
+    const completion = completeAt(text);
     assert.ok(completion, text);
     assert.equal(completion.scope, '[null,null,"u"]', text);
     assert.deepEqual(candidates(text), ["b"], text);
   }
-  // A supported whitelisted suffix does not close the graph.
-  const whitelisted =
-    "CREATE TABLE t (a INT, INDEX ix (a)); ALTER TABLE t ADD PRIMARY KEY (a▮), ADD COLUMN c INT;";
-  const whitelistedCompletion = completeAt(whitelisted);
-  assert.ok(whitelistedCompletion);
-  assert.equal(whitelistedCompletion.expected, "column");
-  assert.deepEqual(candidates(whitelisted), ["a"]);
-  // The accepted replacement-probe contract: an ordinary post-cursor declaration (b) is omitted —
-  // the probe replaces the statement suffix — while later statements still apply (RENAME scope z).
+  // The replacement-probe contract: a post-cursor declaration (b) of the probed statement is
+  // omitted, while later statements still apply (RENAME scope z).
   const postCursor = "CREATE TABLE t (a INT, PRIMARY KEY (▮), b INT); RENAME TABLE t TO z;";
   const postCursorCompletion = completeAt(postCursor);
   assert.ok(postCursorCompletion);
@@ -724,74 +733,7 @@ test("reads graph closure syntax-aware from the original documents", () => {
   assert.deepEqual(candidates(postCursor), ["a"]);
 });
 
-test("refuses completion when the missing identifier hides a suffix action", () => {
-  // The reviewer's minimal reproduction: the original parse failure is caused precisely by the
-  // missing completion identifier (an empty key-part list), so the original-document check skips
-  // it — and the replacement probe would delete the suffix hiding the MODIFY action.
-  const head = "CREATE TABLE t (a INT, INDEX ix (a)); ALTER TABLE t ADD PRIMARY KEY (";
-  const source = head + "), MODIFY COLUMN a BIGINT;";
-  const offset = head.length; // 69: the cursor sits immediately after the opening parenthesis
-  const analysis = analyze(source);
-  assert.equal(analysis.ast, undefined);
-  assert.match(analysis.diagnostics[0]!.message, /Expected key part/);
-  assert.equal(complete!(source, offset), undefined);
-  // Non-vacuous: accepting the offered identifier at the span preserves the suffix, parses the
-  // expected non-whitelisted action, and closes analyze — so the offer must not be made.
-  const edited = head + "a" + "), MODIFY COLUMN a BIGINT;";
-  const editedAnalysis = analyze(edited);
-  const editedAst = editedAnalysis.ast;
-  assert.ok(editedAst);
-  const editedAlter = editedAst.find((statement) => statement._tag === "AlterTable");
-  if (editedAlter?._tag !== "AlterTable") {
-    assert.fail("expected an ALTER TABLE statement in the edited document");
-  }
-  assert.deepEqual(
-    editedAlter.actions.map((action) => action._tag),
-    ["AddPrimaryKey", "ModifyColumn"],
-  );
-  assert.deepEqual(editedAnalysis.declarations, []);
-  assert.equal(complete!(edited, offset + 1), undefined);
-
-  // Empty-list and trailing-comma mid-typing versions of all four suffixes.
-  const suffixes: readonly (readonly [string, string])[] = [
-    ["), MODIFY COLUMN a BIGINT;", "ModifyColumn"],
-    ["), DROP COLUMN a;", "DropColumn"],
-    ["), ADD CHECK (a > 0);", "AddCheck"],
-    ["), RENAME INDEX ix TO iy;", "RenameIndex"],
-  ];
-  const heads: readonly [string, string][] = [
-    ["empty-list", head],
-    ["trailing-comma", "CREATE TABLE t (a INT, INDEX ix (a)); ALTER TABLE t ADD PRIMARY KEY (a, "],
-  ];
-  for (const [kind, headVariant] of heads) {
-    for (const [suffix, tag] of suffixes) {
-      const { offset: at, source: text } = marked(`${headVariant}▮${suffix}`);
-      const original = analyze(text);
-      // The original does not parse — the failure is the missing identifier, so the
-      // original-document check skips it and only the insert probe can see the suffix.
-      assert.equal(original.ast, undefined, `${kind} ${tag}`);
-      // Non-vacuous: inserting the placeholder at the cursor preserves the suffix, parses the
-      // expected non-whitelisted action, and closes analyze.
-      const inserted = text.slice(0, at) + "uncutsql_completion" + text.slice(at);
-      const insertedAnalysis = analyze(inserted);
-      const insertedAst = insertedAnalysis.ast;
-      assert.ok(insertedAst, `${kind} ${tag}`);
-      const alter = insertedAst.find((statement) => statement._tag === "AlterTable");
-      if (alter?._tag !== "AlterTable") {
-        assert.fail(`expected an ALTER TABLE statement: ${kind} ${tag}`);
-      }
-      assert.deepEqual(
-        alter.actions.map((action) => action._tag),
-        ["AddPrimaryKey", tag],
-        `${kind} ${tag}`,
-      );
-      assert.deepEqual(insertedAnalysis.declarations, [], `${kind} ${tag}`);
-      assert.equal(complete!(text, at), undefined, `${kind} ${tag}`);
-    }
-  }
-
-  // Controls: an ordinary incomplete approved site and an unrelated parse failure keep their
-  // completion and fallback — the insert probe refuses only parseable, graph-closed inserts.
+test("completes an unfinished list and after an unrelated parse failure", () => {
   const incomplete = completeAt("CREATE TABLE t (a INT, b INT, PRIMARY KEY (▮");
   assert.ok(incomplete);
   assert.equal(incomplete.scope, '[null,null,"t"]');
@@ -913,13 +855,13 @@ test("characterizes an unparseable context document alone as current-document-on
   );
 });
 
-test("characterizes an unparseable context document with a graph-open sibling, in either order, as current-document-only", () => {
+test("characterizes an unparseable context document with a sibling, in either order, as current-document-only", () => {
   const text = "CREATE TABLE u (b INT, PRIMARY KEY (▮));";
   const unparseable = "CREATE TABLE c (z INT,,);";
-  const open = "CREATE TABLE d (w INT);";
+  const sibling = "CREATE TABLE d (w INT);";
   for (const documents of [
-    [unparseable, open],
-    [open, unparseable],
+    [unparseable, sibling],
+    [sibling, unparseable],
   ]) {
     const completion = completeAt(text, { documents });
     assert.ok(completion, documents.join());
@@ -929,46 +871,12 @@ test("characterizes an unparseable context document with a graph-open sibling, i
       documents.join(),
     );
   }
-  // Control: the graph-open sibling alone declares into the completion.
-  const control = completeAt(text, { documents: [open] });
+  // Control: the sibling alone declares into the completion.
+  const control = completeAt(text, { documents: [sibling] });
   assert.ok(control);
   assert.deepEqual(
     (control.declarations ?? []).map((declaration) => declaration.key),
     ['[null,null,"d"]', '[null,null,"d","w"]', '[null,null,"u"]', '[null,null,"u","b"]'],
-  );
-});
-
-test("characterizes an unparseable context document with a graph-closed sibling, in either order, as a refusal", () => {
-  const text = "CREATE TABLE u (b INT, PRIMARY KEY (▮));";
-  const unparseable = "CREATE TABLE c (z INT,,);";
-  const closed = "ALTER TABLE d DROP COLUMN w;";
-  for (const documents of [
-    [unparseable, closed],
-    [closed, unparseable],
-  ]) {
-    assert.equal(completeAt(text, { documents }), undefined, documents.join());
-  }
-  // Control: a graph-open sibling does not refuse.
-  assert.ok(completeAt(text, { documents: ["CREATE TABLE d (w INT);"] }));
-});
-
-test("a graph-closed context document short-circuits every later document and probe parse", () => {
-  const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
-  const closed = "ALTER TABLE d DROP COLUMN w;";
-  const unparseable = "CREATE TABLE c (z INT,,);";
-  const parseable = "CREATE TABLE c (z INT);";
-  // The first document closes the graph: it alone is parsed, and no later document, the source or
-  // any probe is ever parsed.
-  assert.deepEqual(
-    parsedTexts(() => complete!(source, offset, { documents: [closed, unparseable, parseable] })),
-    [closed],
-  );
-  // A graph-open first document is parsed, then the closed second one stops the scan: the third
-  // document and the source still go unparsed.
-  const open = "CREATE TABLE d (w INT);";
-  assert.deepEqual(
-    parsedTexts(() => complete!(source, offset, { documents: [open, closed, parseable] })),
-    [open, closed],
   );
 });
 
@@ -1069,9 +977,7 @@ test("pins the entire completion structure, alone and with a context", () => {
 test("one call parses identical Success and Failure texts once each", () => {
   const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
   for (const document of ["CREATE TABLE c (z INT);", "CREATE TABLE c (z INT,,);"]) {
-    // The context document is requested twice: by the original graph-closure check and by the
-    // following-script frame.
-    const texts = parsedTexts(() => complete!(source, offset, { documents: [document] }));
+    const texts = parsedTexts(() => complete!(source, offset, { documents: [document, document] }));
     assert.ok(texts.includes(document), document);
     assertDistinct(texts);
   }
@@ -1103,8 +1009,8 @@ test("analyze never reads the completion frame and never shares its entries", ()
     complete!(source, offset);
     analyze(source);
   });
-  // Once per complete invocation and once more by analyze: no module-level or cross-call cache.
-  assert.equal(texts.filter((text) => text === source).length, 3);
+  // Only analyze parses the source as written: completion parses repaired texts.
+  assert.equal(texts.filter((text) => text === source).length, 1);
   assert.deepEqual(
     parsedTexts(() => analyze(source)),
     [source],
@@ -1159,9 +1065,8 @@ test("pins the order of the probe texts one call parses", () => {
   assert.deepEqual(
     parsedTexts(() => complete!(alone.source, alone.offset)),
     [
-      "CREATE TABLE t (a INT, b INT, PRIMARY KEY ());",
-      "CREATE TABLE t (a INT, b INT, PRIMARY KEY (uncutsql_completion));",
       "CREATE TABLE t (a INT, b INT, PRIMARY KEY (uncutsql_completion)",
+      "CREATE TABLE t (a INT, b INT, PRIMARY KEY (uncutsql_completion));",
     ],
   );
   const contextual = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
@@ -1170,26 +1075,19 @@ test("pins the order of the probe texts one call parses", () => {
     parsedTexts(() => complete!(contextual.source, contextual.offset, { documents: [document] })),
     [
       document,
-      "CREATE TABLE u (b INT, PRIMARY KEY ());",
-      "CREATE TABLE u (b INT, PRIMARY KEY (uncutsql_completion));",
       "CREATE TABLE u (b INT, PRIMARY KEY (uncutsql_completion)",
+      "CREATE TABLE u (b INT, PRIMARY KEY (uncutsql_completion));",
     ],
   );
   const eof = "CREATE TABLE t (a INT,,); ALTER TABLE t ADD PRIMARY KEY (";
   assert.deepEqual(
     parsedTexts(() => complete!(eof, eof.length)),
-    [
-      eof,
-      `${eof}uncutsql_completion`,
-      " ALTER TABLE t ADD PRIMARY KEY (uncutsql_completion)",
-      `${eof}uncutsql_completion);`,
-    ],
+    [" ALTER TABLE t ADD PRIMARY KEY (uncutsql_completion)", `${eof}uncutsql_completion);`],
   );
 });
 
 test("pins repeated-identical context documents at different indexes: first-result retention and source-map immutability", () => {
-  // The same context document text at two document indexes is requested four
-  // times (twice by the original graph check, twice by the following-script frame) and parses
+  // The same context document text at two document indexes is requested once per index and parses
   // once — the FIRST result is retained and served at both indexes — while the first document's
   // declarations keep document: 0 and their unshifted spans, proving the shifted source-map clones
   // never mutate the cached parse result. The Failure variant pins the same for parse failures.

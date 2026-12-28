@@ -1,13 +1,6 @@
-// Characterization of the bounded MYF-02 minimal ALTER graph slice: only statements whose every
-// action is in the parent-settled whitelist — AddColumn, AddPrimaryKey, AddIndex (unique or not),
-// AddForeignKey — are analyzed; any other ALTER action keeps the document-wide fail-closed graph
-// boundary. AddColumn declares the added column (managed subject, or the external placeholder of
-// one unambiguous context-declared relation with plain keys and no subject), and reads the target
-// and AFTER column as occurrences; AddPrimaryKey/AddIndex read the target and bare local-key
-// columns as occurrences (no completion site); AddForeignKey reads target/local-column occurrences
-// plus parent and referenced-column references. Atomic statement behavior, the selected
-// diagnostic-mode gate, and external/case/ambiguity fail-closed refusals are preserved. No
-// unresolvedNames, expression/view/trigger bodies, complete, name() wiring or package exports.
+// The names ALTER TABLE declares, references and uses: added, changed, renamed and dropped
+// columns, keys and foreign keys, on managed tables and on the placeholder of a relation another
+// document declares, with atomic refusal and the fail-closed rules of an ambiguous target.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -240,32 +233,162 @@ test("ADD FOREIGN KEY reads local columns as occurrences and the parent as refer
   assert.deepEqual(refused.references, []);
 });
 
-test("a mixed allowed+unsupported statement keeps the document-wide closure", () => {
-  const source =
-    "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT, DROP COLUMN a; CREATE INDEX i ON t (a);";
-  const analysis = analyze(source);
-  // The replay applies the DROP COLUMN, so the CREATE INDEX fails visibly; the analyzer keeps the
-  // accepted boundary: no declaration, reference or occurrence converts, symbols and diagnostics stay.
-  assert.deepEqual(analysis.declarations, []);
-  assert.deepEqual(analysis.references, []);
-  assert.equal(analysis.occurrences, undefined);
-  assert.deepEqual(
-    analysis.symbols.map((symbol) => [symbol.kind, symbol.name]),
-    [
-      ["table", "t"],
-      ["index", "i"],
-    ],
-  );
-  assert.equal(analysis.diagnostics.length, 1);
-  assert.match(analysis.diagnostics[0]!.message, /unknown column a/);
+/** The spans a rename of `key` edits, as their texts and offsets. */
+const renamed = (source: string, key: string) =>
+  renameSpans(key, analyze(source)).map((span) => [text(source, span), span.start]);
 
-  // An unsupported action alone closes the document the same way.
-  const unsupported = analyze(
-    "CREATE TABLE t (a INT); ALTER TABLE t MODIFY COLUMN a BIGINT; CREATE INDEX i ON t (a);",
+/** The offsets of every whole-word `name` in `source`. */
+const offsets = (source: string, name: string) =>
+  [...source.matchAll(new RegExp(`\\b${name}\\b`, "g"))].map((match) => [name, match.index]);
+
+/** The declarations of the columns named `name`, in document order. */
+const columnsNamed = (source: string, name: string) =>
+  analyze(source).declarations.filter(
+    (declaration) => text(source, declaration.selection) === name,
   );
-  assert.deepEqual(unsupported.declarations, []);
-  assert.equal(unsupported.occurrences, undefined);
-  assert.deepEqual(unsupported.diagnostics, []);
+
+test("MODIFY COLUMN and the default actions are occurrences of the column, AFTER too", () => {
+  const source =
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t MODIFY COLUMN a BIGINT AFTER b; ALTER TABLE t ALTER COLUMN a SET DEFAULT 1, ALTER COLUMN b DROP DEFAULT; CREATE INDEX i ON t (a);";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.equal(analysis.declarations.length, 3);
+  const [, a, b] = analysis.declarations;
+  assert.deepEqual(renamed(source, a!.key), offsets(source, "a"));
+  assert.deepEqual(renamed(source, b!.key), offsets(source, "b"));
+  assert.deepEqual(a!.subject, { column: { key: "a", table: { name: "t" } } });
+});
+
+test("CHANGE COLUMN under the same name declares nothing new", () => {
+  // MySQL compares column names case-insensitively.
+  for (const next of ["a", "A"]) {
+    const source = `CREATE TABLE t (a INT); ALTER TABLE t CHANGE COLUMN a ${next} BIGINT;`;
+    const analysis = analyze(source);
+    assert.deepEqual(analysis.diagnostics, [], next);
+    assert.equal(analysis.declarations.length, 2, next);
+    const key = analysis.declarations[1]!.key;
+    assert.equal(key, '[null,null,"t","a"]');
+    assert.deepEqual(
+      (analysis.occurrences ?? []).slice(1).map((occurrence) => occurrence.key),
+      [key, key],
+      next,
+    );
+  }
+});
+
+test("CHANGE COLUMN and RENAME COLUMN end the old lifetime and declare the new name", () => {
+  for (const action of ["CHANGE COLUMN a c BIGINT AFTER b", "RENAME COLUMN a TO c"]) {
+    const source = `CREATE TABLE p (x INT, PRIMARY KEY (x)); CREATE TABLE t (a INT, b INT); ALTER TABLE t ${action}; CREATE INDEX i ON t (c); ALTER TABLE t ADD FOREIGN KEY (c) REFERENCES p (x);`;
+    const analysis = analyze(source);
+    assert.deepEqual(analysis.diagnostics, [], action);
+    const [old] = columnsNamed(source, "a");
+    const [added] = columnsNamed(source, "c");
+    assert.ok(old!.key.startsWith('[null,null,"t","a"]#'), action);
+    assert.equal("kind" in old!, false);
+    assert.equal("subject" in old!, false);
+    assert.deepEqual(
+      added,
+      {
+        key: '[null,null,"t","c"]',
+        kind: "column",
+        nameKey: '["foldAscii","c"]',
+        scope: '[null,null,"t"]',
+        selection: added!.selection,
+        subject: { column: { key: "c", table: { name: "t" } } },
+        text: "c",
+      },
+      action,
+    );
+    // The old name's spans keep the ended key; the new name's include the later uses.
+    assert.deepEqual(renamed(source, old!.key), offsets(source, "a"), action);
+    assert.deepEqual(renamed(source, added!.key), offsets(source, "c"), action);
+  }
+});
+
+test("DROP COLUMN ends the lifetime, and a later column of the name is a new one", () => {
+  const source =
+    "CREATE TABLE t (a INT, b INT); CREATE INDEX i ON t (a); ALTER TABLE t DROP COLUMN a; ALTER TABLE t ADD COLUMN a INT; CREATE INDEX j ON t (a);";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  const [first, second] = columnsNamed(source, "a");
+  assert.ok(first!.key.startsWith('[null,null,"t","a"]#'));
+  assert.equal("kind" in first!, false);
+  assert.equal("subject" in first!, false);
+  assert.equal(second!.key, '[null,null,"t","a"]');
+  assert.deepEqual(second!.subject, { column: { key: "a", table: { name: "t" } } });
+  const all = offsets(source, "a");
+  assert.deepEqual(renamed(source, first!.key), all.slice(0, 3));
+  assert.deepEqual(renamed(source, second!.key), all.slice(3));
+});
+
+test("one statement swaps names and reuses a dropped one, as the table was before it", () => {
+  const source =
+    "CREATE TABLE t (a INT, b INT, c INT); ALTER TABLE t RENAME COLUMN a TO b, RENAME COLUMN b TO a, DROP COLUMN c, ADD COLUMN c INT; CREATE INDEX i ON t (a, b, c);";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  for (const name of ["a", "b", "c"]) {
+    const [first, second] = columnsNamed(source, name);
+    const all = offsets(source, name);
+    const before = renamed(source, first!.key).map(([, at]) => at);
+    const after = renamed(source, second!.key).map(([, at]) => at);
+    assert.notEqual(first!.key, second!.key, name);
+    assert.deepEqual(
+      [...before, ...after].sort((x, y) => Number(x) - Number(y)),
+      all.map(([, at]) => at),
+      name,
+    );
+    assert.equal(after.length, 2, name);
+  }
+});
+
+test("a context-declared target's renamed column declares without a managed subject", () => {
+  const context = { documents: ["CREATE TABLE t (a INT, z INT);"] };
+  const source = "ALTER TABLE t RENAME COLUMN a TO c; ALTER TABLE t DROP COLUMN c;";
+  const analysis = analyze(source, context);
+  assert.deepEqual(analysis.diagnostics, []);
+  const [added] = analysis.declarations;
+  assert.equal(analysis.declarations.length, 1);
+  assert.ok(added!.key.startsWith('[null,null,"t","c"]#'));
+  assert.equal("subject" in added!, false);
+  assert.equal(analysis.occurrences![1]!.key, '[null,null,"t","a"]');
+});
+
+test("actions on indexes, constraints and the charset keep the document's graph", () => {
+  for (const action of [
+    "ADD CONSTRAINT ch CHECK (a > 0)",
+    "DROP CHECK ck",
+    "DROP PRIMARY KEY",
+    "DROP INDEX ix",
+    "DROP FOREIGN KEY fk",
+    "RENAME INDEX ix TO iy",
+    "DEFAULT CHARACTER SET utf8mb4",
+  ]) {
+    const source = `CREATE TABLE p (id INT, PRIMARY KEY (id)); CREATE TABLE t (a INT, CONSTRAINT ck CHECK (a > 0), PRIMARY KEY (a), INDEX ix (a), CONSTRAINT fk FOREIGN KEY (a) REFERENCES p (id)); ALTER TABLE t ADD COLUMN b INT, ${action}, MODIFY COLUMN a INT NOT NULL;`;
+    const analysis = analyze(source);
+    assert.deepEqual(analysis.diagnostics, [], action);
+    assert.equal(analysis.declarations.length, 5, action);
+    assert.equal(analysis.references.length, 2, action);
+    // The target and the modified column; the action itself adds no use.
+    assert.deepEqual(
+      occ(source, analysis.occurrences)
+        .filter(([start]) => Number(start) > source.indexOf("ALTER TABLE"))
+        .map(([, , written]) => written),
+      ["t", "a"],
+      action,
+    );
+  }
+});
+
+test("a refused statement changes no column", () => {
+  const source =
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t DROP COLUMN a, DROP COLUMN z; CREATE INDEX i ON t (a);";
+  const analysis = analyze(source);
+  assert.equal(analysis.diagnostics.length, 1);
+  assert.equal(analysis.declarations[1]!.key, '[null,null,"t","a"]');
+  assert.deepEqual(
+    renamed(source, '[null,null,"t","a"]'),
+    offsets(source, "a").slice(0, 1).concat(offsets(source, "a").slice(2)),
+  );
 });
 
 test("local create, alter, drop and rename sequences group through ended and traveling lifetimes", () => {

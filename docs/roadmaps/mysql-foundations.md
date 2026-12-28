@@ -171,6 +171,8 @@ User decisions of 2026-12-28: no compatibility layer; code with no production ca
 - [x] Export `languageService` from the entry point and from `./language-service` in `libs/mysql/package.json`, as `@uncutsql/postgresql` does.
 - [ ] VS Code: a MySQL project gets diagnostics, completion, rename, hovers and mapper types, with no "provides no UncutSQL language service" warning (`apps/vscode/src/extension.ts:88`). A test per feature.
 
+**Progress (2026-12-28):** the analyzer reads every `ALTER TABLE` action and `complete` covers its two ALTER sites ([notes](../../libs/mysql/DEVELOPMENT.md#language-service-adr-0065-decision-101)).
+
 **Progress (2026-12-19): shared frames done, MySQL service active.** Core now owns the lifetime/space and script-diagnostics frames, with PostgreSQL and SQLite adapters and characterization tests. The MySQL service, exports and VS Code integration remain open. Parent-run pure selections, not package-wide suites:
 
 - Core `tests/script-lifetimes.test.ts`, `tests/script-diagnostics.test.ts` and `tests/language-service.test.ts`: 38/38.

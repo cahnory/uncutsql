@@ -529,6 +529,17 @@ At MYF-13, repeat the same command, machine, inputs and iteration counts. Each n
 
 The MYF-13 regression comparison uses these displayed medians as the denominators for the per-fixture 1.25× ratios, with p95 recorded beside each new median. This is an analyze baseline only; ADR 0025 Decision 6 remains separate for `complete`.
 
+## Language service (ADR 0065 Decision 10.1)
+
+- Every `ALTER TABLE` action replay models is read; no action closes a document's name graph. A
+  provided `name` promises that the graph covers every token that can denote a name (ADR 0018
+  Decision 1), so a rename made in another file must not miss a document.
+- Column targets (`MODIFY`, `CHANGE`, `RENAME`, `DROP`, `ALTER COLUMN`) name the table as it is
+  before the statement, as replay reads them: a statement can swap names or re-add a dropped one.
+  `AFTER` and key lists name the table it produces.
+- `CHANGE COLUMN` to a name that differs only by case declares nothing new. Index and constraint
+  names are not renamable.
+
 ## Static replay: databases (ADR 0036 S6-1)
 
 - `toDatabaseSchema` applies statements in source order. `src/documents.ts` keeps the document

@@ -1115,7 +1115,7 @@ for (const row of mysqlAnalyzeRows) {
 // Every document uses the command's iteration controls (documented default: five warm-ups plus 30
 // samples) through benchmarkCompletion, and every call checks the expected kind and qualify.
 // Excluded positions — expression and CHECK bodies, view FROM, functional index terms, new
-// declaration names, the ALTER target, ADD INDEX, AFTER columns, renames, external tables — are
+// declaration names, ADD INDEX, AFTER and DROP COLUMN columns, renames, external tables — are
 // negative correctness controls below, never timing rows.
 
 /** The statements of table `t` of the completion-only schema, as `synthesizeMysqlCompletion` writes them. */
@@ -1343,6 +1343,19 @@ const mysqlCompletionSites = (schemaSource: string, tables: number): CompletionS
       site: "alter add-foreign-key referenced qualified post-comma",
       statement: `ALTER TABLE ${target} ADD FOREIGN KEY (parent_id) REFERENCES ${grand} (id, `,
     },
+    // ALTER TABLE target, unqualified (qualify) and written `app.`, and the ALTER COLUMN column.
+    {
+      expected: "table",
+      qualify: true,
+      site: "alter target unqualified",
+      statement: "ALTER TABLE ",
+    },
+    { expected: "table", site: "alter target written app.", statement: "ALTER TABLE app." },
+    {
+      expected: "column",
+      site: "alter column",
+      statement: `ALTER TABLE ${target} ALTER COLUMN `,
+    },
   ];
 };
 
@@ -1400,9 +1413,9 @@ const mysqlCompletionNegativeControls = (
       site: "rename destination",
     },
     {
-      partial: "ALTER TABLE ",
-      repair: "ALTER TABLE uncutsql_completion ADD PRIMARY KEY (id);",
-      site: "alter target",
+      partial: `ALTER TABLE ${target} DROP COLUMN `,
+      repair: `ALTER TABLE ${target} DROP COLUMN uncutsql_completion;`,
+      site: "alter drop-column",
     },
   ];
 };

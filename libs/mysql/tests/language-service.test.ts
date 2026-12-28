@@ -5,7 +5,7 @@
 // and encoded bytes unchanged, Outline symbols, managed declaration metadata (kind, scope, text,
 // nameKey, qualifiedText) with base-only views and ended lifetimes that keep their nameKey but
 // lose kind and subject, foreign-key and view FROM references, surviving managed subjects, and
-// the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE and context externals. This file
+// the ALTER TABLE, DECLARE EXTERNAL TABLE and context externals. This file
 // characterizes `analyze`; the direct `complete` is characterized in
 // language-service-completion.test.ts. The service is exported at the package root and the
 // ./language-service subpath with exactly `analyze` and `complete`; `name` and
@@ -723,12 +723,14 @@ test("subjects survive only for managed objects that reach the end of the docume
   );
 });
 
-test("an ALTER action outside the minimal whitelist closes the graph but retains AST, diagnostics and Outline symbols", () => {
+test("ALTER TABLE outlines nothing, and a refused one changes no name", () => {
   const source =
     "CREATE TABLE t (a INT); ALTER TABLE t MODIFY COLUMN a BIGINT; CREATE INDEX i ON t (a);";
   const analysis = analyze(source);
-  assert.deepEqual(analysis.declarations, []);
-  assert.deepEqual(analysis.references, []);
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => text(source, declaration.selection)),
+    ["t", "a"],
+  );
   assert.deepEqual(
     analysis.symbols.map((symbol) => [
       symbol.kind,
@@ -742,15 +744,19 @@ test("an ALTER action outside the minimal whitelist closes the graph but retains
   );
   assert.deepEqual(analysis.diagnostics, []);
   assert.deepEqual(analysis.ast, Effect.runSync(dialect.parse(source)));
-  // A refused ALTER still shows its replay diagnostic, with the graph closed. Whitelisted
-  // ALTER statements are pinned in language-service-alter.test.ts.
+  // A refused ALTER shows its replay diagnostic and uses no name; the names ALTER declares and
+  // uses are pinned in language-service-alter.test.ts.
   const refusedSource = "ALTER TABLE t MODIFY COLUMN b INT; CREATE TABLE t (a INT);";
   const refused = analyze(refusedSource);
   assert.deepEqual(
     refused.diagnostics.map((diagnostic) => text(refusedSource, diagnostic)),
     ["ALTER TABLE t MODIFY COLUMN b INT;"],
   );
-  assert.deepEqual(refused.declarations, []);
+  assert.equal(refused.occurrences, undefined);
+  assert.deepEqual(
+    refused.declarations.map((declaration) => text(refusedSource, declaration.selection)),
+    ["t", "a"],
+  );
   assert.deepEqual(refused.references, []);
 });
 

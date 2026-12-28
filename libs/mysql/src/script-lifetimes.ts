@@ -108,6 +108,14 @@ export const lifetimes = (source: string) => {
     target.endedAt = statement;
   };
 
+  /** DROP, CHANGE or RENAME COLUMN: ends the running lifetime of `column`, if the document has one. */
+  const endColumn = (relation: Relation, column: string, statement: number) => {
+    const found = relation.columns.live(column);
+    if (found !== undefined) {
+      end(found, statement);
+    }
+  };
+
   const newRelation = (database: string | undefined, name: string): Relation => ({
     columns: space<Lifetime>(foldKey),
     database,
@@ -270,6 +278,7 @@ export const lifetimes = (source: string) => {
     drop,
     dropDatabase,
     end,
+    endColumn,
     ended,
     external,
     relationKeyOf,
