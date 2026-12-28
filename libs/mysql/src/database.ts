@@ -2305,13 +2305,17 @@ export const externalDeclarations = (
       );
     }
     const declarations = yield* externalStatements(model, rules);
-    const functions = externalObjects(externalOnly).filter((item) => item.function !== undefined);
-    if (functions.length) {
+    // ADR 0024: every external object but a table is refused by name, never written without it.
+    const tables = new Set((externalOnly.externals?.tables ?? []).map(({ identity }) => identity));
+    const unsupported = externalObjects(externalOnly).filter(
+      ({ identity }) => !tables.has(identity),
+    );
+    if (unsupported.length) {
       return yield* refuse(
-        functions
+        unsupported
           .map(
             (item) =>
-              `${item.label} cannot be written: the ${rules.subsetName} subset has no external functions yet`,
+              `${item.label} cannot be written: the ${rules.subsetName} subset has no ${item.function === undefined ? "such external objects" : "external functions"} yet`,
           )
           .join("; "),
       );

@@ -1189,12 +1189,10 @@ export const lowerMigrationOf = (
             ? { name: item.name }
             : { name: item.name, schema: item.schema },
       })),
-      // ADR 0024: externals never produce procedures, so the models are checked. MYF-03 G1: the
-      // refusal is gated by profile and kind, and the two refusals stay distinct — an external
-      // function is refused by name under every profile (the schema objects roadmap brings
-      // functions), an external table under a closed profile is refused by name, and an external
-      // table under an open profile proceeds to the strict `rules.fromDatabaseSchema` validation
-      // below, which refuses what the subset cannot write. No external is ever lowered.
+      // ADR 0024: externals never produce procedures, so the models are checked. Every external
+      // but a table is refused by name under every profile; an external table is refused under a
+      // closed profile, and under an open one proceeds to the strict `rules.fromDatabaseSchema`
+      // validation below. No external is ever lowered.
       ...externalObjects(before, after).flatMap((item): MigrationDiagnostic[] => {
         if (item.function !== undefined) {
           return [
@@ -1205,7 +1203,10 @@ export const lowerMigrationOf = (
             },
           ];
         }
-        return rules.model.supportsExternalTables
+        const isTable = [before, after].some(({ externals }) =>
+          externals?.tables?.some(({ identity }) => identity === item.identity),
+        );
+        return rules.model.supportsExternalTables && isTable
           ? []
           : [
               {

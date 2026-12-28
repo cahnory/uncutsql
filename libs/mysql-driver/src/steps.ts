@@ -167,7 +167,7 @@ const connectionLossCodes = new Set([
 ]);
 
 /** Conservatively recognizes a lost session; uncertain COMMIT and failed ROLLBACK are handled separately. */
-export const isConnectionLoss = (cause: unknown): boolean => {
+const isConnectionLoss = (cause: unknown): boolean => {
   const code =
     typeof cause === "object" && cause !== null
       ? String((cause as { readonly code?: unknown }).code ?? "").toUpperCase()

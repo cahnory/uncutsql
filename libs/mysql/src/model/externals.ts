@@ -356,7 +356,7 @@ export const externalKey = (
   });
 
 /** Whether the declaration carries such a key (`externalKey`). */
-export const hasExternalKey = (table: DatabaseTable, columns: readonly string[]): boolean =>
+const hasExternalKey = (table: DatabaseTable, columns: readonly string[]): boolean =>
   externalKey(table, columns) !== undefined;
 
 /**
@@ -614,7 +614,17 @@ const malformed = (detail?: string) =>
   refuse(`Database model contains malformed externals${detail === undefined ? "" : `: ${detail}`}`);
 
 /** The own keys a declaration can carry, at each level of an external model. */
-const containerKeys: ReadonlySet<string> = new Set(["enums", "extensions", "functions", "tables"]);
+const containerKeys: ReadonlySet<string> = new Set([
+  "databases",
+  "enums",
+  "extensions",
+  "foreignData",
+  "functions",
+  "publications",
+  "roles",
+  "tables",
+  "tablespaces",
+]);
 const identityKeys: ReadonlySet<string> = new Set(["catalog", "name", "schema"]);
 const tableKeys: ReadonlySet<string> = new Set([
   "columns",
