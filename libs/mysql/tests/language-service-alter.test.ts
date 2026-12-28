@@ -495,7 +495,11 @@ test("context-declared targets use the external placeholder: plain keys, no mana
     renamed.declarations.some((declaration) => declaration.key.includes('"u"')),
     false,
   );
-  assert.deepEqual(occ(renameSource, renamed.occurrences), [[12, 13, "t", '[null,null,"t"]']]);
+  // The source token still names the context relation, so a rename of it edits both.
+  assert.deepEqual(occ(renameSource, renamed.occurrences), [
+    [12, 13, "t", '[null,null,"t"]'],
+    [45, 46, "t", '[null,null,"t"]'],
+  ]);
 
   // Dropping the context relation ends the placeholder's declarations with the ended suffix.
   const dropSource = "ALTER TABLE t ADD COLUMN b INT; DROP TABLE t;";

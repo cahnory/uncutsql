@@ -539,6 +539,14 @@ The MYF-13 regression comparison uses these displayed medians as the denominator
   `AFTER` and key lists name the table it produces.
 - `CHANGE COLUMN` to a name that differs only by case declares nothing new. Index and constraint
   names are not renamable.
+- A `RENAME TABLE` this document cannot apply (another document declares a source) still records
+  its sources as occurrences.
+- `unresolvedNames` (ADR 0018 Decision 5) lists the identifiers of `CHECK` (`check`), `DEFAULT`
+  and `ON UPDATE` (`default`), generated column (`generated`) and functional key part (`index`)
+  expressions, and of a view's column list and query (`view`), in refused statements too.
+  Function, type, charset and collation names are not listed.
+- A token does not say whether it names a table or a column, so each has two entries with the
+  same span: a `preserve` key (relations) and a `foldAscii` key (columns).
 
 ## Static replay: databases (ADR 0036 S6-1)
 

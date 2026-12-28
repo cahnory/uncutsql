@@ -167,7 +167,8 @@ User decisions of 2026-12-28: no compatibility layer; code with no production ca
 
 - [x] Move PostgreSQL's `Lifetime`, `Space` and `space` from `libs/postgresql/src/script-lifetimes.ts` to core, with the key fold as a parameter; adapt SQLite's distinct lifetime walk (which has no `Space` or `space`) to it with `uppercaseAscii`, keeping both dialects' keys and output unchanged (ADR 0065 Decision 2.1).
 - [x] Define the script diagnostics frame in core with explicit adapters for PostgreSQL's precondition/outcome filters and `hasLocalFailure`, and SQLite's `undeclared`/`atEnd` handling and result shape; each dialect gives its codes and `declaredNames`, with diagnostics unchanged (Decision 2.2).
-- [ ] `libs/mysql/src/script-lifetimes.ts`, `script-diagnostics.ts` and `language-service.ts`: `analyze` with diagnostics, declarations, references, rename lifetimes, symbols, the parse result and declaration subjects (ADR 0043 Decisions 2 and 3a); `complete` and `name` (ADR 0025), names quoted with backticks.
+- [x] `libs/mysql/src/script-lifetimes.ts`, `script-diagnostics.ts` and `language-service.ts`: `analyze` with diagnostics, declarations, references, rename lifetimes, symbols, the parse result and declaration subjects (ADR 0043 Decisions 2 and 3a); `complete` and `name` (ADR 0025), names quoted with backticks.
+      Done (2026-12-28): `name` and `unresolvedNames` are wired ([notes](../../libs/mysql/DEVELOPMENT.md#language-service-adr-0065-decision-101)).
 - [x] Export `languageService` from the entry point and from `./language-service` in `libs/mysql/package.json`, as `@uncutsql/postgresql` does.
 - [ ] VS Code: a MySQL project gets diagnostics, completion, rename, hovers and mapper types, with no "provides no UncutSQL language service" warning (`apps/vscode/src/extension.ts:88`). A test per feature.
 

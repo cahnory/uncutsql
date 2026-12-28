@@ -176,3 +176,7 @@ The package exports the codecs (`schema`, `createTable`, `createIndex`, `createV
 `expression`, `query`, …) and the `dialect` object used by the CLI. All operations return
 [Effect](https://effect.website) values. See [DEVELOPMENT.md](DEVELOPMENT.md) for the exact
 grammar and the migration script format.
+
+`languageService` (also at `@uncutsql/mysql/language-service`) analyzes and completes schema files
+and reads new table and column names for rename. Its analysis lists the names that views, `CHECK`,
+`DEFAULT`, generated column and functional index expressions use: rename cannot edit those.

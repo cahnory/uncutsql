@@ -820,7 +820,7 @@ test("keeps the SQL-aware boundary with a still-partial suffix", () => {
 test("the language-service subpath exports exactly the service", async () => {
   const subpath = await import("@uncutsql/mysql/language-service");
   assert.deepEqual(Object.keys(subpath), ["languageService"]);
-  assert.deepEqual(Object.keys(subpath.languageService), ["analyze", "complete"]);
+  assert.deepEqual(Object.keys(subpath.languageService), ["analyze", "complete", "name"]);
 });
 
 test("characterizes an unparseable context document alone as current-document-only", () => {

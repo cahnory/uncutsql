@@ -66,9 +66,8 @@ const root = resolve(import.meta.dirname, "../..");
 // so the bare `@uncutsql/mysql` specifiers do not resolve from here — the root node_modules links
 // no workspace packages. Resolution is anchored at the package itself, where Node's self-reference
 // reads the very exports map a consumer uses. Both entry points must resolve through it, name the
-// same service instance, and expose exactly `analyze` and `complete`; `name` stays absent, so
-// measuring the service activates no rename. Any resolution or contract failure throws here,
-// before any measurement runs.
+// same service instance, and expose exactly `analyze`, `complete` and `name`. Any resolution or
+// contract failure throws here, before any measurement runs.
 const mysqlPackageRequire = createRequire(resolve(root, "libs/mysql/package.json"));
 const mysqlRootModule = mysqlPackageRequire(
   "@uncutsql/mysql",
@@ -83,16 +82,17 @@ if (mysqlRootModule.languageService !== mysqlSubpathModule.languageService) {
 }
 const mysqlService = mysqlSubpathModule.languageService;
 const mysqlServiceMethods = Object.keys(mysqlService).sort().join(", ");
-if (mysqlServiceMethods !== "analyze, complete") {
+if (mysqlServiceMethods !== "analyze, complete, name") {
   throw new Error(
-    `the MySQL languageService must expose exactly analyze and complete, found: ${mysqlServiceMethods}`,
+    `the MySQL languageService must expose exactly analyze, complete and name, found: ${mysqlServiceMethods}`,
   );
 }
-if (typeof mysqlService.analyze !== "function" || typeof mysqlService.complete !== "function") {
-  throw new Error("the MySQL languageService must expose analyze and complete functions");
-}
-if ("name" in mysqlService) {
-  throw new Error("the MySQL languageService must not expose name in this slice");
+if (
+  typeof mysqlService.analyze !== "function" ||
+  typeof mysqlService.complete !== "function" ||
+  typeof mysqlService.name !== "function"
+) {
+  throw new Error("the MySQL languageService must expose analyze, complete and name functions");
 }
 
 // Deterministic synthetic schema: every choice derives from the table index, never from randomness.
@@ -888,7 +888,7 @@ for (const { documents, ordering, parseSum, tables } of orderingCases) {
 // MySQL analyze rows (MYF-01 amendment, MYF-02): `languageService.analyze` from the pushed bounded
 // analyzer, imported through the package exports — `@uncutsql/mysql/language-service`, preflighted
 // above as identical to the root `@uncutsql/mysql` `languageService` with methods exactly
-// `analyze` and `complete`. That preflight only loads the modules and asserts the contract; it
+// `analyze`, `complete` and `name`. That preflight only loads the modules and asserts the contract; it
 // calls neither method. Every `analyze` call, the row execution and this output run only after
 // every legacy measurement — no `analyze` or `complete` call occurs before the historical
 // completion and ordering measurements. The named fixtures are explicit — no recursive glob —
@@ -1081,7 +1081,7 @@ console.log(
   `\n## MySQL analyze (MYF-01 amendment, MYF-02)\n\n` +
     `\`languageService.analyze\` imported through the package exports ` +
     `\`@uncutsql/mysql/language-service\` (preflighted identical to the root \`@uncutsql/mysql\` ` +
-    `\`languageService\`; methods exactly \`analyze\` and \`complete\`); ` +
+    `\`languageService\`; methods exactly \`analyze\`, \`complete\` and \`name\`); ` +
     `${mysqlAnalyzeInputs.length} explicit named fixtures (no recursive glob) plus ` +
     `the deterministic synthetic schema (synthesizeMysql(${mysqlTableCount}) at --mysql-tables ` +
     `${mysqlTableCount}; current input ${Buffer.byteLength(mysqlSynthetic)} bytes, ` +

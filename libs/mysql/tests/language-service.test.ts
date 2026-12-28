@@ -8,9 +8,8 @@
 // the ALTER TABLE, DECLARE EXTERNAL TABLE and context externals. This file
 // characterizes `analyze`; the direct `complete` is characterized in
 // language-service-completion.test.ts. The service is exported at the package root and the
-// ./language-service subpath with exactly `analyze` and `complete`; `name` and
-// unresolved-name collection are deliberately absent, so the export activates no rename. No name
-// reading or unresolved names.
+// ./language-service subpath with exactly `analyze`, `complete` and `name`. It also characterizes
+// `unresolvedNames` and the rename the extension builds from them (ADR 0018).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -18,7 +17,7 @@ import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
-import { definitions, referenceAt } from "@uncutsql/core";
+import { definitions, referenceAt, renameSiteAt, renameSpans } from "@uncutsql/core";
 import type { SchemaContext, SourceSpan } from "@uncutsql/core";
 
 import { toDatabaseSchema } from "../src/database.ts";
@@ -59,10 +58,9 @@ const nodesOf = (source: string): readonly SourceNode[] => {
   return all;
 };
 
-test("the package root re-exports the direct service with analyze and complete only", () => {
+test("the package root re-exports the direct service with analyze, complete and name", () => {
   assert.equal(packageRoot.languageService, languageService);
-  assert.deepEqual(Object.keys(languageService), ["analyze", "complete"]);
-  assert.equal("name" in languageService, false);
+  assert.deepEqual(Object.keys(languageService), ["analyze", "complete", "name"]);
   const analysis = analyze("CREATE TABLE t (a INT);");
   assert.deepEqual(Object.keys(analysis).sort(), [
     "ast",
@@ -951,4 +949,183 @@ test("replay diagnostics show at their statement; absences another document may 
   ]) {
     assert.deepEqual(analyze(source).diagnostics, [], source);
   }
+});
+
+/** The reported tokens as `context token`, each checked to carry both key families. */
+const unresolved = (source: string): string[] => {
+  const analysis = languageService.analyze(source);
+  const found = analysis.unresolvedNames ?? [];
+  const tokens: string[] = [];
+  for (let index = 0; index < found.length; index += 2) {
+    const [first, second] = [found[index]!, found[index + 1]!];
+    const token = source.slice(first.start, first.end);
+    const written = token.startsWith("`") ? token.slice(1, -1) : token;
+    assert.deepEqual(
+      [second.start, second.end, second.context],
+      [first.start, first.end, first.context],
+    );
+    assert.deepEqual(
+      [first.nameKey, second.nameKey],
+      [JSON.stringify(["preserve", written]), JSON.stringify(["foldAscii", written.toLowerCase()])],
+    );
+    tokens.push(`${first.context} ${token}`);
+  }
+  return tokens;
+};
+
+test("unresolved names in CHECK expressions of columns, constraints and ALTER", () => {
+  assert.deepEqual(
+    unresolved(
+      "CREATE TABLE t (A INT CONSTRAINT k CHECK (t.A > 0), CONSTRAINT x CHECK (abs(A) IN (A)));" +
+        "ALTER TABLE t ADD CHECK (t.A > 1), ADD COLUMN b INT CHECK (A), MODIFY COLUMN A INT CHECK (b)," +
+        " CHANGE COLUMN b c INT CHECK (A);",
+    ),
+    ["t", "A", "A", "A", "t", "A", "A", "b", "A"].map((token) => `check ${token}`),
+  );
+});
+
+test("unresolved names in DEFAULT expressions, including ALTER COLUMN SET DEFAULT", () => {
+  assert.deepEqual(
+    unresolved(
+      "CREATE TABLE t (a INT DEFAULT (t.b + lower(c) + db.f(1)), `Order` TIMESTAMP DEFAULT" +
+        " CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, e VARCHAR(9) DEFAULT 'x');" +
+        "ALTER TABLE t ALTER COLUMN a SET DEFAULT (t.`Order`), ADD COLUMN d INT DEFAULT (c);",
+    ),
+    ["t", "b", "c", "t", "`Order`", "c"].map((token) => `default ${token}`),
+  );
+});
+
+test("unresolved names in generated column expressions", () => {
+  assert.deepEqual(
+    unresolved(
+      "CREATE TABLE t (a INT, b INT AS (CAST(t.a AS SIGNED)), c VARCHAR(9) AS (a COLLATE" +
+        " utf8mb4_bin) STORED); ALTER TABLE t ADD COLUMN d INT AS (a), MODIFY COLUMN b INT AS (t.d);",
+    ),
+    ["t", "a", "a", "a", "t", "d"].map((token) => `generated ${token}`),
+  );
+});
+
+test("unresolved names in functional key parts, not in bare ones or index names", () => {
+  assert.deepEqual(
+    unresolved(
+      "CREATE TABLE t (a INT, KEY i ((t.a + 1), a), CONSTRAINT u UNIQUE ((a)));" +
+        "CREATE INDEX j ON t ((lower(t.a)), a); ALTER TABLE t ADD INDEX k ((t.a), a), ADD" +
+        " UNIQUE ((a)), ADD PRIMARY KEY (a);",
+    ),
+    ["t", "a", "a", "t", "a", "t", "a", "a"].map((token) => `index ${token}`),
+  );
+});
+
+test("unresolved names in a view's column list and query", () => {
+  assert.deepEqual(
+    unresolved(
+      "CREATE VIEW db.v (x) AS SELECT u.a AS al FROM db.t AS u JOIN w ON u.a = w.a WHERE" +
+        " lower(a) = 'a' ORDER BY a; CREATE VIEW y AS SELECT t.* FROM t;",
+    ),
+    ["x", "u", "a", "al", "db", "t", "u", "w", "u", "a", "w", "a", "a", "a", "t", "t"].map(
+      (token) => `view ${token}`,
+    ),
+  );
+});
+
+test("a document without unresolved names omits the field", () => {
+  assert.equal("unresolvedNames" in languageService.analyze("CREATE TABLE t (a INT);"), false);
+});
+
+/**
+ * The extension's rename over project documents, each analyzed alone: `renamePlan`'s declaration
+ * selection, unresolved-name refusal and edits.
+ */
+const rename = (sources: readonly string[], at: string, input: string) => {
+  const analyses = sources.map((source) => languageService.analyze(source));
+  assert.deepEqual(
+    analyses.flatMap((analysis) => analysis.diagnostics),
+    [],
+  );
+  const site = renameSiteAt(analyses[0]!, sources[0]!.indexOf(at));
+  assert.ok(site);
+  const [declaration, ...others] = analyses.flatMap((analysis) =>
+    analysis.declarations.filter((candidate) => candidate.key === site.key),
+  );
+  assert.ok(declaration?.nameKey !== undefined && others.length === 0);
+  const target = languageService.name!(input, declaration.nameKey);
+  assert.ok(target);
+  if (target.nameKey !== declaration.nameKey) {
+    for (const analysis of analyses) {
+      const use = analysis.unresolvedNames?.find(
+        (candidate) => candidate.nameKey === declaration.nameKey,
+      );
+      if (use) {
+        return { refused: use.context };
+      }
+    }
+  }
+  return sources.map((source, index) =>
+    renameSpans(site.key, analyses[index]!)
+      .toReversed()
+      .reduce(
+        (text, { end, start }) => text.slice(0, start) + target.text + text.slice(end),
+        source,
+      ),
+  );
+};
+
+const users = "CREATE TABLE users (id INT PRIMARY KEY, email VARCHAR(9), UNIQUE (email));";
+const posts = [
+  "CREATE TABLE posts (author INT, FOREIGN KEY (author) REFERENCES users (id));",
+  "CREATE INDEX by_email ON users (email);",
+  "ALTER TABLE users ADD INDEX again (email), MODIFY COLUMN email VARCHAR(99);",
+].join("\n");
+
+test("renaming a table edits its foreign-key, index and ALTER uses in another document", () => {
+  assert.deepEqual(rename([users, posts], "users", "people"), [
+    users.replace("users", "people"),
+    posts.replaceAll("users", "people"),
+  ]);
+});
+
+test("renaming a column edits the key, index and ALTER uses in another document", () => {
+  assert.deepEqual(rename([users, posts], "email", "mail"), [
+    users.replaceAll("email", "mail"),
+    posts
+      .replace("(email);", "(mail);")
+      .replace("(email), MODIFY COLUMN email", "(mail), MODIFY COLUMN mail"),
+  ]);
+  assert.deepEqual(rename([users, posts], "id", "user id"), [
+    users.replace("id", "`user id`"),
+    posts.replace("(id)", "(`user id`)"),
+  ]);
+});
+
+test("rename refuses a name a view, CHECK or generated column uses", () => {
+  for (const [other, context] of [
+    ["CREATE VIEW v AS SELECT email FROM users;", "view"],
+    ["ALTER TABLE users ADD CHECK (email <> '');", "check"],
+    ["ALTER TABLE users ADD COLUMN shout VARCHAR(9) AS (upper(email));", "generated"],
+  ] as const) {
+    assert.deepEqual(rename([users, other], "email", "mail"), { refused: context }, other);
+  }
+  assert.deepEqual(rename([users, "CREATE VIEW v AS SELECT id FROM users;"], "users", "people"), {
+    refused: "view",
+  });
+});
+
+test("a case-only rename skips the refusal for a column and not for a table", () => {
+  const view = "CREATE VIEW v AS SELECT email FROM users;";
+  assert.deepEqual(rename([users, view], "email", "Email"), [
+    users.replaceAll("email", "Email"),
+    view,
+  ]);
+  assert.deepEqual(rename([users, view], "users", "Users"), { refused: "view" });
+});
+
+test("renaming a table edits a RENAME and DROP of it in another document", () => {
+  assert.deepEqual(rename([users, "RENAME TABLE users TO old_users;"], "users", "people"), [
+    users.replace("users", "people"),
+    "RENAME TABLE people TO old_users;",
+  ]);
+  assert.deepEqual(rename([users, "DROP TABLE users;"], "users", "people"), [
+    users.replace("users", "people"),
+    "DROP TABLE people;",
+  ]);
 });

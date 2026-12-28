@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { attempt, encodeError, located, make, parseError, read } from "@uncutsql/codec";
-import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
+import type { Codec, Cursor, ParseError, Read, SourceNode } from "@uncutsql/codec";
 
 import { finish, need, peek, reader, take, unsupported } from "../create-table/clauses.ts";
 import type { Expression } from "../expression/types.ts";
@@ -37,6 +37,8 @@ const decodeTableStar = (
 ): Effect.Effect<Read<readonly string[]> | undefined, ParseError> =>
   Effect.gen(function* () {
     const parts: string[] = [];
+    // Source-map only: the qualifier keeps its Identifier nodes.
+    const nodes: SourceNode[] = [];
     let next = cursor;
     while (parts.length < 2) {
       const part = yield* attempt(
@@ -48,9 +50,10 @@ const decodeTableStar = (
         return undefined;
       }
       parts.push(part.value);
+      nodes.push(...part.nodes);
       const found = yield* attempt(star, separator.next);
       if (found !== undefined) {
-        return read(parts, found.next);
+        return read(parts, found.next, nodes);
       }
       next = separator.next;
     }
@@ -83,7 +86,7 @@ export const resultColumnRule = ({
             if (other !== undefined || table === undefined) {
               return yield* rejectAt(cursor, unsupported("db.table.*"));
             }
-            return read({ _tag: "AllColumns" as const, table }, tableStar.next);
+            return read({ _tag: "AllColumns" as const, table }, tableStar.next, tableStar.nodes);
           }
           const value = yield* take(state, expression);
           if (value === undefined) {

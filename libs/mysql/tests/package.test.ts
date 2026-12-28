@@ -132,15 +132,14 @@ test("the root entry point exports the grammar and the dialect record", async ()
   assert.deepEqual(dialect.combineSchemas!([[1], [2, 3]] as never), [1, 2, 3]);
 });
 
-test("the language-service entry point imports through its subpath and the root with analyze and complete only", async () => {
+test("the language-service entry point imports through its subpath and the root with analyze, complete and name", async () => {
   const subpath = await import("@uncutsql/mysql/language-service");
   const root = await import("@uncutsql/mysql");
   assert.equal(root.languageService, subpath.languageService);
-  assert.deepEqual(Object.keys(subpath.languageService), ["analyze", "complete"]);
+  assert.deepEqual(Object.keys(subpath.languageService), ["analyze", "complete", "name"]);
   assert.equal(typeof subpath.languageService.analyze, "function");
   assert.equal(typeof subpath.languageService.complete, "function");
-  // The service has no `name`, so no rename is offered until a rename policy is decided.
-  assert.equal("name" in subpath.languageService, false);
+  assert.equal(typeof subpath.languageService.name, "function");
   assert.equal(
     subpath.languageService.analyze("CREATE TABLE t (a INT);").symbols[0]?.kind,
     "table",

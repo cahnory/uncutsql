@@ -1,6 +1,6 @@
-// The MySQL language service (ADR 0036 Decision 6, ADR 0065 Decision 10.1): `analyze` and the
-// `complete` of ADR 0025, without `name`. A DECLARE EXTERNAL TABLE binds nothing, and context
-// externals seed every combined replay.
+// The MySQL language service (ADR 0036 Decision 6, ADR 0065 Decision 10.1): `analyze`, the
+// `complete` of ADR 0025 and the `name` of ADR 0018. A DECLARE EXTERNAL TABLE binds nothing, and
+// context externals seed every combined replay.
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
@@ -14,6 +14,8 @@ import type {
   SchemaContext,
   SchemaDeclaration,
   SchemaDiagnostic,
+  SchemaNameContext,
+  SchemaNameUse,
   SchemaReference,
   SchemaSymbol,
   SemanticSubject,
@@ -22,13 +24,22 @@ import type {
 import { followingDiagnostics, followingScript, SchemaDiffError } from "@uncutsql/core";
 
 import type { AlterTableAction, ColumnPosition } from "./codecs/alter-table.ts";
-import type { ForeignKeyElement } from "./codecs/create-table/types.ts";
+import type {
+  ColumnAttribute,
+  ForeignKeyElement,
+  TableElement,
+} from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { identifier } from "./codecs/lexical.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { combineDocuments } from "./documents.ts";
 import { schema } from "./grammar.ts";
-import { foldAsciiNameKey, isValidName, preserveNameKey } from "./language-service-name.ts";
+import {
+  foldAsciiNameKey,
+  isValidName,
+  preserveNameKey,
+  name as readName,
+} from "./language-service-name.ts";
 import { identifierCharacter } from "./lexer/characters.ts";
 import { skipMysqlTrivia } from "./lexer/trivia.ts";
 import { targetOf } from "./model/alterations.ts";
@@ -78,6 +89,23 @@ const own = (outer: SourceNode): SourceNode =>
 
 /** The final name token of a `QualifiedName` node: the selection of a relation name or reference. */
 const finalToken = (node: SourceNode): SourceNode => identifiers(node).at(-1)!;
+
+/** Every `Identifier` node below the child nodes of `node`, except below those of kind `skipped`. */
+function* expressionNames(node: SourceNode, skipped?: string): Generator<SourceNode> {
+  for (const child of node.children) {
+    if (child.kind !== "Identifier" && child.kind !== skipped) {
+      yield* descendants(child, "Identifier");
+    }
+  }
+}
+
+/** The region an expression of a column attribute is in; other attributes hold none. */
+const attributeContexts: Partial<Record<ColumnAttribute["_tag"], SchemaNameContext>> = {
+  Check: "check",
+  Default: "default",
+  Generated: "generated",
+  OnUpdate: "default",
+};
 
 /**
  * A declaration before its key is known. Managed tables and columns layer `kind`, `scope`,
@@ -275,6 +303,7 @@ const walk = (
   const occurrences: Use[] = [];
   const references: Use[] = [];
   const symbols: SchemaSymbol[] = [];
+  const unresolvedNames: SchemaNameUse[] = [];
   const sites: Site[] = [];
 
   if (parsed._tag === "Failure") {
@@ -382,6 +411,9 @@ const walk = (
         : { occurrences: occurrences.map((use) => ({ ...use, key: use.key() })) }),
       references: references.map((use) => ({ ...use, key: use.key() })),
       symbols,
+      ...(unresolvedNames.length === 0
+        ? {}
+        : { unresolvedNames: unresolvedNames.toSorted((a, b) => a.start - b.start) }),
     },
     declared,
     parseFailure: undefined,
@@ -641,9 +673,118 @@ const walk = (
     );
   };
 
+  /**
+   * The names of the expressions and views no reference resolves (ADR 0018 Decision 5). A token
+   * does not say whether it names a table or a column, so each one is reported in both families.
+   */
+  const report = (context: SchemaNameContext, nodes: Iterable<SourceNode>): void => {
+    for (const node of nodes) {
+      const written = nameOf(node);
+      for (const nameKey of [preserveNameKey(written), foldAsciiNameKey(written)]) {
+        unresolvedNames.push({ context, end: node.end, nameKey, start: node.start });
+      }
+    }
+  };
+  const reportColumn = (definition: SourceNode, attributes: readonly ColumnAttribute[]): void => {
+    const nodes = [...descendants(definition, "ColumnAttribute")];
+    for (const [order, attribute] of attributes.entries()) {
+      const context = attributeContexts[attribute._tag];
+      if (context !== undefined) {
+        report(context, expressionNames(nodes[order]!));
+      }
+    }
+  };
+  const reportElement = (node: SourceNode, element: TableElement): void => {
+    switch (element._tag) {
+      case "ColumnDefinition": {
+        reportColumn(descendant(node, "ColumnDefinition"), element.attributes);
+        break;
+      }
+      case "Check": {
+        report("check", expressionNames(node));
+        break;
+      }
+      case "PrimaryKey":
+      case "Unique":
+      case "Index": {
+        // Bare key parts are occurrences.
+        report("index", expressionNames(node, "IndexColumn"));
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  };
+  /** Reads every statement, applied or not: a refused one still writes its names. */
+  const reportStatement = (statement: Statement, node: SourceNode): void => {
+    switch (statement._tag) {
+      case "CreateTable": {
+        const elements = [...descendants(node, "TableElement")];
+        for (const [order, element] of statement.elements.entries()) {
+          reportElement(elements[order]!, element);
+        }
+        break;
+      }
+      case "CreateIndex": {
+        for (const term of descendants(node, "IndexTerm")) {
+          report("index", expressionNames(term, "IndexColumn"));
+        }
+        break;
+      }
+      case "CreateView": {
+        // The column list and the query: everything but the view's own name.
+        for (const child of node.children) {
+          if (child.kind === "Identifier") {
+            report("view", [child]);
+          } else if (child.kind !== "QualifiedName") {
+            report("view", descendants(child, "Identifier"));
+          }
+        }
+        break;
+      }
+      case "AlterTable": {
+        const actionNodes = node.children.filter((child) => child.kind === "AlterTableAction");
+        for (const [order, action] of statement.actions.entries()) {
+          const actionNode = actionNodes[order]!;
+          switch (action._tag) {
+            case "AddColumn":
+            case "ModifyColumn":
+            case "ChangeColumn": {
+              reportColumn(descendant(actionNode, "ColumnDefinition"), action.column.attributes);
+              break;
+            }
+            case "AddCheck": {
+              report("check", expressionNames(descendant(actionNode, "TableElement")));
+              break;
+            }
+            case "AddIndex":
+            case "AddPrimaryKey": {
+              const element = descendant(actionNode, "TableElement");
+              report("index", expressionNames(element, "IndexColumn"));
+              break;
+            }
+            case "SetDefault": {
+              report("default", expressionNames(actionNode));
+              break;
+            }
+            default: {
+              break;
+            }
+          }
+        }
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  };
+
   for (const [index, outer] of sourceMap.entries()) {
     const statement = statements[index]!;
     const node = own(outer);
+    reportStatement(statement, node);
     switch (statement._tag) {
       case "CreateDatabase": {
         // Namespace Outline only.
@@ -684,8 +825,7 @@ const walk = (
                 () => databaseScope(statement.database),
                 target.start === token.start,
               );
-              // Bare terms only: a functional term names no column (it would be an unresolved
-              // name, which is not reported). A bare term is also a proven completion
+              // Bare terms only: a functional term's names are unresolved. A bare term is also a proven completion
               // site in the target relation's scope — plain when this document does not declare
               // the target, so another document's columns still match through equal opaque keys.
               const termScope: Key =
@@ -846,26 +986,37 @@ const walk = (
         if (failed.has(index)) {
           break;
         }
+        const targets = node.children.filter((child) => child.kind === "QualifiedName");
         // An external placeholder — a relation another document declares that an ALTER changed
         // here — is never a rename source: renaming it would manufacture a managed destination
-        // subject for a relation this document does not own. Fail closed, atomically.
+        // subject for a relation this document does not own.
         const externalSource = statement.renames.some((pair) => {
           const source = names.relations.live(relationKey(pair.from.database, pair.from.name));
           return source !== undefined && source.external;
         });
-        if (externalSource) {
-          break;
-        }
         // Pairs apply left to right and atomically; a refused or invalid rename changes nothing.
-        const applied = names.renameTable(statement.renames, index);
+        const applied = externalSource ? undefined : names.renameTable(statement.renames, index);
         if (applied === undefined) {
+          // Typically another document declares a source. Each source that no earlier pair of the
+          // statement produces stays an occurrence, keyed as DROP TABLE keys its targets.
+          const produced = new Set<string>();
+          for (const [order, { from, to }] of statement.renames.entries()) {
+            const written = relationKey(from.database, from.name);
+            const found = names.relations.live(written);
+            if (!produced.has(written) && (found !== undefined || !externalKeys.has(written))) {
+              occur(
+                finalToken(targets[order * 2]!),
+                names.relationKeyOf(found, from.database, from.name),
+              );
+            }
+            produced.add(relationKey(to.database, to.name));
+          }
           break;
         }
         // Each destination declares the name its pair created, with the relation's surviving
         // column lifetimes and final identity; the ended source lifetimes keep their earlier
         // declarations, without subjects. A view relation's destination reads as a base-only view
         // declaration, never with a table subject.
-        const targets = node.children.filter((child) => child.kind === "QualifiedName");
         for (const [order, pair] of applied.entries()) {
           const { from, to } = statement.renames[order]!;
           const selection = span(finalToken(targets[order * 2 + 1]!));
@@ -900,8 +1051,7 @@ const walk = (
           );
           // The source is an occurrence of the lifetime the pair ends — one exact name token,
           // never the qualifier — grouped with the source's own declarations by key (ADR 0036).
-          // The destination is the declaration above; pairs apply atomically, so a refused rename
-          // emits no source occurrences at all.
+          // The destination is the declaration above.
           occur(
             finalToken(targets[order * 2]!),
             names.relationKeyOf(pair.source, from.database, from.name),
@@ -1690,8 +1840,8 @@ const combinedContextFailed = (
 };
 
 /**
- * The MySQL language service: `analyze` and the direct `complete`. Synchronous and total: neither
- * throws.
+ * The MySQL language service: `analyze`, the direct `complete` and `name`. Synchronous and total:
+ * none throws.
  */
 export const languageService: LanguageService<readonly Statement[]> = {
   analyze: (source, context) => {
@@ -1735,4 +1885,5 @@ export const languageService: LanguageService<readonly Statement[]> = {
       return undefined;
     }
   },
+  name: readName,
 };
