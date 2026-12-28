@@ -1,0 +1,1 @@
+-- uncutsql-down unavailable: The up migration removed column users.nickname.

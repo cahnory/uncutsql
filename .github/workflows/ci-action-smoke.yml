@@ -1,0 +1,33 @@
+# Throwaway: first real run of the root action.yml on a pull request (PR #94).
+name: CI action smoke
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - id: uncutsql
+        uses: ./
+        with:
+          working-directory: .ci-smoke
+          command: node ${{ github.workspace }}/libs/cli/src/index.ts
+          checks: check,verify,drift,codegen,rebase
+          fail-on: error,destructive
+          comment: true
+          labels: true
+      - if: always()
+        env:
+          SITUATIONS: ${{ steps.uncutsql.outputs.situations }}
+          STATUS: ${{ steps.uncutsql.outputs.status }}
+          REPORT: ${{ steps.uncutsql.outputs.report }}
+        run: |
+          echo "situations=$SITUATIONS"
+          echo "status=$STATUS"
+          node -e 'const r=JSON.parse(process.env.REPORT);console.log("report version", r.version, "base", r.base, "migrations", r.migrations?.length)'
