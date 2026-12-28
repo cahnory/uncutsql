@@ -160,6 +160,10 @@ test("MariaDB keeps the historic numeric comparison for managed foreign keys (MY
     ["INT", "BIGINT"],
     ["INT", "DECIMAL(10,2)"],
     ["VARCHAR(5) CHARACTER SET latin1", "VARCHAR(5) CHARACTER SET ascii"],
+    [
+      "VARCHAR(5) CHARACTER SET latin1 COLLATE latin1_bin",
+      "VARCHAR(5) CHARACTER SET latin1 COLLATE latin1_swedish_ci",
+    ],
   ] as const) {
     const result = lowerModel(modelOf(fkPair(parent, child)));
     assert.ok(Result.isFailure(result), `${parent} / ${child}: accepted`);
@@ -190,6 +194,8 @@ test("MariaDB keeps the historic numeric comparison for managed foreign keys (MY
     ["INT", "INT"],
     ["DECIMAL(10,2)", "DECIMAL(10,2)"],
     ["VARCHAR(5)", "VARCHAR(9)"],
+    // A charset declared on one side only is not compared.
+    ["VARCHAR(5) CHARACTER SET latin1", "VARCHAR(5)"],
   ] as const) {
     const result = lowerModel(modelOf(fkPair(parent, child)));
     assert.ok(

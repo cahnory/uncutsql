@@ -22,6 +22,7 @@ import type {
   InsertValue,
   Truncate,
 } from "../codecs/data-statements.ts";
+import { integerNames } from "../codecs/type-name.ts";
 import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 import { resolveTableColumns } from "../semantic/columns.ts";
@@ -304,15 +305,6 @@ const canonicalType = (value: unknown): DataType | undefined => {
   const model = toDataType(syntax.success);
   return Result.isSuccess(model) ? model.success : undefined;
 };
-
-/** The canonical integer type names of this slice; BOOLEAN and YEAR are refused by name. */
-const integerNames: ReadonlySet<string> = new Set([
-  "bigint",
-  "int",
-  "mediumint",
-  "smallint",
-  "tinyint",
-]);
 
 /**
  * The proven ValueExpression of one cell for one column, or undefined after reporting a

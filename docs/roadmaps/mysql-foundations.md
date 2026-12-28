@@ -112,7 +112,7 @@ Decided by the user on 2026-12-28: the compatibility layer goes; code with no pr
 - [x] Remove `libs/mysql-driver/tests/external-mode-cleanup.ts`, its test and its SQL lexer: the native external tests create every database under a random per-run prefix and drop the names `SCHEMATA` lists with that prefix. Done.
 - [x] Remove the unused driver exports (`readLowerCaseTableNames`, `catalogSchemas` in `connection.ts`; `checkExternals`, `checkDownExternals` in `externals.ts`) and `ScriptDiagnosticsAdapter.empty` and the unused `statement` parameter of `record` in core. Done.
 - [x] `libs/mysql/src/language-service.ts`: remove `completionParseSpy` (`completion-parse-spy.ts`); tests count parses from the test side. Done.
-- [ ] `libs/mariadb/src/lowering.ts`: no `historicIncompatibleTypes` export from `@uncutsql/mysql`; MariaDB takes MySQL's rule or keeps a local one.
+- [x] `libs/mariadb/src/lowering.ts`: no `historicIncompatibleTypes` export from `@uncutsql/mysql`; MariaDB keeps its own rule locally. Done.
 
 **Bugs.**
 
@@ -130,7 +130,7 @@ Decided by the user on 2026-12-28: the compatibility layer goes; code with no pr
 
 - [ ] Code comments state rules, not history: no "review turn N", "blocker N", "decision 2026-12-25 item N", "MYF-03 S3 review" in `src` (`database.ts`, `canonical.ts`, `lower.ts`, `externals.ts`, `names.ts`, `steps.ts`). Long doc blocks are cut to what the function does; the rationale is in ADR 0065. `externals.ts`'s 80-line header goes.
 - [ ] Defensive gates match PostgreSQL and SQLite: no shape checks of hand-built ASTs (`insertShape`, `dataStatementTable`, "malformed INSERT"), no `catchDefect` that turns defects into `EncodeError` in `canonical.ts`/`lower.ts`, no exact-key whitelist of `externals` (it refused main's new external kinds on 2026-12-28), no `try`/`catch` around `BigInt` of checked text. A JSON-restored model is validated where PostgreSQL validates it.
-- [ ] One copy each in `@uncutsql/mysql`: `integerNames` (`codecs/type-name.ts`, `model/data-resolution.ts`, `migration/profile.ts`); the `identity.schema` shape guards (about 12 sites); `foldedIdentityKey`, `exactIdentityKey`, `externalAliasContext` in `lower.ts` against `externals.ts`.
+- [ ] One copy each in `@uncutsql/mysql`: `integerNames` is done (one copy, in `codecs/type-name.ts`); the rest is a later task: the `identity.schema` shape guards (about 12 sites); `foldedIdentityKey`, `exactIdentityKey`, `externalAliasContext` in `lower.ts` against `externals.ts`.
 - [x] Driver tests: one `tests/fake-server.ts` for `apply-externals.test.ts` (and the group tests when they return); `externals-identity.native.test.ts` hard-codes expected outcomes instead of copying `isAsciiPart`/`relationEqual`/`asciiFold`; the non-ASCII alias matrix stays in `externals.test.ts`, executor tests keep one alias and one ownership refusal. Status: done; the setting-0 expectations have not run yet (they need a case-sensitive data directory).
 - [x] VS Code: inline the test-only selectors of `src/providers.ts` and `findProjectConfig`; keep `renameTarget` only if it is where `nameKey` is forwarded. Done: `providers.ts` and `projectConfig.ts` deleted, the refused-list case moved to `libs/cli/tests/plugins.test.ts`.
 - [ ] Changesets for every package with a user-visible change on this branch (cli, core, vscode, postgresql and sqlite internals if visible), written at milestone close.

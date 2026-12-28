@@ -50,7 +50,7 @@ export { canonicalDatabaseSchema, physicalTable } from "./migration/canonical.ts
 export type { CharsetDefaults, PhysicalTable } from "./migration/canonical.ts";
 export { mysqlLowering } from "./migration/lowering.ts";
 export type { MysqlLowering, MysqlLoweringOverrides } from "./migration/lowering.ts";
-export { historicIncompatibleTypes, mysqlLoweringProfile } from "./migration/profile.ts";
+export { mysqlLoweringProfile } from "./migration/profile.ts";
 export type {
   DropCheckForm,
   DropTablesForm,
