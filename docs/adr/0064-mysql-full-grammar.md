@@ -119,7 +119,7 @@ Each MySQL roadmap records `pnpm bench:dialects` at its first and last milestone
 Checked against `origin/main` at `5844b947` on 2026-12-18.
 
 - **MySQL dialect record:** `libs/mysql/src/dialect.ts` has `combineSchemas`, `encodeMigration`, `experimental: true`, `format`, `lowerMigration`, `name: "mysql"`, `normalizeSchema`, `parse`, `resolveSemanticSchema`, `supportsDropGuards`, `toDatabaseSchema`, and nothing else.
-- **PostgreSQL dialect record:** `libs/postgresql/src/dialect.ts` adds `carryStatements`, `editStatements`, `emptyDatabaseSchema`, `fitGuard`, `schemaDependencies`, `supportsExternals`, `supportsManagedSchemas`, `toDataFlow` and `typeChange`. The interface is `Dialect` in `libs/core/src/dialect.ts`.
+- **PostgreSQL dialect record:** `libs/postgresql/src/dialect.ts` adds `carryStatements`, `editStatements`, `emptyDatabaseSchema`, `fitGuard`, `schemaDependencies`, `supportsExternals`, `managedSchemaRules`, `toDataFlow` and `typeChange`. The interface is `Dialect` in `libs/core/src/dialect.ts`.
 - **Pinned server:** `libs/mysql/tests/native/` downloads the 8.4.13.1 archive and checks it by SHA-256 (ADR 0009 Decision 7).
 - **Measure:** `apps/syntax-coverage` has `catalogs/sqlite` and `catalogs/postgresql`, the native checks `src/sqlite-native.ts` and `src/postgresql-native.ts`, and `replayProbe` in `libs/core/src/replay-probe.ts`.
 - **MariaDB composition:** `libs/mariadb/src/dialect.ts` imports `dialect` from `@uncutsql/mysql` and reuses its `combineSchemas`.

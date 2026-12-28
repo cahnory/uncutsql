@@ -94,7 +94,7 @@ const fixture = (supported: boolean) => `
   export const languageService = { analyze: () => analysis };
   export const dialect = {
     name: "fixture",
-    ${supported ? 'supportsManagedSchemas: true, managedSchemaRules: { noun: "Schema", predefined: ["public"] },' : ""}
+    ${supported ? 'managedSchemaRules: { noun: "Schema", predefined: ["public"] },' : ""}
     parse: () => null,
     format: () => null,
     toDatabaseSchema: () => null,
@@ -144,10 +144,9 @@ test("loadDialectModule refusals keep the exact usable languageService at the se
     assert.equal(retained.analyze("").symbols.length, 1);
   }
 
-  // The support refusal precedes the rules-shape checks (checkManagedSchemas tests
-  // supportsManagedSchemas before the predefined-name shape), so every structurally valid list —
-  // including [] and ["app"], which a rules-aware dialect would refuse on shape — gets the same
-  // support message, the exact exported languageService, and no dialect.
+  // A dialect without managedSchemaRules refuses the key before any shape check, so every
+  // structurally valid list — including [] and ["app"], which the rules-aware fixture refuses on
+  // shape — gets the same support message, the exact exported languageService, and no dialect.
   for (const managedSchemas of [["public"], [], ["app"]] as const) {
     const unsupported = await loadModule(cwd, "./unsupported.mjs", managedSchemas);
     assert.equal(

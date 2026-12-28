@@ -121,12 +121,11 @@ writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI loc
   `DuplicateColumn` for external tables. Externals are exempt from `UndeclaredNamespace`.
 - `diffDatabases` ignores externals, so no procedure targets one.
 - `externalObjects(...models)` lists each external once, with a label for diagnostics.
-- `checkManagedScope(model, managedSchemas)` compares catalog names, case-sensitively, with the
+- `checkManagedScope(model, { names, rules })` compares catalog names, case-sensitively, with the
   model's namespaces: `UnmanagedSchema` (a namespace missing from the list) and
-  `ManagedSchemaNotCreated` (a listed schema other than `public` that the model does not have).
-  The caller validates the shape of the list.
-- `Dialect.supportsManagedSchemas`: when absent or `false`, the caller refuses a list of managed
-  schemas. No dialect sets it yet.
+  `ManagedSchemaNotCreated` (a listed name, not in `rules.predefined`, that the model does not
+  have). `rules.noun` names the scope in both. The caller validates the shape of the list.
+- `Dialect.managedSchemaRules`: when absent, the caller refuses a list of managed schemas.
 - SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse non-empty externals in
   `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
 - Publications, wrappers and servers ([ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md)
@@ -1338,7 +1337,7 @@ Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).
   `validateDatabase` reports `DuplicateExternal` (`Duplicate role|database|tablespace <name>`).
   `changedExternals` lists them after the other kinds (`role`, `database`, `tablespace`, keyed by
   name); `decodeDatabaseSchema` validates them and `$database.environment`.
-- `checkManagedScope(model, managedSchemas?)`: the schema checks run only with the list; the
+- `checkManagedScope(model, managed?)`: the schema checks run only with the list and rules; the
   `UnmanagedClusterObject` check always runs, one diagnostic per distinct (kind, name, action) of
   `environment.changes`, because Decision 2.4 must hold whether or not `managedSchemas` is set.
   `toDesiredSchema` therefore always calls it.

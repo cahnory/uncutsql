@@ -59,7 +59,6 @@ export const dialect: Dialect<
   schemaDependencies,
   supportsDropGuards: true,
   supportsExternals: true,
-  supportsManagedSchemas: true,
   toDatabaseSchema,
   toDataFlow,
   typeChange,

@@ -99,7 +99,10 @@ test("the managed scope covers the namespaces of enums", () => {
     tables: [],
   };
   assert.deepEqual(
-    checkManagedScope(database, ["public"]).map((item) => item.code),
+    checkManagedScope(database, {
+      names: ["public"],
+      rules: { noun: "Schema", predefined: ["public"] },
+    }).map((item) => item.code),
     ["UnmanagedSchema"],
   );
 });

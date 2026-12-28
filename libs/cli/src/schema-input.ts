@@ -26,7 +26,8 @@ export const loadConfiguredDialect = (settings: {
 
 /**
  * Converts schema files to the desired model, checked against an explicit list of managed schemas
- * under the dialect's `managedSchemaRules` (which default to the PostgreSQL scope).
+ * under the dialect's `managedSchemaRules`. `loadConfiguredDialect` refuses a list on a dialect
+ * without rules.
  */
 export const toDesiredSchema = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -34,7 +35,11 @@ export const toDesiredSchema = <Ast, Plan, E extends Error, R>(
   managedSchemas: readonly string[] | undefined,
 ) =>
   Effect.tap(dialect.toDatabaseSchema(ast, "after"), (model) => {
-    const diagnostics = checkManagedScope(model, managedSchemas, dialect.managedSchemaRules);
+    const rules = dialect.managedSchemaRules;
+    const diagnostics = checkManagedScope(
+      model,
+      managedSchemas && rules ? { names: managedSchemas, rules } : undefined,
+    );
     return diagnostics.length ? Effect.fail(new SchemaDiffError({ diagnostics })) : Effect.void;
   });
 

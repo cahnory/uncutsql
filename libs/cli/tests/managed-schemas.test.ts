@@ -24,17 +24,15 @@ const fixture = (t: TestContext) => {
     name: string,
     options: {
       readonly rules?: string;
-      readonly supported?: boolean;
       readonly withPublic?: boolean;
     } = {},
   ) => {
-    const { rules, supported = false, withPublic = true } = options;
+    const { rules, withPublic = true } = options;
     return `
     import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))};
     const namespace = name => ({ identity: { name }, name, options: {} });
     export const dialect = {
       name: ${JSON.stringify(name)},
-      ${supported ? "supportsManagedSchemas: true," : ""}
       ${rules === undefined ? "" : `managedSchemaRules: ${rules},`}
       emptyDatabaseSchema: { namespaces: ${withPublic ? '[namespace("public")]' : "[]"}, tables: [] },
       combineSchemas: parts => parts.at(-1),
@@ -51,7 +49,10 @@ const fixture = (t: TestContext) => {
       resolveSemanticSchema: () => Effect.succeed({ schema: { relations: [] }, diagnostics: [] })
     };`;
   };
-  put("dialect.mjs", dialect("postgresql", { supported: true }));
+  put(
+    "dialect.mjs",
+    dialect("postgresql", { rules: '{ noun: "Schema", predefined: ["public"] }' }),
+  );
   put(
     "mapper.mjs",
     `import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))};
@@ -218,10 +219,7 @@ const databaseUnmanaged =
   "Database app is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external";
 const databaseNotCreated = "Database app is in managedSchemas but no schema file creates it";
 const mysqlDialect = (f: ReturnType<typeof fixture>) =>
-  f.put(
-    "dialect.mjs",
-    f.dialect("mysql", { rules: mysqlRules, supported: true, withPublic: false }),
-  );
+  f.put("dialect.mjs", f.dialect("mysql", { rules: mysqlRules, withPublic: false }));
 
 test("a MySQL-rules dialect manages the connection database and the created databases by default", async (t) => {
   const f = fixture(t);

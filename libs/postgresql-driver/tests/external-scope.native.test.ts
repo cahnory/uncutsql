@@ -115,7 +115,13 @@ test(
     const empty = modelOf("");
     const first = modelOf(schema(columns));
     const second = modelOf(schema(`${columns}, nickname text`));
-    assert.deepEqual(checkManagedScope(first, ["public"]), []);
+    assert.deepEqual(
+      checkManagedScope(first, {
+        names: ["public"],
+        rules: { noun: "Schema", predefined: ["public"] },
+      }),
+      [],
+    );
     const files = [migration(1, empty, first), migration(2, first, second)];
     // Externals appear only as qualified references: no statement creates, alters or drops them.
     for (const file of files) {

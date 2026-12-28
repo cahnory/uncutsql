@@ -43,7 +43,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 
 | ID     | Owner                     | Depends on                     | Deliverable                                                | Relative effort | Status                      |
 | ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | --------------------------- |
-| MYF-00 | All                       | —                              | Review fixes of 2026-12-21 and 2026-12-28                  | Medium–high     | ⬜ Todo                     |
+| MYF-00 | All                       | —                              | Review fixes of 2026-12-21 and 2026-12-28                  | Medium–high     | 🟨 Active                   |
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 decided) |
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                   |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ✅ Done                     |
@@ -102,8 +102,8 @@ Decided by the user on 2026-12-28: the compatibility layer goes; code with no pr
 
 **PostgreSQL facts in core (2026-12-21 item 5).**
 
-- [ ] `managedSchemaRules` is required when `supportsManagedSchemas` is true (one `Dialect` field that holds both, or a type that ties them). Remove `normalizeManagedSchemaRules`, the `["public"]`/`"Schema"` defaults and the optional `rules` parameter of `checkManagedScope`, the doc comments that repeat the default (`diff.ts`, `cli/src/plugins.ts`, `cli/src/schema-input.ts`) and the core tests of the defaults (`libs/core/tests/externals.test.ts`).
-- [ ] `libs/core/src/diff.ts`: the `MissingObject.constraintKind` doc names no MySQL model kinds.
+- [x] `managedSchemaRules` is required when `supportsManagedSchemas` is true (one `Dialect` field that holds both, or a type that ties them). Remove `normalizeManagedSchemaRules`, the `["public"]`/`"Schema"` defaults and the optional `rules` parameter of `checkManagedScope`, the doc comments that repeat the default (`diff.ts`, `cli/src/plugins.ts`, `cli/src/schema-input.ts`) and the core tests of the defaults (`libs/core/tests/externals.test.ts`).
+- [x] `libs/core/src/diff.ts`: the `MissingObject.constraintKind` doc names no MySQL model kinds.
 
 **Code with no production caller (removed, lands with its first user).**
 
@@ -218,7 +218,7 @@ Completion and forward references are slices, not full MYF-02: the exports have 
 
 - [x] `schemaDependencies`: keys `relation` and `database`; needs of foreign keys, views, `CREATE INDEX`, `ALTER TABLE`, qualified names (ADR 0065 Decision 10.2). A directory with a view before its table loads in dependency order.
 - [x] **MYF-R3 (user decision 2026-12-19):** extend `schemaDependencies` with `DROP TABLE`/`DROP VIEW` relation-target needs and bare `ALTER DATABASE`/`DROP DATABASE` database needs, with ordering and replay tests (ADR 0065 Open question 10).
-- [x] Managed databases: `supportsManagedSchemas: true`; `managedSchemas` lists database names; the connection database is always managed and not listed; `checkManagedScope` diagnostics as ADR 0024 Decision 1 (Decision 10.3). Static record and CLI scope are proven; native two-database/driver acceptance remains below.
+- [x] Managed databases: `managedSchemaRules` declared; `managedSchemas` lists database names; the connection database is always managed and not listed; `checkManagedScope` diagnostics as ADR 0024 Decision 1 (Decision 10.3). Static record and CLI scope are proven; native two-database/driver acceptance remains below.
 - [x] `DECLARE EXTERNAL TABLE [db.]name (…)` in the MySQL grammar, with MySQL column types, keys and `NOT NULL`; built as a family that later roadmaps extend (functions with MYO, the accounts and privileges roadmap's members with MYP).
 - [x] `toDatabaseSchema` honours `externals` and `onExternalUse`; `supportsExternals: true`; seeded externals in static replay (ADR 0036 amendment, ADR 0038).
 - [x] Driver: preflight and per-run externals check from `INFORMATION_SCHEMA` (ADR 0024 Decision 5, ADR 0038 Decision 2). Prove natively which keys InnoDB accepts as a foreign-key target, as ADR 0024 P2.

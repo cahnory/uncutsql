@@ -632,10 +632,10 @@ Use an explicit `-` to read stdin when a project schema is configured.
 Decision 1) is structurally shape-checked (a list of nonempty, unique names) by
 `validateManagedSchemas` in `src/shared-config.ts`. The default `resolveConfig` is validated: when
 the list is defined it loads the selected dialect plugin and runs `checkManagedSchemas`, which
-refuses the key without `Dialect.supportsManagedSchemas` and checks the dialect-required shape
-against `Dialect.managedSchemaRules` (nonempty only when the dialect predefines names, and
-including every predefined name). Resolving a defined list therefore executes plugin code and can
-fail with the loader's `PluginError` — including when no dialect is selected — alongside
+refuses the key without `Dialect.managedSchemaRules` and checks the shape those rules require
+(nonempty only when the dialect predefines names, and including every predefined name).
+Resolving a defined list therefore executes plugin code and can fail with the loader's
+`PluginError` — including when no dialect is selected — alongside
 `ConfigurationError`; without a list no plugin runs. `resolveStructuralConfig` resolves
 structurally only: it loads no plugins (JavaScript and TypeScript configuration files may still be
 imported), and malformed structural lists still fail early. Init (`src/prompts/init.ts`) and

@@ -1,6 +1,5 @@
 import { Data, Effect } from "effect";
 
-import { normalizeManagedSchemaRules } from "./dialect.ts";
 import type {
   ManagedSchemaRules,
   TypeChangeClassification,
@@ -87,8 +86,7 @@ export interface MissingObject {
   /**
    * The kind of the missing named constraint, when the dialect carries it: dialect-neutral
    * lowercase identifiers, so a retarget never rewrites an action of the other kind that shares
-   * the folded name. MySQL maps its model kinds `Check` and `ForeignKey` to `check` and
-   * `foreignKey`.
+   * the folded name. A dialect maps its own model kinds to them.
    */
   readonly constraintKind?: "check" | "foreignKey";
   /** The folded name of the missing index, when the dialect carries it. */
@@ -1656,24 +1654,22 @@ const unmanagedClusterObjects = (model: DatabaseSchema): readonly DiffDiagnostic
 };
 
 /**
- * Checks the model built from schema files against the managed scope. With an explicit list of
- * managed schemas, compares it with the namespaces: names are compared as catalog names,
- * case-sensitively. The structure of the list (a list of nonempty, unique names) is the caller's
- * to validate; the dialect-required shape is validated after the dialect loads: nonempty when the
- * dialect predefines names, and including every predefined name. `rules` defaults to
- * `{ predefined: ["public"], noun: "Schema" }`, the PostgreSQL scope of ADR 0024 Decision 1, via
- * `normalizeManagedSchemaRules`. The cluster check (ADR 0074 Decision 2.4) always runs.
+ * Checks the model built from schema files against the managed scope. With `managed`, an explicit
+ * list of managed schemas and the dialect's rules, compares the names with the namespaces, as
+ * case-sensitive catalog names. The structure of the list (a list of nonempty, unique names) is
+ * the caller's to validate; the dialect-required shape is validated after the dialect loads:
+ * nonempty when the dialect predefines names, and including every predefined name. The cluster
+ * check (ADR 0074 Decision 2.4) always runs.
  */
 export const checkManagedScope = (
   model: DatabaseSchema,
-  managedSchemas?: readonly string[],
-  rules?: ManagedSchemaRules,
+  managed?: { readonly names: readonly string[]; readonly rules: ManagedSchemaRules },
 ): readonly DiffDiagnostic[] => {
-  if (managedSchemas === undefined) {
+  if (managed === undefined) {
     return unmanagedClusterObjects(model);
   }
-  const { noun, predefined } = normalizeManagedSchemaRules(rules);
-  const managed = new Set(managedSchemas);
+  const { noun, predefined } = managed.rules;
+  const names = new Set(managed.names);
   const created = new Set((model.namespaces ?? []).map((namespace) => namespace.identity.name));
   const diagnostic = (code: string, name: string, message: string): DiffDiagnostic => ({
     code,
@@ -1683,7 +1679,7 @@ export const checkManagedScope = (
   });
   return [
     ...[...created]
-      .filter((name) => !managed.has(name))
+      .filter((name) => !names.has(name))
       .map((name) =>
         diagnostic(
           "UnmanagedSchema",
@@ -1691,7 +1687,7 @@ export const checkManagedScope = (
           `${noun} ${name} is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external`,
         ),
       ),
-    ...[...managed]
+    ...[...names]
       .filter((name) => !predefined.includes(name) && !created.has(name))
       .map((name) =>
         diagnostic(

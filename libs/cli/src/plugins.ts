@@ -5,11 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Data, Effect } from "effect";
 import { resolve as resolveModule } from "import-meta-resolve";
 
-import {
-  decodeGeneratorPlugin,
-  decodeMapperPlugin,
-  normalizeManagedSchemaRules,
-} from "@uncutsql/core";
+import { decodeGeneratorPlugin, decodeMapperPlugin } from "@uncutsql/core";
 import type { Dialect, LanguageService, MigrationExecutor } from "@uncutsql/core";
 
 import { parseJsonc } from "./json.ts";
@@ -142,13 +138,12 @@ export const loadGenerator = (selection: PluginSelection) =>
 
 /**
  * Post-load validation of `managedSchemas` (ADR 0024 Decision 1), in order: the structure,
- * re-checked here for direct callers (`resolveConfig` validates it early); the dialect's support;
- * and the dialect-required shape from `dialect.managedSchemaRules`, normalized by
- * `normalizeManagedSchemaRules` (default `{ predefined: ["public"], noun: "Schema" }`): the list
- * must be nonempty when the dialect predefines names (a dialect with no predefined names, such
- * as MySQL's connection database, allows `[]`) and must include every predefined name. The
- * dialect cannot be inferred from the specifier, so the dialect-required checks could not run at
- * config time; their messages are the ones `resolveConfig` gave when it ran them.
+ * re-checked here for direct callers (`resolveConfig` validates it early); the dialect's support,
+ * declared by `dialect.managedSchemaRules`; and the shape those rules require: the list must be
+ * nonempty when the dialect predefines names (a dialect with no predefined names, such as
+ * MySQL's connection database, allows `[]`) and must include every predefined name. The dialect
+ * cannot be inferred from the specifier, so the dialect-required checks cannot run at config
+ * time.
  */
 export const checkManagedSchemas = (
   dialect: Dialect<unknown, unknown>,
@@ -159,12 +154,13 @@ export const checkManagedSchemas = (
       return dialect;
     }
     yield* validateManagedSchemas(managedSchemas);
-    if (dialect.supportsManagedSchemas !== true) {
+    const rules = dialect.managedSchemaRules;
+    if (rules === undefined) {
       return yield* new ConfigurationError({
         message: `managedSchemas is not supported by the ${dialect.name} dialect yet`,
       });
     }
-    const { noun, predefined } = normalizeManagedSchemaRules(dialect.managedSchemaRules);
+    const { noun, predefined } = rules;
     if (predefined.length > 0 && managedSchemas.length === 0) {
       const listed = predefined.map((name) => JSON.stringify(name)).join(", ");
       return yield* new ConfigurationError({

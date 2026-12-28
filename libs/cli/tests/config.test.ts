@@ -223,13 +223,13 @@ test("JSONC configs allow comments and trailing commas, and init keeps them", as
 
 test("resolveConfig is validated by default; resolveStructuralConfig stays structural", async (t) => {
   const { cwd, put } = fixture(t);
-  // A fake dialect with the default (PostgreSQL) managed-schema rules. Its methods are only
-  // checked to be functions while loading; validation reads the record's fields.
+  // A fake dialect with PostgreSQL's managed-schema rules. Its methods are only checked to be
+  // functions while loading; validation reads the record's fields.
   put(
     "dialect.mjs",
     `export const dialect = {
       name: "fixture",
-      supportsManagedSchemas: true,
+      managedSchemaRules: { noun: "Schema", predefined: ["public"] },
       parse: () => null,
       format: () => null,
       toDatabaseSchema: () => null,
@@ -361,7 +361,7 @@ test("ConfigurationError and validateManagedSchemas are one binding across share
        if (api.configValidationCapability !== 1 || config.configValidationCapability !== 1) throw new Error("capability marker");
        if (typeof api.resolveStructuralConfig !== "function") throw new Error("structural export");
        const failure = await Effect.runPromise(
-         Effect.result(plugins.checkManagedSchemas({ name: "fixture", supportsManagedSchemas: true }, [])),
+         Effect.result(plugins.checkManagedSchemas({ name: "fixture", managedSchemaRules: { noun: "Schema", predefined: ["public"] } }, [])),
        );
        if (!Result.isFailure(failure)) throw new Error("expected a refusal");
        if (!(failure.failure instanceof shared.ConfigurationError)) throw new Error("instanceof");

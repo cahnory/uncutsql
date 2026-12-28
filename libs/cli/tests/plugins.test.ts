@@ -964,13 +964,13 @@ test("loadDialectModule validates managedSchemas against the loaded dialect's ru
   f.put(
     "schema-rules.mjs",
     `import base from "./dialect.mjs";
-    export const dialect = { ...base, supportsManagedSchemas: true,
+    export const dialect = { ...base,
       managedSchemaRules: { noun: "Schema", predefined: ["public"] } };`,
   );
   f.put(
     "database-rules.mjs",
     `import base from "./dialect.mjs";
-    export const dialect = { ...base, supportsManagedSchemas: true,
+    export const dialect = { ...base,
       managedSchemaRules: { noun: "Database", predefined: [] } };`,
   );
   const load = (specifier: string, managedSchemas: readonly string[] | undefined) =>
