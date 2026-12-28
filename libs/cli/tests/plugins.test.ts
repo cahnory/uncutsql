@@ -1010,6 +1010,33 @@ test("loadDialectModule validates managedSchemas against the loaded dialect's ru
   assert.equal(await refused("./dialect.mjs", ["app"]), unsupported);
 });
 
+test("loadDialectModule keeps the exported languageService on a refused managedSchemas list", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  f.put(
+    "schema-rules.mjs",
+    `import base from "./dialect.mjs";
+    export const dialect = { ...base,
+      managedSchemaRules: { noun: "Schema", predefined: ["public"] } };
+    export const languageService = { analyze: () => ({ declarations: [], diagnostics: [], references: [], symbols: [] }) };`,
+  );
+  const selection = { directory: f.cwd, specifier: "./schema-rules.mjs" };
+  const exported = await import(pathToFileURL(join(f.cwd, "schema-rules.mjs")).href);
+  const refused = await Effect.runPromise(
+    loadDialectModule({ config: { managedSchemas: ["app"] }, dialect: selection }),
+  );
+  assert.ok(!("dialect" in refused));
+  assert.ok("dialectError" in refused);
+  assert.ok(refused.dialectError instanceof ConfigurationError);
+  assert.equal(refused.languageService, exported.languageService);
+
+  const valid = await Effect.runPromise(
+    loadDialectModule({ config: { managedSchemas: ["public"] }, dialect: selection }),
+  );
+  assert.ok("dialect" in valid);
+  assert.equal(valid.languageService, exported.languageService);
+});
+
 test("pluginPackage names the package or the relative file of a plugin", async (t) => {
   const f = fixture();
   t.after(f.close);
