@@ -21,6 +21,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { Effect } from "effect";
+import mysql from "mysql2/promise";
 import type { Connection } from "mysql2/promise";
 
 import { migrationSource } from "@uncutsql/conformance";
@@ -36,6 +37,7 @@ import type { StatementEvent } from "../src/hook.ts";
 import { applyMigrations, rollbackMigration } from "../src/index.ts";
 import { interceptStatements } from "./fake-server.ts";
 import type { Row } from "./fake-server.ts";
+import { runDatabases } from "./run-databases.ts";
 
 const server = nativeServer();
 
@@ -103,12 +105,32 @@ const schemaExists = async (client: Connection, name: string) =>
     )
   )[0]!["n"] === 1;
 
-/** Runs `body` with a harness client on a fresh database and that database's driver target. */
-const withTarget = <A>(body: (client: Connection, target: string) => Promise<A>): Promise<A> =>
-  server.withDatabase(async (client) => {
-    const [row] = await rowsOf(client, "SELECT DATABASE() AS db");
-    return body(client, await server.target(String(row!["db"])));
-  });
+const run = runDatabases();
+
+/** The managed database of the migrations. */
+const APP = run.named("app");
+
+/**
+ * Runs `body` with a harness client on a fresh connection database and that database's driver
+ * target, then drops the run's databases.
+ */
+const withTarget = async (
+  body: (client: Connection, target: string) => Promise<void>,
+): Promise<void> => {
+  const cluster = await server.cluster();
+  try {
+    const client = await mysql.createConnection(cluster.connection());
+    try {
+      await client.query(`CREATE DATABASE ${run.named("connection")}`);
+      await client.query(`USE ${run.named("connection")}`);
+      await body(client, cluster.target(run.named("connection")));
+    } finally {
+      await client.end();
+    }
+  } finally {
+    await run.drop(cluster);
+  }
+};
 
 // ---------------------------------------------------------------------------
 // The broad-read measurement recorder (no thresholds; parent records the diagnostics).
@@ -213,7 +235,7 @@ const emitDiagnostic = (t: TestContext, scenario: string, runs: readonly RunReco
 // Shared fixtures. The external auth table carries a declared charset/collation pair so the
 // decided "compare if declared" rule is exercised natively in both directions.
 
-const AUTH = "n1_auth";
+const AUTH = run.named("n1_auth");
 
 /** The declared external, with its canonical pair on `code`. */
 const declaredExternal = (extra = ""): string =>
@@ -282,27 +304,27 @@ native(
       // Migration 2 relies on everything (absent externals); 1 and 3 rely on nothing ({}), so the
       // mismatch attributes to migration 2 exactly — the middle of the range.
       const m1 = migrationSource({
-        down: "DROP TABLE app.first",
+        down: `DROP TABLE ${APP}.first`,
         externals: {},
         id: 1,
-        up: "CREATE DATABASE app;\nCREATE TABLE app.first (a INT NOT NULL)",
+        up: `CREATE DATABASE ${APP};\nCREATE TABLE ${APP}.first (a INT NOT NULL)`,
       });
       const m2 = migrationSource({
-        down: "DROP TABLE app.second",
+        down: `DROP TABLE ${APP}.second`,
         id: 2,
-        up: "CREATE TABLE app.second (p INT NOT NULL)",
+        up: `CREATE TABLE ${APP}.second (p INT NOT NULL)`,
       });
       const m3 = migrationSource({
-        down: "DROP TABLE app.third",
+        down: `DROP TABLE ${APP}.third`,
         externals: {},
         id: 3,
-        up: "CREATE TABLE app.third (c INT NOT NULL)",
+        up: `CREATE TABLE ${APP}.third (c INT NOT NULL)`,
       });
       const desired = modelOf(`
-      CREATE DATABASE app;
-      CREATE TABLE app.first (a INT NOT NULL);
-      CREATE TABLE app.second (p INT NOT NULL);
-      CREATE TABLE app.third (c INT NOT NULL);
+      CREATE DATABASE ${APP};
+      CREATE TABLE ${APP}.first (a INT NOT NULL);
+      CREATE TABLE ${APP}.second (p INT NOT NULL);
+      CREATE TABLE ${APP}.third (c INT NOT NULL);
       ${declaredExternal()};
       DECLARE EXTERNAL TABLE ${AUTH}.q (id INT NOT NULL, PRIMARY KEY (id));
     `);
@@ -331,7 +353,7 @@ native(
       assert.deepEqual(error.appliedIds, []);
 
       // No managed DDL, no history or progress table: the preflight failed before any write.
-      assert.equal(await schemaExists(client, "app"), false, "no managed database was created");
+      assert.equal(await schemaExists(client, APP), false, "no managed database was created");
       assert.equal(await tableExists(client, "__uncutsql_migrations"), false);
       assert.equal(await tableExists(client, "__uncutsql_progress"), false);
 
@@ -356,20 +378,20 @@ native(
       await createMatchingAuth(client);
 
       const m1 = migrationSource({
-        down: "DROP TABLE app.first",
+        down: `DROP TABLE ${APP}.first`,
         externals: {},
         id: 1,
-        up: "CREATE DATABASE app;\nCREATE TABLE app.first (a INT NOT NULL)",
+        up: `CREATE DATABASE ${APP};\nCREATE TABLE ${APP}.first (a INT NOT NULL)`,
       });
       const m2 = migrationSource({
-        down: "DROP TABLE app.second",
+        down: `DROP TABLE ${APP}.second`,
         id: 2,
-        up: "CREATE TABLE app.second (p INT NOT NULL)",
+        up: `CREATE TABLE ${APP}.second (p INT NOT NULL)`,
       });
       const desired = modelOf(`
-      CREATE DATABASE app;
-      CREATE TABLE app.first (a INT NOT NULL);
-      CREATE TABLE app.second (p INT NOT NULL);
+      CREATE DATABASE ${APP};
+      CREATE TABLE ${APP}.first (a INT NOT NULL);
+      CREATE TABLE ${APP}.second (p INT NOT NULL);
       ${declaredExternal()};
     `);
 
@@ -444,9 +466,9 @@ native(
         (await historyRows(client)).map((row) => row["id"]),
         [1],
       );
-      assert.equal(await tableInSchema(client, "app", "first"), true);
+      assert.equal(await tableInSchema(client, APP, "first"), true);
       assert.equal(
-        await tableInSchema(client, "app", "second"),
+        await tableInSchema(client, APP, "second"),
         false,
         "migration 2 ran no statement",
       );
@@ -475,17 +497,17 @@ native("N1-3: a changed relied-on external stops the rollback before further SQL
     await createMatchingAuth(client);
 
     const desired = modelOf(`
-      CREATE DATABASE app;
-      CREATE TABLE app.first (a INT NOT NULL);
+      CREATE DATABASE ${APP};
+      CREATE TABLE ${APP}.first (a INT NOT NULL);
       ${declaredExternal()};
     `);
     const declared = desired.externals;
     assert.ok(declared !== undefined, "the desired model declares the external");
     const m1 = migrationSource({
-      down: "DROP TABLE app.first",
+      down: `DROP TABLE ${APP}.first`,
       downExternals: declared,
       id: 1,
-      up: "CREATE DATABASE app;\nCREATE TABLE app.first (a INT NOT NULL)",
+      up: `CREATE DATABASE ${APP};\nCREATE TABLE ${APP}.first (a INT NOT NULL)`,
     });
 
     const upRec = recorder(scenario, "up-seed");
@@ -524,7 +546,7 @@ native("N1-3: a changed relied-on external stops the rollback before further SQL
     assert.deepEqual(error.appliedIds, []);
 
     // The rollback ran no SQL: the managed table and the history row are untouched.
-    assert.equal(await tableInSchema(client, "app", "first"), true, "the DROP never ran");
+    assert.equal(await tableInSchema(client, APP, "first"), true, "the DROP never ran");
     assert.deepEqual(
       (await historyRows(client)).map((row) => row["id"]),
       [1],
@@ -550,14 +572,14 @@ native(
       await createMatchingAuth(client);
 
       const m1 = migrationSource({
-        down: "DROP TABLE app.second;\nDROP TABLE app.first",
+        down: `DROP TABLE ${APP}.second;\nDROP TABLE ${APP}.first`,
         id: 1,
-        up: "CREATE DATABASE app;\nCREATE TABLE app.first (a INT NOT NULL);\nCREATE TABLE app.second (b INT NOT NULL)",
+        up: `CREATE DATABASE ${APP};\nCREATE TABLE ${APP}.first (a INT NOT NULL);\nCREATE TABLE ${APP}.second (b INT NOT NULL)`,
       });
       const desired = modelOf(`
-      CREATE DATABASE app;
-      CREATE TABLE app.first (a INT NOT NULL);
-      CREATE TABLE app.second (b INT NOT NULL);
+      CREATE DATABASE ${APP};
+      CREATE TABLE ${APP}.first (a INT NOT NULL);
+      CREATE TABLE ${APP}.second (b INT NOT NULL);
       ${declaredExternal()};
     `);
 
@@ -586,8 +608,8 @@ native(
       assert.equal(run1.record().broadReads, 1, "the fresh preflight");
 
       // Statements 1–2 committed; statement 3 did not run; the progress row holds statements 1–2.
-      assert.equal(await tableInSchema(client, "app", "first"), true);
-      assert.equal(await tableInSchema(client, "app", "second"), false);
+      assert.equal(await tableInSchema(client, APP, "first"), true);
+      assert.equal(await tableInSchema(client, APP, "second"), false);
       assert.deepEqual(
         (await historyRows(client)).map((row) => row["id"]),
         [],
@@ -632,8 +654,8 @@ native(
         (await historyRows(client)).map((row) => row["id"]),
         [],
       );
-      assert.equal(await tableInSchema(client, "app", "first"), true);
-      assert.equal(await tableInSchema(client, "app", "second"), false);
+      assert.equal(await tableInSchema(client, APP, "first"), true);
+      assert.equal(await tableInSchema(client, APP, "second"), false);
 
       // Run 3: compatibility restored; the remaining statement executes exactly once.
       await restorePair(client);
@@ -661,7 +683,7 @@ native(
           [1, "after", 3],
         ],
       );
-      assert.equal(await tableInSchema(client, "app", "second"), true);
+      assert.equal(await tableInSchema(client, APP, "second"), true);
       assert.deepEqual(await progressRows(client), [], "progress clears after the commit");
       assert.deepEqual(
         (await historyRows(client)).map((row) => row["id"]),
@@ -691,14 +713,14 @@ native(
       // The managed table carries a foreign key REFERENCING the external auth table; the external
       // is declared before the CREATE TABLE that references it, as the grammar requires.
       const m1 = migrationSource({
-        down: "DROP TABLE app.child",
+        down: `DROP TABLE ${APP}.child`,
         id: 1,
-        up: `CREATE DATABASE app;\nCREATE TABLE app.child (aid INT NOT NULL, CONSTRAINT fk_auth FOREIGN KEY (aid) REFERENCES ${AUTH}.p (id))`,
+        up: `CREATE DATABASE ${APP};\nCREATE TABLE ${APP}.child (aid INT NOT NULL, CONSTRAINT fk_auth FOREIGN KEY (aid) REFERENCES ${AUTH}.p (id))`,
       });
       const desired = modelOf(`
-      CREATE DATABASE app;
+      CREATE DATABASE ${APP};
       ${declaredExternal()};
-      CREATE TABLE app.child (aid INT NOT NULL, CONSTRAINT fk_auth FOREIGN KEY (aid) REFERENCES ${AUTH}.p (id));
+      CREATE TABLE ${APP}.child(aid INT NOT NULL, CONSTRAINT fk_auth FOREIGN KEY (aid) REFERENCES ${AUTH}.p (id));
     `);
 
       // Run 1: apply with a hook capturing the mid-run progress row.
@@ -722,7 +744,7 @@ native(
       assert.equal(run1.record().broadReads, 2, "N=1 control: preflight + final recheck");
 
       // The managed foreign key to the auth table applied and verified.
-      assert.equal(await tableInSchema(client, "app", "child"), true);
+      assert.equal(await tableInSchema(client, APP, "child"), true);
 
       // History JSON: no external declaration, no auth namespace/table shape; the managed foreign
       // key referencing auth is present and allowed.
@@ -738,9 +760,9 @@ native(
       };
       assert.deepEqual(
         (snapshot.namespaces ?? []).map((namespace) => namespace.name),
-        ["app"],
+        [APP],
       );
-      const child = (snapshot.tables ?? []).find((table) => table.identity?.schema === "app");
+      const child = (snapshot.tables ?? []).find((table) => table.identity?.schema === APP);
       const foreignKey = child?.constraints?.find((constraint) => constraint.kind === "ForeignKey");
       assert.equal(foreignKey?.properties["database"], AUTH, "the managed FK reference is allowed");
       assert.ok(
@@ -797,7 +819,7 @@ native(
         [1],
         "history intact",
       );
-      assert.equal(await tableInSchema(client, "app", "child"), true, "no DDL ran");
+      assert.equal(await tableInSchema(client, APP, "child"), true, "no DDL ran");
     });
     emitDiagnostic(t, scenario, runs);
   },

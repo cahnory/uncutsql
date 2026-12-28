@@ -269,6 +269,11 @@ sandbox.
 native harness (`@uncutsql/mysql/native-testing`): `UNCUTSQL_MYSQL=off` skips it, and
 `UNCUTSQL_MYSQL_URL` selects an external server.
 
+`tests/externals-*.native.test.ts` name every database they create with a random per-run prefix
+and drop only the databases carrying it (`tests/run-databases.ts`), so an external server may be
+shared. The identity test runs only the setting of an external server's
+`lower_case_table_names`; setting 0 needs a case-sensitive data directory.
+
 The partial-failure test hook (`StatementHook`, `src/hook.ts`) is not in the package entry. The
 development-only export `@uncutsql/mysql-driver/testing` (absent from `publishConfig`) gives it to
 derived drivers' tests.
