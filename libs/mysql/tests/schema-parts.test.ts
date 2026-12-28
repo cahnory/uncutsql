@@ -460,8 +460,8 @@ test("restoreDefinitions composition: both expressions emitted and canonical rea
   const reduced = canonicalOf(authored);
   const restored = Effect.runSync(
     restoreDefinitions(reduced, {
-      checks: [{ kind: "check", name: "c_positive", table: { name: "t" }, text: "c > 0" }],
-      generated: [{ kind: "generated", name: "b", table: { name: "t" }, text: "a * 2" }],
+      checks: [{ name: "c_positive", table: { name: "t" }, text: "c > 0" }],
+      columns: [{ column: "b", table: { name: "t" }, text: "a * 2" }],
     }),
   );
   assert.deepEqual(restored.refusals, []);
