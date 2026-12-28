@@ -508,7 +508,7 @@ Budget: at MYF-13, run `pnpm bench:dialects` with default parameters on the MYF-
 
 The named inputs are `libs/mysql/tests/fixtures/schema/valid/foreign-keys.sql`, `qualified-names.sql`, `indexes.sql`, `checks.sql`, `defaults.sql`, `generated.sql` and `views.sql`; `libs/mysql/tests/fixtures/equivalence/column-actions.a.sql`, `key-actions.a.sql` and `rename-table.a.sql`; `libs/mysql/tests/fixtures/schema/rejected/invalid/trailing-comma.sql`; and deterministic `synthesizeMysql(25)`. These are explicit inputs, not a recursive fixture glob. Every row uses five warm-ups plus 30 samples and records median and p95. Correctness assertions cover stable totality, expected parse/replay diagnostic behavior, bytes and statement counts so later features cannot silently change the measurement method.
 
-At MYF-13, repeat the same command, machine, inputs and iteration counts. Each named fixture's analyze median may be at most **1.25×** its recorded baseline; record its p95 and median ratio beside the baseline. This ratio does not inherit ADR 0025's completion budget. `complete` keeps ADR 0025 Decision 6 independently at every approved MySQL site.
+At MYF-13, each named fixture's analyze median may be at most **1.25×** the median that the baseline commit `d912d9a7` measures on the same machine, in the same session, with the same command, inputs and iteration counts (see the rule below); record its p95 and median ratio beside the new median. This ratio does not inherit ADR 0025's completion budget. `complete` keeps ADR 0025 Decision 6 independently at every approved MySQL site.
 
 **Baseline recorded 2026-12-24.** The recorded invocation is `node scripts/bench/dialect-baseline.ts` with default `--runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --mysql-tables 25 --postgresql-tables 25`; the canonical equivalent launcher is `pnpm bench:dialects`. It exited 0 on clean HEAD `d912d9a7`; `git status --short` was empty before and after the run. Machine: darwin 27.3.0 arm64, Apple M5 Pro, 18 logical cores, Node 24.22.2. `libs/mysql/src/language-service.ts` is byte-identical to the pushed bounded analyzer at `2a87b73d` (`git diff --exit-code 2a87b73d..d912d9a7 -- libs/mysql/src/language-service.ts`); the measurement explicitly includes the subsequently landed seeded-replay changes in `database.ts` and `model/externals.ts`/`key-alterations.ts` from `5675f322`. It makes no claim about unimplemented `complete`.
 
@@ -527,7 +527,11 @@ At MYF-13, repeat the same command, machine, inputs and iteration counts. Each n
 | `schema/rejected/invalid/trailing-comma.sql` |     25 |     1 |     0.066 |  0.067 |
 | synthetic `synthesizeMysql(25)`              | 13,239 |    60 |    22.501 | 24.976 |
 
-The MYF-13 regression comparison uses these displayed medians as the denominators for the per-fixture 1.25× ratios, with p95 recorded beside each new median. This is an analyze baseline only; ADR 0025 Decision 6 remains separate for `complete`.
+The budget compares two commits on one machine, never two machines:
+
+- The table above was measured on an Apple M5 Pro. The machine that records `docs/dialects-baseline.md` is an Apple M1 Pro, where the same work takes about 1.65 times as long (MySQL synthetic `parse`: 22.6 ms against 37 to 38 ms). A ratio between the two machines is not a regression measurement.
+- Whoever checks the budget on another machine than the table's runs the baseline commit `d912d9a7` and the checked commit on that machine, in the same session, with the same command and inputs. The medians measured there for `d912d9a7` are the denominators. This is the rule that "Parser speed budget (MYF-01)" already states for `parse` and `toDatabaseSchema`.
+- The 2026-12-24 rows stay, as the record of the M5 Pro. This is an analyze baseline only; ADR 0025 Decision 6 remains separate for `complete`.
 
 ## Language service (ADR 0065 Decision 10.1)
 
@@ -547,6 +551,20 @@ The MYF-13 regression comparison uses these displayed medians as the denominator
   Function, type, charset and collation names are not listed.
 - A token does not say whether it names a table or a column, so each has two entries with the
   same span: a `preserve` key (relations) and a `foldAscii` key (columns).
+- `complete` keeps the three limits of ADR 0025 Decision 6 at every site, `CREATE INDEX` and
+  `ALTER TABLE` included. No site is exempt because its absolute time is small.
+- `complete` parses the whole document only when something outside the repaired statement can
+  change what resolves there: a context is given; another statement of the document starts with
+  `ALTER`, `DROP` or `RENAME`; or the completed `ALTER TABLE` already holds an action before the one
+  being completed. The completed statement does not count as another statement.
+- The search for such a statement first tests the text around the completed statement for the three
+  words, without regard to case. Only when one is present does the syntax-aware scan run, which
+  ignores words in comments, strings and quoted names. The word test can only give false positives,
+  so the two steps give the scan's own answer. PostgreSQL and SQLite use a word test alone.
+- Reason: on 2026-12-28 every `ALTER TABLE` site parsed the document because of its own `ALTER`
+  (synthetic medians of 30 to 38 ms, ratios of 56 to 186), and the scan alone cost about 0.65 ms on
+  the 8 KB completion schema, which put the `CREATE INDEX` sites (0.08 to 0.25 ms alone) at ratios of
+  3.7 to 10.
 
 ## Static replay: databases (ADR 0036 S6-1)
 

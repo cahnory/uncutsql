@@ -276,7 +276,7 @@ Recorded invocation: `node scripts/bench/dialect-baseline.ts` with default `--ru
 | `schema/rejected/invalid/trailing-comma.sql` |     25 |     1 |     0.066 |  0.067 |
 | synthetic `synthesizeMysql(25)`              | 13,239 |    60 |    22.501 | 24.976 |
 
-At MYF-13, each named row's median ratio against this table must be at most 1.25 under the same command, machine, inputs and iteration counts; record p95 and the ratio beside the new median. The full contract and machine/source verification are also in `libs/mysql/DEVELOPMENT.md`.
+At MYF-13, each named row's median ratio must be at most 1.25 against the median of baseline commit `d912d9a7` measured on the same machine, in the same session, with the same command and inputs; this table is the record of the Apple M5 Pro, not a denominator for other machines ([rule](../libs/mysql/DEVELOPMENT.md#language-service-analyze-speed-budget-myf-01-amendment-myf-02)).
 
 ## Observations
 

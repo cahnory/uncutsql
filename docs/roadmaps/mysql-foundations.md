@@ -175,6 +175,8 @@ User decisions of 2026-12-28: no compatibility layer; code with no production ca
 
 **Progress (2026-12-28):** the analyzer reads every `ALTER TABLE` action and `complete` covers its two ALTER sites ([notes](../../libs/mysql/DEVELOPMENT.md#language-service-adr-0065-decision-101)).
 
+Both the `complete` whole-document rule and the analyze speed-budget rule are recorded in [libs/mysql/DEVELOPMENT.md](../../libs/mysql/DEVELOPMENT.md#language-service-adr-0065-decision-101).
+
 **Progress (2026-12-19): shared frames done, MySQL service active.** Core now owns the lifetime/space and script-diagnostics frames, with PostgreSQL and SQLite adapters and characterization tests. The MySQL service, exports and VS Code integration remain open. Parent-run pure selections, not package-wide suites:
 
 - Core 38/38, PostgreSQL 104/104, SQLite 65/65, D1 44/44, libSQL 254/254; no native suite ran.
