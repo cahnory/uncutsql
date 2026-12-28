@@ -29,6 +29,18 @@
             "dataType": "TEXT",
             "key": "email",
             "name": "email"
+          },
+          {
+            "constraints": [],
+            "dataType": "TEXT",
+            "key": "nickname",
+            "name": "nickname"
+          },
+          {
+            "constraints": [],
+            "dataType": "TEXT",
+            "key": "created_at",
+            "name": "created_at"
           }
         ],
         "constraints": [],
@@ -39,5 +51,5 @@
   "dialect": "sqlite",
   "formatVersion": 3,
   "lastMigrationId": 2,
-  "lastMigrationSha256": "0b7a71968b771a69e0b218b0dc52752d9a4aa801f5916d87153e10ef9d31c5ad"
+  "lastMigrationSha256": "f957d518ff031cf27e6c737906f644211eba72997b172ff17baf66a5b92ad568"
 }
