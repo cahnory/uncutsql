@@ -43,6 +43,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 
 | ID     | Owner                     | Depends on                     | Deliverable                                                | Relative effort | Status                      |
 | ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | --------------------------- |
+| MYF-00 | All                       | —                              | Review fixes of 2026-12-21 and 2026-12-28                  | Medium–high     | ⬜ Todo                     |
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 decided) |
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                   |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ✅ Done                     |
@@ -59,7 +60,12 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 
 ```mermaid
 flowchart TD
-    F1[MYF-01 ADR 0065, native facts] --> F2[MYF-02 Language service]
+    F0[MYF-00 Review fixes] --> F2[MYF-02 Language service]
+    F0 --> F3
+    F0 --> F4
+    F0 --> F5
+    F0 --> F11
+    F1[MYF-01 ADR 0065, native facts] --> F2
     F1 --> F3[MYF-03 Dependencies, managed databases, externals]
     F1 --> F4[MYF-04 Statement editing]
     F3 --> F5[MYF-05 Data statements, data flows]
@@ -81,12 +87,59 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 The queries roadmap starts when this roadmap closes (ADR 0064 Decision 7.2). It relies on `toDataFlow`, `onDataStatement` reporting, `fitGuard`, the groups and the capability gate (MYF-05, MYF-06, MYF-08).
 
-**Review disposition (2026-12-26): the user's 2026-12-21 review.** All eight items are recorded here so none is silently dropped; this records dispositions only and decides nothing new:
+**Review disposition (2026-12-28).** The 2026-12-21 review's items 2, 6, 7 and 8 landed (`54ed3a56`, `d6a41ac1`, `6970d54e`, `b1cfb1bf`). The 2026-12-26 note called items 1 and 4 "superseded by the later approved managed-design/coordinated-release architecture": no such approval exists, and the user confirmed on 2026-12-28 that it was never given, so both are MYF-00 work. Item 3 moved to its own branch, `fix/sqlite-version-compatibility`, on 2026-12-28. Item 5 is in MYF-00. MYF-00 runs before any other open milestone continues.
 
-- Items 2, 6, 7 and 8 landed: item 2 in `54ed3a56` (forward references resolve after the walk, MYF-02), item 6 in `d6a41ac1` (managed-schema diagnostics, MYF-03), item 7 in `6970d54e` (FROM names anchored at token start, MYF-02) and item 8 in `b1cfb1bf` (retargets matched to missing-object identity, MYF-04).
-- Items 1 and 4 are superseded by the later approved managed-design/coordinated-release architecture: `configValidationCapability` stays and the default `resolveConfig` is not reverted.
-- Item 3 (the SQLite product/history change) is deferred for a separate user decision; published history is not rewritten.
-- Item 5 (the `managedSchemaRules` default) remains open and needs a reviewed compatibility/release design.
+### MYF-00 — Review fixes of 2026-12-21 and 2026-12-28
+
+Decided by the user on 2026-12-28: the compatibility layer goes; code with no production caller is removed and lands again with the milestone that first uses it; the SQLite foreign-key change has its own branch. The project rules apply as written: no backward compatibility (no capability markers, no "legacy" paths, names or tests, no compatibility re-exports); errors are values (no `throw` beyond the lint rule's exceptions); one copy of a helper per package; no test seams in shipped code; PostgreSQL and SQLite behavior unchanged.
+
+**Compatibility layer (2026-12-21 items 1 and 4).**
+
+- [ ] Remove `configValidationCapability` (`libs/cli/src/config.ts`, its export in `libs/cli/src/api.ts`), the VS Code gate (`hasConfigValidationCapability`, `configCapabilityProblem`, the "older than the extension requires" warning and fallback in `apps/vscode/src/installation.ts`), their tests and their README, DEVELOPMENT and doc-comment paragraphs. The extension loads the workspace CLI as before; a CLI without the function fails like any broken installation.
+- [ ] Remove the "Re-exported for compatibility" exports of `libs/cli/src/config.ts` (`ConfigurationError`, `validateManagedSchemas`, `PluginSelection`); every caller (`api.ts`, `prompts/init.ts`, `init-config.ts`, `codegen.ts`, `schema-input.ts`) imports from `shared-config.ts`.
+- [ ] `resolveConfig` stays structural and never loads the dialect; a single function (no `resolveStructuralConfig` beside it). `managedSchemas` is validated once, where the dialect is loaded (`loadConfiguredDialect`); a structural failure stays a `ConfigurationError`.
+- [ ] Record in `libs/cli/DEVELOPMENT.md` that `config.schema.json` no longer requires a nonempty list containing `public`, since the rule is now the dialect's.
+
+**PostgreSQL facts in core (2026-12-21 item 5).**
+
+- [ ] `managedSchemaRules` is required when `supportsManagedSchemas` is true (one `Dialect` field that holds both, or a type that ties them). Remove `normalizeManagedSchemaRules`, the `["public"]`/`"Schema"` defaults and the optional `rules` parameter of `checkManagedScope`, the doc comments that repeat the default (`diff.ts`, `cli/src/plugins.ts`, `cli/src/schema-input.ts`) and the core tests of the defaults (`libs/core/tests/externals.test.ts`).
+- [ ] `libs/core/src/diff.ts`: the `MissingObject.constraintKind` doc names no MySQL model kinds.
+
+**Code with no production caller (removed, lands with its first user).**
+
+- [ ] Remove the statement-local read versions from core (`461de99d`: `versionClass`, `backedUpdateOf`, `latestPriorOrdinal`, `normalizedShape`, `flowHasNonInputRead`, the net-flow history and erase passes, the per-version fit lookup, the "malformed" version class, and `libs/core/tests/data-flow-version-legacy.test.ts`). The single-table `UPDATE` that reads left to right (invariant 4) adds versions again when MySQL first emits one, with "absent" as the only spelling of the input version.
+- [ ] Remove the transaction-group runner from `libs/mysql-driver` (`steps.ts` group paths, `group-hook.ts`, `internalTestProfile`, `GroupHook`, `ConnectionOpener`, `checkScriptInternal`, `tests/apply-groups.test.ts`). MYF-06 lands it with the classifier and the DDL/group mix, and then also: checks `ENGINE = InnoDB` for every target before `START TRANSACTION`, treats warning 1196 after `ROLLBACK` as an unknown outcome, refuses group writes to `__uncutsql_*` tables, and injects test hooks without a seam in `src`. The only path left is "DDL step" (no "legacy" name).
+- [ ] Remove `libs/mysql-driver/tests/external-mode-cleanup.ts`, its test and its SQL lexer: the native external tests create every database under a random per-run prefix and drop the names `SCHEMATA` lists with that prefix.
+- [ ] Remove the unused driver exports (`readLowerCaseTableNames`, `catalogSchemas` in `connection.ts`; `checkExternals`, `checkDownExternals` in `externals.ts`) and `ScriptDiagnosticsAdapter.empty` and the unused `statement` parameter of `record` in core.
+- [ ] `libs/mysql/src/language-service.ts`: remove `completionParseSpy` (`completion-parse-spy.ts`); tests count parses from the test side.
+- [ ] `libs/mariadb/src/lowering.ts`: no `historicIncompatibleTypes` export from `@uncutsql/mysql`; MariaDB takes MySQL's rule or keeps a local one.
+
+**Bugs.**
+
+- [ ] `libs/mysql/src/model/names.ts` `possibleCaseVariant`: a pair is `distinct` whenever ASCII positions or code-point lengths prove it; only pairs whose differing characters are all non-ASCII letters stay `unproven`. Tests: `ext.café` beside `ext.orders` is accepted; an FK to missing `ext.orders` next to `ext.café` is an ordinary absence; `bäse.t` does not affect references to `other.t`; the native İ/i and Σ/σ cases stay unproven.
+- [ ] Language service with externals: `analyze` and `complete` pass `context.externals` to `toDatabaseSchema` as PostgreSQL does, so a `.down.sql` in a project with external tables is analyzed; remove `externalsAreEmpty`. Test from the CLI `down-context.ts` shape.
+- [ ] `model/data-resolution.ts` `resolveInsert`: an `INSERT` into a table with a `CHECK` is `NotModelledYet` (as `DEFAULT`, `AUTO_INCREMENT` and generated columns are), until the check is evaluated.
+- [ ] `database.ts` `proveSeedTables`: a seed that fails its proof is reported (`NotModelledYet` naming the table), never dropped.
+- [ ] `model/retarget.ts` `retargetConstraint`: `DROP CONSTRAINT` is retargeted like `DROP CHECK`.
+- [ ] `database.ts` public walk: an unknown statement tag is refused, as in the internal replay.
+- [ ] `libs/mysql-driver/src/index.ts`: the first iteration does not repeat the external check the preflight just ran; update `apply-externals.test.ts`.
+- [ ] `apps/syntax-coverage/src/mysql-native.ts`: no `throw` (ten today); failures reach the probe loop as values, as in `postgresql-native.ts`.
+- [ ] `src/extract.ts`: `ExtractDefinitions.defaults` always applies (no "legacy" result when absent); column texts are keyed as PostgreSQL keys them, without the free-form `kind` string.
+
+**Hygiene.**
+
+- [ ] Code comments state rules, not history: no "review turn N", "blocker N", "decision 2026-12-25 item N", "MYF-03 S3 review" in `src` (`database.ts`, `canonical.ts`, `lower.ts`, `externals.ts`, `names.ts`, `steps.ts`). Long doc blocks are cut to what the function does; the rationale is in ADR 0065. `externals.ts`'s 80-line header goes.
+- [ ] Defensive gates match PostgreSQL and SQLite: no shape checks of hand-built ASTs (`insertShape`, `dataStatementTable`, "malformed INSERT"), no `catchDefect` that turns defects into `EncodeError` in `canonical.ts`/`lower.ts`, no exact-key whitelist of `externals` (it refused main's new external kinds on 2026-12-28), no `try`/`catch` around `BigInt` of checked text. A JSON-restored model is validated where PostgreSQL validates it.
+- [ ] One copy each in `@uncutsql/mysql`: `integerNames` (`codecs/type-name.ts`, `model/data-resolution.ts`, `migration/profile.ts`); the `identity.schema` shape guards (about 12 sites); `foldedIdentityKey`, `exactIdentityKey`, `externalAliasContext` in `lower.ts` against `externals.ts`.
+- [ ] Driver tests: one `tests/fake-server.ts` for `apply-externals.test.ts` (and the group tests when they return); `externals-identity.native.test.ts` hard-codes expected outcomes instead of copying `isAsciiPart`/`relationEqual`/`asciiFold`; the non-ASCII alias matrix stays in `externals.test.ts`, executor tests keep one alias and one ownership refusal.
+- [ ] VS Code: inline the test-only selectors of `src/providers.ts` and `findProjectConfig`; keep `renameTarget` only if it is where `nameKey` is forwarded.
+- [ ] Changesets for every package with a user-visible change on this branch (cli, core, vscode, postgresql and sqlite internals if visible), written at milestone close.
+- [ ] `apps/syntax-coverage/tests/mysql-native.test.ts` "the positive MySQL fixture passes natively" passes alone but failed in the package run on 2026-12-28 (server-state sweep: the `mysql` tablespace `FILE_SIZE` grew): find what the concurrent native tests share and isolate it; never widen the sweep's ignored columns to hide it.
+- [ ] `pnpm verify` passes with the native MySQL tests. (2026-12-28: a cached server tree that macOS had partly purged, missing plugins, failed 408 native probes; a fresh download passed all 978 forms.)
+
+**Acceptance:** every item above is done or has a written reason in this section for the user; no capability marker, compatibility export, "legacy" path or test seam remains on the branch; PostgreSQL and SQLite tests pass unchanged.
+**Depends on:** —
+**Design:** this section; the 2026-12-21 review (`.local/mysql-review-2026-12-21.md`, local to the user's checkout) and the 2026-12-28 review summarized here.
 
 ### MYF-01 — ADR 0065 accepted, native facts, speed budget, form counts
 
