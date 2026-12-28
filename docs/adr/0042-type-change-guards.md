@@ -201,6 +201,8 @@ The accepted rows quote as `NULL`, `12`, `1.5`, `'abc'` and `X'3132'` in that or
 
 Bundled SQLite 3.50.4 (Node.js 22.19 and 24.11, the lowest Node.js the drivers accept), 2026-12-06: the same rows as pinned libSQL. The shared classification already counts STRICT generated sources as holding every storage class, so it holds on that engine too.
 
+Bundled SQLite 3.53.3 (Node.js 24.19.0), 3.53.4 (Node.js 24.22.2) and 3.54.0 (Node.js 26.13.0), probed 2026-12-19: ordinary, VIRTUAL and STORED columns each reject REAL, TEXT and BLOB with the same error messages and return only NULL and INTEGER. These intermediate results show that 3.54.1 is not a transition version. The native tests now compare each complete insert/row profile with the two documented profiles instead of inferring behavior from the SQLite version.
+
 ### P8. Valid UTF-8 can truncate at a NUL
 
 Bundled SQLite 3.54.1 and libSQL 0.5.29 (SQLite 3.45.1), 2026-12-05, UTF-8 databases.
@@ -212,6 +214,8 @@ FROM (SELECT CAST(x'610062' AS TEXT) AS v);
 ```
 
 Both SQL engines report `text`, `276127` and `610062`. The bundled driver returns three characters, `a`, U+0000 and `b`. The pinned driver returns `a`. The bundled driver of Node.js 22.19 and 24.11 (SQLite 3.50.4), probed 2026-12-06, also returns `a`; the refusal of BLOB sources to TEXT targets covers it.
+
+Node.js 24.19.0 (SQLite 3.53.3), 24.22.2 (3.53.4) and 26.13.0 (3.54.0), probed 2026-12-19, also return all three characters with unchanged SQL `storage`, `quoted` and `bytes`. The tests therefore accept only the two complete documented readback rows, `a` and `a\0b`, and do not infer readback from the SQLite version.
 
 ### P9. Integer bounds on both engines
 

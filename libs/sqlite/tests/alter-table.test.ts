@@ -406,13 +406,11 @@ test("ADD CHECK adds a table constraint", () => {
   );
 });
 
-test("DROP CONSTRAINT drops the first constraint of the name, or its name only", () => {
+test("DROP CONSTRAINT drops the first CHECK or NOT NULL, or another constraint's name only", () => {
   for (const [before, after] of [
     ["a, CONSTRAINT x CHECK (a)", "a"],
     ["a CONSTRAINT x CHECK (a), b", "a, b"],
     ["a CONSTRAINT x NOT NULL, b", "a, b"],
-    ["a CONSTRAINT x REFERENCES p, b", "a, b"],
-    ["a, CONSTRAINT x FOREIGN KEY (a) REFERENCES p", "a"],
     ["a CONSTRAINT x DEFAULT 1", "a DEFAULT 1"],
     ["a CONSTRAINT x COLLATE nocase", "a COLLATE nocase"],
     ["a, b CONSTRAINT x AS (a)", "a, b AS (a)"],
@@ -425,6 +423,23 @@ test("DROP CONSTRAINT drops the first constraint of the name, or its name only",
       `CREATE TABLE t (${before}); ALTER TABLE t DROP CONSTRAINT X;`,
       `CREATE TABLE t (${after});`,
     );
+  }
+});
+
+test("DROP CONSTRAINT refuses foreign keys, on which SQLite versions disagree", () => {
+  for (const before of [
+    "a CONSTRAINT x REFERENCES p, b",
+    "a, CONSTRAINT x FOREIGN KEY (a) REFERENCES p",
+  ] as const) {
+    const [diagnostic, ...rest] = diagnosticsOf(
+      `CREATE TABLE t (${before}); ALTER TABLE t DROP CONSTRAINT X;`,
+    );
+    assert.deepEqual(
+      [diagnostic?.code, diagnostic?.statement, rest],
+      ["IncompatibleChange", 1, []],
+      before,
+    );
+    assert.match(diagnostic!.message, /SQLite versions disagree on dropping a foreign key/, before);
   }
 });
 

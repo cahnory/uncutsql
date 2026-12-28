@@ -231,8 +231,11 @@ export const alterConstraints = (
       const words = _tag === "Unique" ? "UNIQUE" : "PRIMARY KEY";
       return refuse(`SQLite does not drop a ${words} constraint`);
     }
-    // SQLite drops these constraints; of any other it drops the name only.
-    const remove = ["Check", "ForeignKey", "NotNull", "References"].includes(_tag);
+    if (_tag === "ForeignKey" || _tag === "References") {
+      return refuse("SQLite versions disagree on dropping a foreign key");
+    }
+    // SQLite 3.54 drops CHECK and NOT NULL; of any other constraint it drops the name only.
+    const remove = _tag === "Check" || _tag === "NotNull";
     return { table: unlabelled(table, found.column, found.position, remove) };
   }
   const column = foldIdentifier(statement.column);

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import { Effect } from "effect";
 
@@ -198,21 +199,13 @@ native("P6: libSQL preserves invalid UTF-8 bytes in the SQL round trip", () =>
   }),
 );
 
-// ADR 0042, P7 and P8 were probed on SQLite 3.54.1 (Node.js 24.22). The drivers also accept
-// Node.js 24.11, whose node:sqlite bundles SQLite 3.50.4 and behaves like pinned libSQL: STRICT
-// is not enforced on generated columns, and TEXT reads back truncated at a NUL. The shared
-// classification already covers both behaviors (ADR 0042, "STRICT typing counts only where every
-// engine of the shared SQLite paths enforces it", and the BLOB to TEXT refusal).
+// ADR 0042 records the P7/P8 endpoints on SQLite 3.50.4 and 3.54.1, not a transition version.
+// Node 24.22.2 bundles 3.53.4 and already enforces generated STRICT columns and preserves an
+// embedded NUL. Probe each complete behavior instead of inferring it from the SQLite version or
+// coupling P7 enforcement to P8 readback. The shared classification covers both documented
+// profiles (ADR 0042, "STRICT typing counts only where every engine of the shared SQLite paths
+// enforces it", and the BLOB to TEXT refusal).
 const bundledSqlite = process.versions.sqlite!;
-/** Whether node:sqlite bundles the SQLite that ADR 0042 probed (3.54.1) or a later one. */
-const probedBundle = ((version: number[]) => {
-  for (const [index, minimum] of [3, 54, 1].entries()) {
-    if (version[index] !== minimum) {
-      return version[index]! > minimum;
-    }
-  }
-  return true;
-})(bundledSqlite.split(".").map(Number));
 
 // ADR 0042, P7. Exercise inserts separately so a rejected value leaves the accepted rows intact.
 const strictKinds = [
@@ -233,35 +226,50 @@ const unenforcedValues = [
   { quoted: "X'3132'", storage: "blob" },
 ];
 
-test(`P7: bundled SQLite ${bundledSqlite} enforces STRICT INTEGER for ${
-  probedBundle ? "every column kind" : "ordinary columns"
-}`, () => {
+const enforcedErrors = [
+  undefined,
+  undefined,
+  "cannot store REAL value in INTEGER column t.v",
+  "cannot store TEXT value in INTEGER column t.v",
+  "cannot store BLOB value in INTEGER column t.v",
+];
+const noErrors = strictValues.map(() => undefined);
+
+const probeStrict = (definition: string) => {
   const database = new DatabaseSync(":memory:");
   try {
-    for (const { definition, name } of strictKinds) {
-      const enforced = name === "ordinary" || probedBundle;
-      database.exec(`CREATE TABLE t(${definition}) STRICT`);
-      for (const [index, input] of strictValues.entries()) {
-        const insert = () => database.exec(`INSERT INTO t VALUES (${input})`);
-        if (!enforced || index < enforcedValues.length) {
-          insert();
-        } else {
-          assert.throws(insert, /cannot store (REAL|TEXT|BLOB) value in INTEGER column t.v/);
-        }
+    database.exec(`CREATE TABLE t(${definition}) STRICT`);
+    const errors = strictValues.map((input) => {
+      try {
+        database.exec(`INSERT INTO t VALUES (${input})`);
+        return undefined;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
       }
-      assert.deepEqual(
-        database
-          .prepare(inspectStrictValues)
-          .all()
-          .map((row) => ({ ...row })),
-        enforced ? enforcedValues : unenforcedValues,
-      );
-      database.exec("DROP TABLE t");
-    }
+    });
+    const rows = database
+      .prepare(inspectStrictValues)
+      .all()
+      .map((row) => ({ ...row }));
+    return { errors, rows };
   } finally {
     database.close();
   }
-});
+};
+
+for (const { definition, name } of strictKinds) {
+  test(`P7: bundled SQLite ${bundledSqlite} STRICT INTEGER for ${name} columns matches a documented profile`, () => {
+    const { errors, rows } = probeStrict(definition);
+    const enforced =
+      isDeepStrictEqual(rows, enforcedValues) && isDeepStrictEqual(errors, enforcedErrors);
+    const unenforced =
+      isDeepStrictEqual(rows, unenforcedValues) && isDeepStrictEqual(errors, noErrors);
+    assert.ok(enforced || unenforced, JSON.stringify({ errors, rows }));
+    if (name === "ordinary") {
+      assert.ok(enforced, JSON.stringify({ errors, rows }));
+    }
+  });
+}
 
 native("P7: pinned libSQL enforces STRICT INTEGER for ordinary columns", () =>
   engine.withMemory((database) => {
@@ -288,19 +296,15 @@ native("P7: pinned libSQL enforces STRICT INTEGER for ordinary columns", () =>
 const embeddedNul = `SELECT typeof(v) AS storage, hex(quote(v)) AS quoted,
   hex(CAST(v AS BLOB)) AS bytes, v FROM (SELECT CAST(x'610062' AS TEXT) AS v)`;
 
-test(`P8: bundled SQLite ${bundledSqlite} ${
-  probedBundle ? "returns" : "truncates"
-} TEXT containing an embedded NUL`, () => {
+test(`P8: bundled SQLite ${bundledSqlite} returns a documented TEXT readback for an embedded NUL`, () => {
   const database = new DatabaseSync(":memory:");
   try {
-    assert.deepEqual(
-      { ...database.prepare(embeddedNul).get() },
-      {
-        bytes: "610062",
-        quoted: "276127",
-        storage: "text",
-        v: probedBundle ? "a\0b" : "a",
-      },
+    const actual = { ...database.prepare(embeddedNul).get() };
+    const common = { bytes: "610062", quoted: "276127", storage: "text" };
+    assert.ok(
+      isDeepStrictEqual(actual, { ...common, v: "a" }) ||
+        isDeepStrictEqual(actual, { ...common, v: "a\0b" }),
+      JSON.stringify(actual),
     );
   } finally {
     database.close();
