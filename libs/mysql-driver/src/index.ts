@@ -135,13 +135,9 @@ const externalTableNames = (externals: DatabaseExternals | undefined): string[] 
   ]);
 
 /**
- * The names the `lower_case_table_names=1` case rule checks: the managed declarations plus the
- * external table database and table names of the desired model and of every supplied migration's
- * reliance declarations — its up `externals` and its sql down `down.externals` — by the same
- * conventions. Absent externals keep their existing meaning (rely on everything) and add no
- * identities. External names are not managed declarations, so `declaredNames` and `reservedNames`
- * keep their managed-only inputs; this input exists so an uppercase external or reliance identity
- * cannot bypass the case rule before lockName/GET_LOCK.
+ * The names the `lower_case_table_names=1` case rule checks before the lock: the managed
+ * declarations plus the external table names of the desired model and of every migration's up and
+ * sql down reliance (ADR 0065 Decision 10.4). Absent externals add none.
  */
 const caseCheckedNames = (
   model: DatabaseSchema,

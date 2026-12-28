@@ -230,7 +230,7 @@ export const lifetimes = (source: string) => {
    * while the column's lifetime runs, and the relation key carrying the column's own ended suffix
    * once that lifetime ended, so an ended column declaration never sits in a live relation's
    * scope. The branch lives inside the closure because a statement after the declaration may end
-   * the column (`names.end`); no statement of this slice does, but the ALTER slices will.
+   * the column (`names.end`).
    */
   const columnScopeOf = (relation: Relation, column: Lifetime): Key => {
     const running = relationScope(relation);

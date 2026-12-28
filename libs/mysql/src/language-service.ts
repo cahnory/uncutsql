@@ -1,28 +1,7 @@
-// The MySQL language service (ADR 0036 Decision 6): `analyze` — parse and replay diagnostics,
-// Outline symbols, declarations, the foreign-key and view FROM references, the proven occurrences
-// (ADR 0018 Decision 2) and the minimal whitelisted ALTER actions (AddColumn, AddPrimaryKey,
-// AddIndex, AddForeignKey) — and the direct `complete` of ADR 0025, built on the core
-// LanguageService frames and the script lifetimes and diagnostics adapters. Managed table and
-// column declarations layer `kind`, `scope`, conditional-backtick `text`, a self-describing
-// family `nameKey` (`preserve` for relations, `foldAscii` for columns)
-// and — only when a named database can qualify it — `qualifiedText`, beside `key`, `selection`
-// and a surviving managed `subject`; ended lifetimes keep their tagged `nameKey` for future rename
-// context but lose `kind` and `subject`, so they are never completion candidates, and views stay
-// base-only. Semantic-name validity (the language-service-name rules) is enforced twice: at
-// declaration time on each declaration's own parts, and at assembly time for live declarations
-// against their FINAL owning relation and database, so a column traveling to an invalid final
-// owner keeps only its base key and selection. `complete` offers candidates only at the proven
-// direct sites — the CREATE TABLE local PRIMARY KEY/UNIQUE/FOREIGN KEY column lists, the FOREIGN
-// KEY parent and referenced-column lists, the CREATE INDEX target and bare terms, and the ALTER
-// TABLE ADD PRIMARY KEY / ADD FOREIGN KEY local columns and foreign-key sites — by repairing the
-// typed statement with a placeholder name and re-walking it in probe mode, which ignores the
-// failure of the statement being completed without hiding any other. No name reading, unresolved
-// names or occurrence sites beyond the proven lists above. FAIL CLOSED for unsupported graph
-// shapes: any ALTER action outside the minimal whitelist closes the whole graph, and a DECLARE
-// EXTERNAL TABLE binds nothing. Context externals seed every combined replay: a seeded table is
-// another document's relation. Exported at the package root and the ./language-service subpath
-// with exactly `analyze` and `complete`; `name` is deliberately absent, so exporting the service
-// activates no rename.
+// The MySQL language service (ADR 0036 Decision 6, ADR 0065 Decision 10.1): `analyze` and the
+// `complete` of ADR 0025, without `name`. Of the ALTER TABLE actions, AddColumn, AddPrimaryKey,
+// AddIndex and AddForeignKey are analyzed; any other one closes the whole name graph. A DECLARE
+// EXTERNAL TABLE binds nothing, and context externals seed every combined replay.
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
@@ -211,10 +190,8 @@ const invalidFinalOwner = (item: Declared): boolean => {
 
 /**
  * The declaration a completion returns for `item`: the fields it was pushed with, its post-walk
- * key and scope, and the final-owner revalidation applied to EVERY declaration the visibility
- * filter admits — including one ended after the site, which was live there and keeps its kind —
- * so an invalid traveling owner never mints a candidate. This revalidation is completion-specific:
- * the analysis assembly's ended-historical stripping is unchanged.
+ * key and scope, revalidated against the final owner, so an invalid one gives no candidate. A
+ * declaration ended after the site was live there and keeps its kind.
  */
 const completionDeclaration = (item: Declared): SchemaDeclaration =>
   invalidFinalOwner(item)
@@ -225,12 +202,7 @@ const completionDeclaration = (item: Declared): SchemaDeclaration =>
         ...(item.scope === undefined ? {} : { scope: item.scope() }),
       };
 
-/**
- * The ALTER TABLE actions this bounded slice analyzes — the parent-settled minimal whitelist.
- * Every other action (Modify/Change/Rename/DropColumn, Set/DropDefault, AddCheck, charset
- * actions, DropPrimaryKey/DropIndex/DropCheck/DropForeignKey/DropConstraint/RenameIndex) keeps
- * the document-wide fail-closed graph boundary, so the whitelist is never expanded silently.
- */
+/** The analyzed ALTER TABLE actions; any other one closes the document's name graph. */
 const alterActionWhitelisted = (action: AlterTableAction): boolean =>
   action._tag === "AddColumn" ||
   action._tag === "AddPrimaryKey" ||
@@ -260,7 +232,7 @@ const foldedRelationKey = (database: string | undefined, name: string): string =
 /** A reference before its key is known. */
 type Use = Omit<SchemaReference, "key"> & { readonly key: Key };
 
-/** A position where this slice offers completion, read at the placeholder of a probe (ADR 0025). */
+/** A completion position, read at the placeholder of a probe (ADR 0025). */
 interface Site {
   readonly end: number;
   readonly expected: SchemaCompletionKind;
@@ -289,7 +261,7 @@ interface Walked {
 /**
  * The analysis of one document, and what `complete` reads beside it. The graph — declarations,
  * references, subjects — is built on the script lifetimes, so keys are read after the whole
- * document is walked. FAIL CLOSED: an ALTER TABLE statement with any action outside the minimal
+ * document is walked. An ALTER TABLE statement with any action outside the minimal
  * whitelist closes the whole graph (the AST, replay diagnostics and independent managed Outline
  * symbols are retained), and a name a DECLARE EXTERNAL TABLE declares never binds a reference.
  * `probe` is an offset in the statement being completed, which applies even though its placeholder
@@ -342,11 +314,8 @@ const walk = (
     diagnostics.push(...found.map(({ message }) => ({ ...span(node), message })));
   }
 
-  // FAIL CLOSED for unsupported graph shapes. Only an ALTER TABLE statement whose EVERY action
-  // is in the minimal whitelist (AddColumn, AddPrimaryKey, AddIndex, AddForeignKey) is analyzed;
-  // any other ALTER action — in any statement of the document — keeps the existing document-wide
-  // fail-closed graph boundary: an accepted boundary of this bounded slice, not a per-relation
-  // analysis.
+  // An ALTER action outside the whitelist, in any statement, closes the graph of the whole
+  // document, not only of its relation.
   const graphClosed = statementsGraphClosed(statements);
   /** The exact written relation keys a DECLARE EXTERNAL TABLE declares. */
   const externalKeys = new Set(
@@ -430,24 +399,10 @@ const walk = (
   });
 
   /**
-   * The lifetime the relation written `database.name` resolves to at `statement`, and its key.
-   * Resolution comes first and preserves managed origin and precedence: a managed relation or view
-   * lifetime found at the statement wins and keeps its finalized managed key, even when a DECLARE
-   * EXTERNAL TABLE shares the written key (before or after a drop, in either declaration order).
-   * Only when NO managed lifetime is found does an exact external declaration suppress the
-   * reference — forward exact externals still bind nothing, and case variants never match an
-   * external key, so they never navigate to an external declaration.
-   *
-   * The walk-time `found` and `key` decide only what must be known while walking: whether an
-   * exact external declaration suppresses the reference (fail closed, precedence unchanged) and
-   * what the CREATE INDEX occurrence reads. The reference keys and the scopes derived from them
-   * defer through `read`, called when the post-walk key is read, once every lifetime is known: a
-   * reference may name a relation a LATER statement declares — the model accepts a forward
-   * foreign-key parent — which the walk-time lookup cannot see yet and would permanently pin to
-   * the plain written key. Read after the walk, `at` finds the running lifetime, else the next
-   * one born, so the reference binds that lifetime and builds the very key its declaration
-   * builds, ended suffix and final relation name included. A backward reference reads the same
-   * lifetime either way, so its keys are byte-identical.
+   * The lifetime the relation written `database.name` resolves to at `statement`, and its key. A
+   * managed relation or view wins over an external declaration of the same key; otherwise an
+   * exact external declaration suppresses the reference. Reference keys and scopes must go
+   * through `read` once the walk is done, since the model accepts a forward foreign-key parent.
    */
   const resolve = (database: string | undefined, name: string, statement: number) => {
     const written = relationKey(database, name);
@@ -461,22 +416,11 @@ const walk = (
   };
 
   /**
-   * The relation an ALTER TABLE target changes, or `undefined` when the target is refused.
-   * A managed lifetime of this document wins and keeps its managed key; a resolved lifetime keeps
-   * its ORIGIN — an external placeholder an earlier whitelisted ALTER created stays external, so
-   * no later declaration on it gains a managed subject. Otherwise the target is refused when the
-   * document declares the name — exactly (`externalKeys`, `declaredExact`: a DECLARE EXTERNAL
-   * TABLE, or a name dropped, renamed away or declared later) or only as an ASCII case variant
-   * (`declaredFolded`) — because it is a local name, never another document's relation to guess
-   * at. When a combined replay ran and applied the
-   * statement, exactly one context document must declare the target, proven unique: any document's
-   * collision or case diagnostic naming it (`combined.ambiguousRelations`,
-   * `combined.ambiguousDatabases`) refuses the placeholder, because a collision in a preceding
-   * document gates no current statement yet disproves uniqueness. The established external
-   * placeholder then keeps plain written keys and never a managed subject. In no-context mode an
-   * unmanaged target is nowhere declared (the absence the local diagnostics suppress); it reads
-   * plain-key uses only — no placeholder, no declaration, no mutation, so no phantom managed
-   * subject is ever created.
+   * The relation an ALTER TABLE target changes, or `undefined` when refused. A lifetime of this
+   * document wins and keeps its origin. A name the document declares otherwise (external,
+   * dropped, renamed away, later, or case variant) is refused. With a context, exactly one
+   * document must declare the target, with no collision or case diagnostic naming it; it becomes
+   * an external placeholder, with no managed subject. Without one, only plain-key uses are read.
    */
   const alterTarget = (database: string | undefined, name: string, statement: number) => {
     const written = relationKey(database, name);
@@ -548,22 +492,10 @@ const walk = (
   };
 
   /**
-   * The `REFERENCES [db.]parent (column, …)` of a FOREIGN KEY element. An unqualified parent
-   * inherits the child table's database, as MySQL resolves it. Column references are single tokens
-   * and fold ASCII only, through the parent's declared column lifetimes, and stay grouped with
-   * their parent: when the parent reference is dropped as external, its column uses go with it.
-   * Both calling statements — CREATE TABLE and ALTER TABLE ADD FOREIGN KEY — are proven completion
-   * sites, so the parent token and each referenced column also record a site: the parent as a table
-   * of the database an unqualified name resolves in (qualifying when written without one), the
-   * referenced columns in the parent relation's scope, plain when this document does not declare
-   * the parent so another document's declarations still match through equal opaque keys.
-   *
-   * The parent key, the referenced-column keys and their scope all defer through `read` to
-   * assembly: the model accepts a forward parent — a CREATE TABLE whose FOREIGN KEY names a
-   * relation a LATER statement declares — and only the post-walk lookup sees that lifetime, so
-   * only it can build the ended-suffixed key and final-name column key the declarations carry
-   * after a later RENAME or DROP. A parent this document never declares keeps the plain written
-   * keys either way.
+   * The `REFERENCES [db.]parent (column, …)` of a FOREIGN KEY, with a completion site on the
+   * parent and each referenced column. An unqualified parent inherits the child's database. The
+   * column uses are dropped with an external parent. Keys are read after the walk (see
+   * `resolve`); a parent this document never declares keeps its written keys.
    */
   const foreignKey = (
     element: ForeignKeyElement,
@@ -660,16 +592,9 @@ const walk = (
   };
 
   /**
-   * An occurrence of the column `node` names in the relation `database.name` at `statement`.
-   * The entire `names.columnKey` lookup defers to assembly, inside the stored key thunk: elements
-   * are walked in source order, so a key list can name a column whose declaration falls LATER in
-   * the same CREATE TABLE, and a later RENAME or DROP finalizes the relation name and ended
-   * suffix the declaration keys carry. Read at assembly, the lookup finds the declared lifetime
-   * and builds the very key the declaration builds, so core rename grouping sees the token; a
-   * column the relation never declares keeps the plain written key, as references do. The
-   * reference keys and the foreign-key scopes defer through `read` to the same post-walk
-   * assembly; the CREATE INDEX target and the statement-time ALTER, DROP and RENAME lookups
-   * remain eager.
+   * An occurrence of the column `node` names in the relation `database.name` at `statement`. The
+   * key is looked up after the walk, since a key list may name a column declared later and a
+   * later RENAME or DROP changes the declaration's key.
    */
   const columnOccurrence = (
     node: SourceNode,
@@ -701,15 +626,9 @@ const walk = (
         break;
       }
       case "CreateIndex": {
-        // Index Outline only; the target and bare terms are occurrences, never references
-        // (ADR 0018 Decision 2). They convert only from statements the SELECTED failure mode
-        // leaves unfailed — `failed` above: the combined replay's current-document failures when
-        // a context replay ran, otherwise the local script-diagnostics failures, which suppress
-        // an absence whose target the document nowhere declares — and never under the accepted
-        // ALTER closure or an external binding. Audited apart from the reference paths: the
-        // replay refuses a CREATE INDEX whose target no earlier statement declares, so the
-        // walk-time lookup never misses a forward lifetime the post-walk lookup would find, and
-        // the occurrence contract keeps the statement-time key `resolve` reads here.
+        // Index Outline only; the target and bare terms are occurrences, never references (ADR
+        // 0018 Decision 2), read only from an unfailed statement of an open graph. The target key
+        // is the statement-time one: replay refuses a target declared later.
         symbols.push({
           children: [],
           kind: "index",
@@ -735,7 +654,7 @@ const walk = (
                 target.start === token.start,
               );
               // Bare terms only: a functional term names no column (it would be an unresolved
-              // name, which this slice does not report). A bare term is also a proven completion
+              // name, which is not reported). A bare term is also a proven completion
               // site in the target relation's scope — plain when this document does not declare
               // the target, so another document's columns still match through equal opaque keys.
               const termScope: Key =
@@ -784,7 +703,7 @@ const walk = (
         }
         // Views enter the relation lifetimes, so view FROM references resolve through them and
         // DROP VIEW, DROP DATABASE and applicable RENAME pairs move them. The declaration is
-        // base-only: subjects remain absent for views in this bounded slice.
+        // base-only: views have no subjects.
         const found = names.create(statement.database, statement.name, index);
         views.add(found.relation);
         declared.push({
@@ -843,7 +762,7 @@ const walk = (
           );
         }
         // Elements match their `TableElement` nodes in order; constraints and indexes declare and
-        // outline nothing in this slice.
+        // outline nothing.
         const elements = [...descendants(node, "TableElement")];
         for (const [order, element] of statement.elements.entries()) {
           const elementNode = elements[order]!;
@@ -1065,7 +984,7 @@ const walk = (
         // Only a statement whose every action is in the minimal whitelist reaches here with an
         // open graph: graphClosed already closed the document for any other action, and the
         // failed gate refuses a statement the selected replay mode did not apply — atomically,
-        // all actions or none. ALTER outlines nothing in this slice.
+        // all actions or none. ALTER outlines nothing.
         if (graphClosed || failed.has(index)) {
           break;
         }
@@ -1085,7 +1004,7 @@ const walk = (
         const name = statement.table.name;
         // The target is one exact name token, never the qualifier — an occurrence of the relation
         // the statement changes, keyed exactly as the declarations build theirs. The target itself
-        // is not a completion site in this slice.
+        // is not a completion site.
         occur(finalToken(target), key);
         // The scope the target relation's columns are read in at the proven completion sites: the
         // relation's own lifetime-aware scope when this document resolves it, plain otherwise, so
@@ -1168,7 +1087,7 @@ const walk = (
               // Bare key-part columns are occurrences in the target relation (IndexColumn role);
               // prefix lengths, orders, functional parts and the index name are never part of the
               // span. ADD PRIMARY KEY local columns are a proven completion site in the target's
-              // scope; ADD INDEX keeps occurrences only — no completion site in this slice.
+              // scope; ADD INDEX keeps occurrences only, with no completion site.
               const element = actionNode.children.find((child) => child.kind === "TableElement");
               if (element === undefined) {
                 break;
@@ -1210,8 +1129,7 @@ const walk = (
         break;
       }
       default: {
-        // ALTER DATABASE and DECLARE EXTERNAL TABLE declare, reference and outline nothing in
-        // this slice.
+        // ALTER DATABASE and DECLARE EXTERNAL TABLE declare, reference and outline nothing.
         break;
       }
     }
@@ -1393,13 +1311,9 @@ const quotedIdentifierEnd = (source: string, offset: number): number => {
 };
 
 /**
- * The offset just past the `;` that ends the statement at `offset`, or `source.length` when none
- * follows. The scan is SQL-aware rather than a raw `indexOf`: trivia — whitespace and the line and
- * block comments — is skipped with the lexer's own `skipMysqlTrivia`, and string literals and
- * quoted identifiers are skipped with `stringLiteralEnd` and `quotedIdentifierEnd`, so a `;` inside
- * any of them does not end the statement. When the trivia skipper stops at a block-comment opening
- * (unterminated or rejected), no reliable boundary follows and the rest of the input is read as
- * comment.
+ * The offset just past the `;` that ends the statement at `offset`, or `source.length`. A `;` in
+ * a comment, string or quoted identifier does not end it, and an unterminated or rejected block
+ * comment reads to the end.
  */
 const statementEnd = (source: string, offset: number): number => {
   let position = offset;
@@ -1427,16 +1341,8 @@ const statementEnd = (source: string, offset: number): number => {
 };
 
 /**
- * Whether the source contains a statement that can change relation lifetimes or final names around
- * the probed one — an ALTER, DROP or RENAME statement — which makes the full-document probe
- * relevant instead of the repaired statement alone. Read syntax-aware rather than with a raw
- * keyword regex: statements are delimited with the SQL-aware `statementEnd`, and trivia, string
- * literals and quoted identifiers are skipped with the lexer's own utilities, so keywords inside
- * strings and comments never select the full-document path (a raw regex falsely did, packaging
- * earlier statements' declarations into `completion.declarations`). Every ALTER, DROP or RENAME
- * statement begins with its keyword, so reading each statement's leading word is equivalent to an
- * AST check while also working on mid-typing sources that do not parse. Cost: one O(n) character
- * pass over the source — the same order as the regex it replaces — and no parse.
+ * Whether a statement starts with ALTER, DROP or RENAME, so completion needs the full-document
+ * probe. It reads leading words, which also works on sources that do not parse.
  */
 const hasScopeChangingStatement = (source: string): boolean => {
   let position = 0;
@@ -1467,14 +1373,9 @@ interface DocumentProbe {
 }
 
 /**
- * The completion with the statements around the probed one, which ALTER, DROP and RENAME make
- * relevant; `undefined` when no variant parses. The probed statement ends at the SQL-aware
- * `statementEnd`, so a `;` inside a string, a quoted identifier or a comment after the cursor does
- * not truncate the repaired document. With a context, the context documents and the repaired
- * document walk as ONE script — the merged local replay is the combined one — so the declarations
- * of the context documents are visible with their document indexes, as core's completion contract
- * reads them; the per-document `combined` replay of `analyze` is not consulted here. The first
- * parseable variant answers, carrying the walk's graph closure so `complete` can refuse it.
+ * The completion with the statements around the probed one; `undefined` when no variant parses.
+ * The context documents and the repaired one walk as one script, so context declarations keep
+ * their document indexes. The first parseable variant answers, with its graph closure.
  */
 const inDocument = (
   source: string,
@@ -1533,13 +1434,8 @@ const inDocument = (
 };
 
 /**
- * Whether an ORIGINAL document closes the graph: it parses, and some ALTER TABLE statement carries
- * an action outside the minimal whitelist. `complete` reads this from the original sources BEFORE
- * any probe repair, because the replacement probe deletes the probed statement's suffix syntax —
- * a non-whitelisted action after the cursor would otherwise be deleted before the walked graph
- * closure is checked. Syntax-aware by construction: the check reads AST statements, so keywords
- * inside strings and comments never count as actions. Documents that do not parse (mid-typing) are
- * skipped — the probe walks' own graph-closure signals still apply to the repaired text.
+ * Whether an original document that parses closes the graph. Checked before the probe repair,
+ * which deletes the rest of the probed statement and could remove the closing action.
  */
 const originalGraphClosed = (
   source: string,
@@ -1552,14 +1448,9 @@ const originalGraphClosed = (
   });
 
 /**
- * Whether inserting the completion placeholder at the cursor — replacing the typed prefix and
- * preserving the whole original suffix — yields a parseable, graph-closed document. This is a
- * CLOSURE-ONLY probe: it returns no declarations and alters no spans. It catches the case where
- * the original parse failure is caused precisely by the missing completion identifier, so the
- * replacement probe's suffix deletion would otherwise hide a non-whitelisted action written after
- * the cursor. Syntax-aware (AST statements), so keywords inside strings or comments never count;
- * when the insert does not parse, the failure is not repairable by the identifier and no refusal
- * follows — ordinary mid-typing completion and unrelated parse-failure fallback remain available.
+ * Whether the source with the placeholder at the cursor, its suffix kept, parses and closes the
+ * graph: this catches a closing action after the cursor when only the missing name stops the
+ * original from parsing.
  */
 const insertedGraphClosed = (
   source: string,
@@ -1707,14 +1598,9 @@ const ambiguityCodes: readonly string[] = [
 ];
 
 /**
- * The relation and database names an ambiguity diagnostic disproves the uniqueness of, extracted
- * statement-aware from the AST statement the diagnostic located. `diagnostic.table` is never
- * trusted: it can name an owner (a view whose body case-mismatches) or a database rather than the
- * ambiguous relation. Relation-name collisions and duplicate namespaces map narrowly to the
- * declared relation or database; case diagnostics can ambiguous either the relation or its
- * database qualifier, so both are read. Returns `undefined` when the target cannot be mapped
- * reliably — the caller then refuses placeholder creation document-wide rather than parsing
- * messages or guessing.
+ * The relation and database names an ambiguity diagnostic disproves the uniqueness of, read from
+ * its statement, not from `diagnostic.table`, which can name a view or database instead.
+ * `undefined` when it cannot be mapped; the caller then refuses every placeholder.
  */
 const ambiguityNames = (
   all: readonly (readonly Statement[])[],

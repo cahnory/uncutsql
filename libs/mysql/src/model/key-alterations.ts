@@ -510,7 +510,7 @@ export const checkNeededKeys = (
 /**
  * Reports why a new foreign key's parent table, columns or key are missing. `tables` are the
  * managed tables the statement can reference, `table` included. `context` holds what lies beyond
- * them (MYF-03 S2b): the reached external declarations, which resolve as parents under the Option
+ * them: the reached external declarations, which resolve as parents under the Option
  * A key rules (`checkExternalReference`); the live managed relations and views, case-folded, which
  * take precedence over any external lookup so the base managed diagnostic is preserved; and the
  * dated declaration events, for forward references. A reached or later external whose database or
@@ -539,10 +539,8 @@ export const checkReference = (
     if (!context.managedCaseKeys.has(externalReferencePartKey(target))) {
       const external = context.externals.byKey.get(key);
       if (external !== undefined) {
-        // Review turn 21 blocker 2: an exact match against a seed whose database may alias a
-        // live managed namespace is ambiguous — refused before any validation attribution or
-        // use recording, as in the CREATE TABLE and view paths. The seed stays visible and the
-        // ambiguity clears when the namespace is dropped.
+        // A seed whose database may alias a managed namespace is ambiguous: refused before any
+        // validation or use recording, as in the CREATE TABLE and view paths.
         const ambiguous =
           target.schema === undefined ? undefined : context.ambiguousSeeds?.get(key);
         if (ambiguous !== undefined) {
@@ -554,7 +552,7 @@ export const checkReference = (
         }
         checkExternalReference(constraint, external, report);
         // The use is recorded at the reference statement, whether or not the reference itself
-        // is clean: a failing replay never reports (MYF-03 S4, ADR 0038 Decision 1).
+        // is clean: a failing replay never reports (ADR 0038 Decision 1).
         context.recordUse?.(external, columnsOf(constraint, "referencedColumns"));
         return;
       }
@@ -574,13 +572,9 @@ export const checkReference = (
         );
         return;
       }
-      // Fail-closed non-ASCII (decision 2026-12-25 item 11): as in the CREATE TABLE and view
-      // paths, an unresolved reference that may alias a non-ASCII spelling is refused with the
-      // dedicated diagnostic — never an ordinary absence (UndeclaredTable below) that the
-      // script-diagnostics adapter could suppress as a missing external. It runs only when no
-      // later declaration case-matches at all: an exact forward declaration keeps the established
-      // UndeclaredTable below (source order). The managed-precedence guard above uses the same
-      // fail-closed part key, and purely managed contexts involve no externals.
+      // As in the CREATE TABLE and view paths, a possible non-ASCII alias gets its own
+      // diagnostic, never an absence that script diagnostics could suppress. Only without a
+      // later case-matching declaration: an exact forward one is reported below as undeclared.
       if (forward === undefined) {
         const alias = nonAsciiAliasCandidate(context.externals, context.events, target);
         if (alias !== undefined) {

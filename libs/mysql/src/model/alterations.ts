@@ -208,8 +208,8 @@ export const renameReferencedColumns = (
 /**
  * The table after the actions of one statement, or `undefined` after reporting why the statement
  * cannot apply. `declared` are all the declared tables, this one included, for the foreign keys
- * that reference it; `context` holds what new foreign keys resolve against beyond them (MYF-03
- * S2b): the reached external declarations under the Option A key rules, the live managed relations
+ * that reference it; `context` holds what new foreign keys resolve against beyond them:
+ * the reached external declarations under the Option A key rules, the live managed relations
  * and views case-folded, which take precedence over any external lookup, and the dated declaration
  * events for forward references. `held` are its generated keys. Drops and index renames apply
  * first (`model/key-alterations.ts`), then the columns, then what the statement adds.

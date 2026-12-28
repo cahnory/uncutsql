@@ -1,35 +1,9 @@
-// The bounded MYF-02 `name` slice: the internal MySQL `name(input, previousNameKey?)` only
-// (ADR 0018 Decision 4, ADR 0009 Decision 3). No `complete`, no occurrence or resolved-name APIs,
-// no package export, and no wiring into `language-service.ts`, which another slice owns. Pure,
-// synchronous and total: it never throws.
-//
-// The user-settled rename-context contract (MYF-02 roadmap): the extension forwards the selected
-// declaration's opaque `nameKey` as `previousNameKey`. MySQL's normalization of the new name needs
-// that target context, because its two name-comparison rules mint different keys (ADR 0009):
-// database, table and view names keep their declared spelling — the `preserve` family — while
-// column, index and constraint keys fold ASCII letters to lower case — the `foldAscii` family,
-// `foldKey`. Name keys are self-describing — a JSON array whose first element names the family,
-// like the analyzer's other JSON keys — so `name` reads the family from `previousNameKey` and
-// mints the new key in the same family, keeping the extension's `===` comparisons valid across
-// re-analysis. The builders are exported so the analyzer slice mints declaration `nameKey`s in
-// the same families.
-//
-// Fail closed: an unknown `previousNameKey` — anything that is not exactly the canonical
-// single-family key this module's builders produce, carrying a semantic name that passes the
-// same nonempty/NUL/non-BMP/64-code-point rules as new input — returns `undefined`. A missing
-// `previousNameKey` also returns `undefined`: the token's family is unresolved, and emitting
-// either family's key would guess it. Emitting both applicable family keys for unresolved
-// tokens is settled for the later occurrence/unresolved-use wiring, as separate single-family
-// entries — never a composite `SchemaName.nameKey`, which this slice does not issue.
-//
-// The new name follows ADR 0018 Decision 4 with MySQL's quoting (ADR 0009): surrounding
-// whitespace is ignored; an input that is exactly one complete name token reads as its semantic
-// name, and anything else is taken verbatim as the name; `text` is the semantic name written with
-// conditional backticks only when required — bare iff plain ASCII and no keyword of any category,
-// else backticked with inner backticks doubled — which is the name codec's own encoding.
-// `undefined` when the result is empty, contains U+0000 or a non-BMP character (the lexer's
-// committed rejection, retained), or exceeds 64 code points per identifier part, measured with
-// `[...name].length` (ADR 0065: identifiers are at most 64 characters).
+// MySQL's `name(input, previousNameKey?)` (ADR 0018 Decision 4, ADR 0009 Decision 3), pure and
+// total. A name key is a JSON array naming its family: `preserve` for database, table and view
+// names, `foldAscii` for column, index and constraint names. The new name takes the family of
+// `previousNameKey`, and the result is `undefined` without a canonical one, or for an invalid
+// name. An input that is one complete name token reads as its semantic name, anything else
+// verbatim.
 
 import { Effect } from "effect";
 
@@ -58,10 +32,8 @@ export const foldAsciiNameKey = (name: string): string =>
 /**
  * The semantic-name rules new input and previous context share: nonempty, no NUL, no non-BMP
  * character (the lexer's committed rejection), and at most 64 code points per identifier part,
- * measured with `[...name].length`. Exported within the internal module for the analyzer slice,
- * which applies the same rules before minting declaration metadata, so a parser-accepted invalid
- * name never receives a `nameKey` or completion-candidate metadata. Not exported from the package
- * root.
+ * measured with `[...name].length`. The analyzer applies the same rules, so a parser-accepted
+ * invalid name gets no `nameKey` or completion metadata.
  */
 export const isValidName = (name: string): boolean =>
   name !== "" &&
@@ -112,8 +84,7 @@ const identifierToken = (input: string): string | undefined => {
 };
 
 /**
- * Reads a new table or column name (ADR 0018 Decision 4) under the user-settled MySQL
- * rename-context contract. `undefined` when no identifier denotes the input, when the context is
+ * Reads a new table or column name (ADR 0018 Decision 4). `undefined` when no identifier denotes the input, when the context is
  * missing — the token's family is unresolved, and emitting either family's key would guess it —
  * or when the context is not exactly a canonical single-family key.
  */

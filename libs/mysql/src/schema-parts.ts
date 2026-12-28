@@ -13,9 +13,7 @@ import { relationIdentity, relationLabel } from "./model/identity.ts";
 import { schemaDependencies } from "./schema-dependencies.ts";
 
 /*
- * MYF-11 internal layout slice (L1): write a model as the parts of an output layout. Internal
- * relative-path module only: no package export, no capability claim, no MYF-11 closure, and no
- * physical CLI byte-order claim (partFilenames/schemaFiles agreement is a later gate).
+ * Writes a model as the parts of an output layout.
  *
  * Path grammar (exact segments, never folded or relativized):
  * - named managed namespace: `0-databases/<db>/database`;
@@ -142,7 +140,7 @@ const assignment = (
 /**
  * The private MySQL path order: exact segments compared lexicographically by code point, then
  * the shorter path first when every shared segment is equal. Total and deterministic over exact
- * path arrays; MySQL-owned and unexported, with no core or PostgreSQL sharing in this slice.
+ * path arrays.
  */
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const shared = Math.min(left.length, right.length);

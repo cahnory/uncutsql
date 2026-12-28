@@ -7,11 +7,9 @@ export interface DataLocation {
 }
 
 /**
- * The shared Total removal flow of the restricted internal slice (MYF-05): a Total write of the
- * target with no assignments, no declared reads and no side writes — side writes are valid only
- * inside the no-FK, no-external boundary of `model/data-resolution.ts`. `mayAbort` is true,
- * matching the PostgreSQL base pattern. Pure: no expressions, defaults, domains, costs, guards,
- * structure flows, externals or version producers.
+ * A Total removal of the target: no assignments, reads or side writes, and `mayAbort`, as
+ * PostgreSQL. Empty side writes hold only inside the no-foreign-key, no-external boundary of
+ * `model/data-resolution.ts`.
  */
 const lowerTotalRemoval = (
   write: "truncate" | "delete",
@@ -45,14 +43,9 @@ export const lowerDelete = (target: TableIdentity, location: DataLocation): Data
   lowerTotalRemoval("delete", target, location);
 
 /**
- * Lowers one resolved INSERT to its data flow (MYF-05 restricted internal slice): a Total write
- * of the target row with the proven assignments in written (or model) order, no reads, and empty
- * side writes. The empty `sideWrites` is justified only by the closed replay envelope of
- * `model/data-resolution.ts`: the public Statement union has no trigger members and the internal
- * replay refuses hand-built unknown tags, so no trigger can fire inside an accepted replay. This
- * is a closed managed-model assumption, not discovery of triggers on a live database. `mayAbort`
- * is a conservative abort flag, not a transaction, FK, trigger or fit proof; no domains are
- * attached, so core invents no fit verdict.
+ * Lowers one resolved INSERT to a Total write with the proven assignments, no reads and no side
+ * writes: the replayed model has no triggers, which says nothing of a live database. `mayAbort`
+ * is conservative, and no domains are attached, so core gives no fit verdict.
  */
 export const lowerInsert = (
   target: TableIdentity,

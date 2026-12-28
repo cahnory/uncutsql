@@ -379,11 +379,8 @@ export interface MysqlConnectionIdentity {
 }
 
 /**
- * The catalog side of the connection identity, read SEPARATELY from the basic identity and only
- * when external tables actually require it (externals.ts reads it at the start of a check that
- * resolves table identities, under the lock and before any TABLES read). Splitting the two keeps
- * the established ordering — basic `DATABASE()`/`lower_case_table_names` read, then the name-case
- * rule, then the lock — and keeps runs without externals issuing no catalog statements at all.
+ * The catalog side of the connection identity, read apart from `DATABASE()` and only by an
+ * external check that resolves tables, so runs without externals issue no catalog statement.
  */
 export interface MysqlCatalogIdentity {
   /**
@@ -453,11 +450,8 @@ export const readConnectionCatalogIdentity = (
   });
 
 /**
- * The connection-name fold shared by the lock name and the run's managed name checks: the
- * identity at `lower_case_table_names` 0, lower case at 1 and 2, exactly as the lock name has
- * always folded. The external check does NOT use this fold — its per-part relation (externals.ts)
- * folds only proven ASCII parts and keeps non-ASCII parts exact — but lockName and the managed
- * folding keep these historical bytes.
+ * The name fold of the lock name and the managed name checks: exact at `lower_case_table_names`
+ * 0, lower case at 1 and 2. External tables use their own relation (externals.ts).
  */
 export const foldConnectionName = (name: string, lowerCaseTableNames: number): string =>
   lowerCaseTableNames === 0 ? name : name.toLowerCase();

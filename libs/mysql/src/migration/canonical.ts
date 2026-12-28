@@ -292,10 +292,8 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  * external, fails with an `EncodeError` (`UnsupportedEnum`), as does one with comments
  * (`UnsupportedComment`).
  *
- * External tables (MYF-03 S3) are validated — as `fromDatabaseSchema` validates them — before
- * they are omitted from the canonical result, and a closed profile refuses them by name, as its
- * model refuses their declarations. No managed processing applies to them: no charset completion,
- * no physical constraint set, no key parts.
+ * External tables are validated as `fromDatabaseSchema` validates them, then omitted; a closed
+ * profile refuses them by name.
  */
 export const canonicalDatabaseSchema = (
   model: DatabaseSchema,
@@ -344,12 +342,7 @@ export const canonicalSchemaOf = (
         }),
       );
     }
-    // MYF-03 S3 review: the shared external-validation gateway — unsupported external objects
-    // refused by name, the declarations strictly validated, core's diagnostics over an
-    // external-only model, and the encode/reparse/walk/comparison proof — before the externals
-    // are omitted from the canonical result. A closed profile refuses them by name here, as its
-    // model refuses their declarations. No managed processing applies to them: no charset
-    // completion, no physical constraint set, no key parts. Core diagnostics arrive as
+    // The externals are validated before they are omitted. Core diagnostics arrive as
     // `SchemaDiffError`; the canonical channel is `EncodeError`, so the message carries over.
     const declarations = yield* externalDeclarations(rules.model, model).pipe(
       Effect.mapError((error) =>
@@ -368,27 +361,15 @@ export const canonicalSchemaOf = (
         }),
       );
     }
-    // MYF-03 S3 review turn 10: the case-aware external/namespace scope check, canonical-only.
-    // fromSchema's full encode/reparse walk already reports these CaseMismatch diagnostics with
-    // all managed diagnostics, in its own channel and precedence, so the shared gateway does not
-    // return them early; canonical, which omits the externals, runs the limited check here,
-    // after the closed-profile refusal so a closed profile keeps its capability message.
+    // Omitting the externals would hide what `fromSchema`'s reparse walk reports, so it is
+    // checked here: the database spellings, the references and the declaration aliases. After
+    // the closed-profile refusal, so a closed profile keeps its capability message.
     yield* checkExternalNamespaceCases(model).pipe(
       Effect.mapError((error) => new EncodeError({ message: error.message })),
     );
-    // Review turn 20, blocker 6: the whole-model external-reference gate, canonical-only for the
-    // same reason — a managed foreign key or view read that may alias an external declaration is
-    // refused before the externals are omitted, which once kept the aliased reference silently.
-    // Purely managed references are not read, so canonical's managed leniency is unchanged.
     yield* checkExternalReferenceCases(model).pipe(
       Effect.mapError((error) => new EncodeError({ message: error.message })),
     );
-    // Review turn 22, item 2: the declaration-alias scan, canonical-only for the same reason —
-    // every external identity is compared with the managed tables and views by the shared
-    // full-identity rule before the externals are omitted, which once dropped such pairs
-    // silently (the gateway proves declarations in an external-only model that cannot see the
-    // managed relations). Exact duplicates and proven ASCII pairs are not flagged, so
-    // canonical's managed leniency and pure-ASCII behavior are unchanged.
     yield* checkExternalDeclarationAliases(model).pipe(
       Effect.mapError((error) => new EncodeError({ message: error.message })),
     );

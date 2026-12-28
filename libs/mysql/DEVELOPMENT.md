@@ -681,6 +681,15 @@ neither equal nor distinct under this rule, nor ASCII case variants, may alias: 
 refused (`UnprovenCaseAlias`). The driver applies the same rule to catalog rows and
 connection-database ownership under `lower_case_table_names` 1 and 2; setting 0 is exact.
 
+The native evidence: under `lower_case_table_names` 1, MySQL stored ΟΣ as οσ where JavaScript folds
+to ος, and İ as i where JavaScript produces i+U+0307.
+
+The driver recognizes the connection database by both `DATABASE()` and the spelling
+`INFORMATION_SCHEMA.SCHEMATA` retains (at setting 2, `DATABASE()` = i can be the catalog's İ).
+Another catalog row matching a declaration never proves it distinct from the connection database:
+the server is proven to refuse fold-duplicate schema names for ASCII pairs only. A declaration that
+matches more than one catalog table is refused.
+
 ## Breaking changes
 
 - SCR-06-5: `ModelProfile` gains the required `addedNames`, `columnChecks`, `derivedNames`,

@@ -32,9 +32,8 @@ import { relationIdentity, relationLabel } from "./identity.ts";
 import { foldKey } from "./names.ts";
 
 /**
- * The walk internals a data resolution reads (MYF-05 restricted internal slice): the managed
- * relations, the walk's own target check and reporter, and whether any external table is present.
- * The adapter reuses the walk's resolution rather than paralleling it.
+ * The walk internals a data resolution reads, so it reuses the walk's resolution: the managed
+ * relations, the target check and reporter, and whether any external table is present.
  */
 export interface DataResolutionContext {
   /** The walk's target check, reporting why a target is not a managed table of the kind. */
@@ -89,13 +88,9 @@ export const dataStatementLabel = ({ _tag, table }: DataStatement): string =>
   `${dataStatementMeta[_tag].verb} ${relationLabel(relationIdentity(table.database, table.name))}`;
 
 /**
- * The shared guards of one managed data statement (MYF-05 restricted internal slice), in the
- * ratified order: the walk's own target check —
- * unknown, view, case-mismatch and qualified-database targets keep their original diagnostics —
- * then the temporary boundary: no foreign keys of the target, no managed foreign key referencing
- * it, and no external table present, each NotModelledYet with no flow or use. This is a
- * conservative internal boundary, not a claim about MySQL server behavior. Returns the target
- * identity on success, and undefined after reporting on any refusal.
+ * The guards of one managed data statement: the walk's target check, then NotModelledYet when the
+ * target has or is referenced by a foreign key, or any external table is present. Returns the
+ * target identity, or undefined after reporting.
  */
 const managedDataTarget = (
   statement: DataStatement,
@@ -140,8 +135,8 @@ const managedDataTarget = (
 };
 
 /**
- * Resolves one Truncate of the internal replay (MYF-05 restricted slice): the shared
- * managed-statement guards, then the TRUNCATE flow and use. Returns the facts without the
+ * Resolves one Truncate of the internal replay: the shared managed-statement guards, then the
+ * TRUNCATE flow and use. Returns the facts without the
  * canonical print on success, and undefined after reporting on any refusal.
  */
 export const resolveTruncate = (
@@ -195,8 +190,7 @@ export const resolveDelete = (
 
 /**
  * The canonical model type of a column `dataType`, or undefined when it does not round-trip.
- * Local to this slice: the exported `fromDataType`/`toDataType` round-trip, the same proof the
- * semantic column-type resolver uses, so no semantic module-internal wrapper is needed.
+ * The proof is the `fromDataType`/`toDataType` round-trip the semantic column-type resolver uses.
  */
 const canonicalType = (value: unknown): DataType | undefined => {
   const syntax = fromDataType(value);
@@ -209,7 +203,7 @@ const canonicalType = (value: unknown): DataType | undefined => {
 
 /**
  * The proven ValueExpression of one cell for one column, or undefined after reporting a
- * conservative NotModelledYet refusal. The proof is local to this slice: the canonical type-name
+ * conservative NotModelledYet refusal. The proof uses the canonical type-name
  * whitelist, the enforced singleton integer domain from `resolveTableColumns`, the exact BigInt
  * against its bounds and the JS-safe bounds before the number conversion, and the known
  * insert.allowed / explicitNull facts. No domain is attached to the lowered literal.
@@ -284,15 +278,10 @@ const provenValue = (
 };
 
 /**
- * Resolves one Insert of the internal replay (MYF-05 restricted slice): the shared
- * managed-statement guards, then the unknown-name pass — after the
- * target/FK/external guards and before duplicate, arity and coverage checks, so a genuine unknown
- * column is never masked by a NotModelledYet — then the wholesale boundary on tables with a
- * default, AUTO_INCREMENT, generated column or CHECK, folded
- * duplicates, arity and full folded coverage, the conservatively mapped semantic facts, and the
- * per-value proof. The assignments and the use's writes keep the written order of an explicit
- * column list and the model order of an omitted one. Returns the facts without the canonical
- * print on success, and undefined after reporting on any refusal.
+ * Resolves one Insert of the internal replay. Unknown columns are reported before any other
+ * column check, so NotModelledYet never masks them. Tables with a default, AUTO_INCREMENT,
+ * generated column or CHECK are refused. Assignments and writes keep the written column order, or
+ * the model's when the list is omitted. Returns undefined after reporting a refusal.
  */
 export const resolveInsert = (
   statement: Insert,

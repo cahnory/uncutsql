@@ -34,7 +34,7 @@ type Target =
   | { readonly key: string; readonly kind: "relation" }
   | { readonly column: string; readonly key: string; readonly kind: "column" };
 
-/** The names a document declares, gathered from ALL its statements, wherever they fall. */
+/** The names a document declares, gathered from all its statements, wherever they fall. */
 interface Declared {
   /** The folded columns of each relation, by the relation's `tableKey`. */
   readonly columns: ReadonlyMap<string, ReadonlySet<string>>;
@@ -50,7 +50,7 @@ interface Declared {
  * The names the document declares. The walk is cumulative — a declaration counts wherever it
  * falls, so a name declared LATER still makes an earlier failure local (ADR 0036 Decision 6) —
  * and it reads every statement, including the column declarations of `ALTER TABLE` that replay
- * applies even though ALTER graph analysis is deferred to the analyzer (MYF-02b). Drops and
+ * applies, whether or not the language service analyzes the `ALTER`. Drops and
  * renames never remove a name: a second DROP of an already-dropped object is a local error, not
  * an external one.
  */
@@ -201,10 +201,9 @@ const databaseCandidates = (statement: Statement): readonly string[] => {
  * unidentified targets are shown, never guessed external (fail closed).
  */
 const resolveTarget = (statement: Statement, diagnostic: DiffDiagnostic): Target | undefined => {
-  // Only the absence codes this slice tracks can be external to the document. Case, duplicate,
-  // scope, key, type and compatibility failures, model limits such as FormDependentIndexName,
-  // and absences this slice does not track (UndeclaredIndex, UndeclaredConstraint) are shown,
-  // never suppressed as though they were missing external objects.
+  // Only the absence codes listed here can be external to the document. Case, duplicate, scope,
+  // key, type and compatibility failures, model limits such as FormDependentIndexName, and the
+  // other absences (UndeclaredIndex, UndeclaredConstraint) are always shown.
   switch (diagnostic.code) {
     case "UndeclaredColumn":
     case "UndeclaredNamespace":
@@ -295,7 +294,7 @@ const isDeclared = (declared: Declared, target: Target): boolean => {
  * The MySQL adapter of the core frame. External diagnostics — absence diagnostics whose target
  * the document never declares — are suppressed before anything else; every other diagnostic is a
  * local failure, and every unsuppressed statement-located diagnostic fails and shows its
- * statement. This is the show-all policy of MYF-02b: there is no precondition filter, so model
+ * statement. There is no precondition filter, so model
  * limits such as FormDependentIndexName are shown too. A failure that is not a `SchemaDiffError`
  * is empty, which the frame's default answers.
  */

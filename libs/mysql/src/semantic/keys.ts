@@ -106,8 +106,7 @@ const deriveTableKeys = (table: DatabaseTable): TableKeys => {
 };
 
 /**
- * The keys of an external table as a foreign-key parent (MYF-03 S2b, ADR 0065 Decision 10.4
- * Option A): its declared column keys, and one candidate per `PrimaryKey`/`Unique` constraint
+ * The keys of an external table as a foreign-key parent (ADR 0065 Decision 10.4): its declared column keys, and one candidate per `PrimaryKey`/`Unique` constraint
  * whose `properties.columns` are declared column keys. The declaration's keys are full-column and
  * ordered by construction, so a candidate never has a prefix part; a key naming an undeclared (or
  * ambiguous) column is dropped, as in `deriveTableKeys`. External tables get no resolution entry
@@ -190,7 +189,7 @@ const resolveTargetColumns = (
 /**
  * The keys of every table and its foreign keys, resolved against `{ name, schema? }` targets:
  * managed tables and the external tables of the model, which serve as parents only and get no
- * entry of their own (MYF-03 S2b).
+ * entry of their own.
  */
 export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution => {
   const tables = list(schema.tables).map(deriveTableKeys);

@@ -94,10 +94,9 @@ export type AlterAction =
 export type { ColumnPosition };
 
 /**
- * The diagnostic codes of ADR 0010 Decision 1. `UnprovenCaseAlias` is the fail-closed non-ASCII
- * refusal (decision 2026-12-25 item 11, review turn 20): a reference or procedure target that
- * matches no declaration exactly and may alias a non-ASCII spelling — no Unicode fold is proven —
- * is refused by name instead of being resolved through an invented mapping or silently skipped.
+ * The diagnostic codes of ADR 0010 Decision 1. `UnprovenCaseAlias` refuses a reference or
+ * procedure target that matches no declaration exactly and may alias a non-ASCII spelling, since
+ * no Unicode fold is proven.
  */
 export type MigrationDiagnosticCode =
   | "DanglingColumnReference"

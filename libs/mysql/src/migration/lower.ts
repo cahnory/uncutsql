@@ -125,13 +125,9 @@ const foreignKeyDiagnostics = (
   model: DatabaseSchema,
 ): readonly MigrationDiagnostic[] => {
   const tables = new Map(model.tables.map((table) => [tableKey(table.identity), table]));
-  // MYF-03 G1 (static control, user decision): an external table is a foreign-key target too,
-  // under exactly the precedence the walk's reference resolution uses — a managed relation wins
-  // on an exact key, a live managed relation or view case-matching the target keeps the
-  // reference on the managed path and blocks the external lookup, and only a qualified target
-  // resolves externally, by exact key, the first declaration winning. A folded-only match is a
-  // case mismatch, not a resolution, so it produces no type diagnostic on either side. A closed
-  // profile reads no external target: it refuses the tables by name instead.
+  // An external table is a foreign-key target too, under the walk's precedence: a managed
+  // relation or view, even case-matching, comes first, and only a qualified target resolves
+  // externally, by exact key. A closed profile reads no external target.
   const views = new Set((model.views ?? []).map((view) => tableKey(view.identity)));
   const managedCaseKeys = new Set(
     [...model.tables, ...(model.views ?? [])].map(({ identity }) =>
@@ -160,12 +156,9 @@ const foreignKeyDiagnostics = (
         return [];
       }
       if (target === undefined) {
-        // A target that resolves to no managed or external table exactly, and may alias an
-        // external declaration, is refused with the dedicated diagnostic instead of being
-        // silently skipped — generate must not emit SQL naming a possible alias (review turn 20,
-        // blocker 3). Managed precedence (the exact maps and the guard above) and view precedence
-        // are unchanged. A target PROVEN DISTINCT from every declaration (`compareNameParts`)
-        // stays deferred to the server.
+        // A target that may alias an external declaration is refused: generate must not emit SQL
+        // naming a possible alias. A target proven distinct from every declaration is left to
+        // the server.
         if (identity.schema === undefined || views.has(key) || managedGuard) {
           return [];
         }
@@ -238,7 +231,7 @@ const namespaceDiagnostics = (namespace: DatabaseNamespace): readonly MigrationD
   }));
 };
 
-/** The diagnostics of one procedure that this slice cannot lower. */
+/** The diagnostics of one procedure that cannot be lowered. */
 const procedureDiagnostics = (procedure: MigrationProcedure): readonly MigrationDiagnostic[] => {
   switch (procedure._tag) {
     case "CreateNamespace":
@@ -359,12 +352,11 @@ const viewDiagnostics = (model: DatabaseSchema): readonly MigrationDiagnostic[] 
   const relations = new Set([
     ...model.tables.map((table) => tableKey(table.identity)),
     ...views.keys(),
-    // MYF-03 G1: a managed view may read an external table, so the external tables are relations
-    // too. They create no cycle or ordering edge: the walk below still visits managed views
-    // only, and `foreignKeyOrder` never sees them.
+    // A managed view may read an external table, so the external tables are relations too. They
+    // create no cycle or ordering edge.
     ...(model.externals?.tables ?? []).map((table) => tableKey(table.identity)),
   ]);
-  // Fail-closed non-ASCII (review turn 20, blocker 3): the alias context of the same model, and
+  // For possible non-ASCII aliases: the alias context of the same model, and
   // the managed part keys for the precedence the replay walk's guard gives a managed relation.
   const aliasContext = modelExternals(model);
   const managedCaseKeys = new Set(
@@ -453,8 +445,7 @@ const foreignKeyOrder = (
     const table = byKey.get(key)!;
     for (const item of foreignKeysOf(table)) {
       const target = tableKey(foreignKeyTarget(item));
-      // MYF-03 G1: an external parent is never in `byKey` — `foreignKeyOrder` reads managed
-      // tables only — so it creates no managed ordering edge and no cycle.
+      // An external parent is never in `byKey`, so it creates no ordering edge and no cycle.
       if (target === key || !byKey.has(target)) {
         continue;
       }
@@ -601,32 +592,12 @@ const targetRegistries = (model: DatabaseSchema): TargetRegistries => {
 };
 
 /**
- * MYF-03 G1 review: the diagnostics of caller-supplied procedures and drop guards that target an
- * external table or namespace. Diff-generated procedures never do (ADR 0024: the diff ignores
- * externals), but the public lowering accepts caller-supplied ones, and lowering such a target
- * would either emit SQL naming an external object (DROP TABLE, RENAME TABLE, DROP DATABASE, a
- * guard's ALTER TABLE, a view statement) or silently return an empty plan for the requested
- * operation (CREATE TABLE, ALTER TABLE, CREATE VIEW). Every target-bearing variant is checked —
- * CreateTable and DropTable on their table, AlterTable and RenameTable on both their before and
- * after identities, CreateView, DropView and ReplaceView (view identities share the table name
- * space, so a view procedure can name an external table), CreateNamespace and DropNamespace on
- * their namespace, AlterNamespace on both, and every drop guard.
- *
- * Each endpoint is resolved in the model where its phase operates, with registries built PER
- * MODEL — an opposite-model managed decoy neither suppresses nor causes a refusal:
- * - before endpoints — DropTable, DropView, DropNamespace, the before side of AlterTable,
- *   RenameTable, ReplaceView and AlterNamespace, and every drop guard — resolve against BEFORE;
- * - after endpoints — CreateTable, CreateView, CreateNamespace, and the after side of AlterTable,
- *   RenameTable, ReplaceView and AlterNamespace — resolve against AFTER.
- * Within that endpoint's model only, a managed table, view or namespace wins on an exact key or
- * a folded case-match, and only then does an external exact or folded match refuse the target,
- * so no SQL naming an external object is ever emitted and no requested external operation is
- * silently dropped. Cross-model collisions are not blanket-refused: a managed DropTable whose
- * after model holds an external decoy of the same key, and a managed CreateTable whose before
- * model holds one, remain allowed. A closed profile reads no external
- * target: its by-name refusal of the models is unchanged. SetComment procedures are already
- * refused by name as comments, and function, sequence and trigger procedures by
- * `procedureDiagnostics`.
+ * The diagnostics of procedures and drop guards that target an external table or namespace.
+ * Diff procedures never do (ADR 0024), but lowering accepts caller-supplied ones, which would
+ * emit SQL naming an external object or silently plan nothing. Each endpoint resolves in the
+ * model its phase operates on (before endpoints and drop guards in `before`, after endpoints in
+ * `after`), where a managed object, exact or case-matching, wins over an external one (ADR 0065
+ * Decision 10.4).
  */
 const externalProcedureDiagnostics = (
   rules: LoweringRules,
@@ -777,10 +748,7 @@ export const lowerMigrationOf = (
   Effect.gen(function* () {
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
-    // MYF-03 G1 review: caller-supplied procedures and drop guards never target an external
-    // table or namespace. The refusal runs before any
-    // other diagnostic or phase construction, so no external SQL is emitted and no requested
-    // external operation returns an empty plan.
+    // External targets are refused before any other diagnostic or phase construction.
     const externalProcedures = externalProcedureDiagnostics(rules, migration, before, after);
     if (externalProcedures.length) {
       return yield* fail(externalProcedures);
@@ -997,7 +965,7 @@ export const lowerMigrationOf = (
       return yield* fail(early);
     }
     // Lowering refuses exactly what materialization refuses. Core's default baseline
-    // `{ tables: [] }` is the empty database (ADR 0010 Decision 6). MYF-03 G1: under an open
+    // `{ tables: [] }` is the empty database (ADR 0010 Decision 6). Under an open
     // profile these calls also validate the externals strictly, through `fromDatabaseSchema`'s
     // shared gateway. Their returned statements — `DECLARE EXTERNAL` included — are validation
     // only and are never appended: DECLARE EXTERNAL stays outside the migration statement

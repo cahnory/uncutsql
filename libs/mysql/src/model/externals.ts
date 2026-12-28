@@ -24,12 +24,9 @@ import type { Report } from "./tables.ts";
  * outside the managed scope, carrying only what the declaration states. It reuses the column
  * model's type and nullability terms, but none of the managed table's machinery (`tableModel`,
  * `tableIndexes`, `normalForm`): no indexes, no options, no charset inheritance, no derived names.
- * Writing a model back to declarations belongs to the canonical slice.
  *
- * Reference resolution (MYF-03 S2b) reads this model only: a foreign key or a view FROM clause
- * resolves against a declaration the walk has already reached, and a foreign key's parent match
- * uses the Option A `properties.columns` keys exactly — ordered column keys and arity, nothing
- * derived. The declaration registry itself stays write-only for managed statements.
+ * A foreign key's parent match uses the `properties.columns` keys exactly: ordered keys and
+ * arity, nothing derived.
  */
 
 /**
@@ -202,7 +199,7 @@ export const checkExternalReference = (
 };
 
 /**
- * The reached external declarations a reference resolves against (MYF-03 S2b), indexed by exact
+ * The reached external declarations a reference resolves against, indexed by exact
  * table key and by a case-folded key of database and name. Both keep the first declaration of a
  * key, as a managed relation keeps its first CREATE TABLE.
  */
@@ -212,7 +209,7 @@ export interface VisibleExternals {
 }
 
 /**
- * A declaration event of the document, dated by its statement position (MYF-03 S2b): an authored
+ * A declaration event of the document, dated by its statement position: an authored
  * external table declaration or a managed relation declaration (CREATE TABLE, CREATE VIEW, RENAME
  * TABLE destination). Forward-reference decisions use only the events later than the reference,
  * so an earlier declaration that a DROP or RENAME removed cannot suppress a forward external.
@@ -224,7 +221,7 @@ export interface DeclarationEvent {
 }
 
 /**
- * What a reference resolves against beyond the managed tables (MYF-03 S2b): the reached external
+ * What a reference resolves against beyond the managed tables: the reached external
  * declarations; the case-folded database-and-name keys of the live managed relations and views,
  * which take precedence over any external lookup so the base managed diagnostic is preserved; and
  * the document's dated declaration events, with the referencing statement's position, for
@@ -233,7 +230,7 @@ export interface DeclarationEvent {
 export interface ReferenceContext {
   /**
    * The exact-keyed visible seeds whose database may alias a live managed namespace, mapped to
-   * that namespace's spelling (review turn 21 blocker 2). An exact reference to such a seed is
+   * that namespace's spelling. An exact reference to such a seed is
    * ambiguous — it may name the managed database's object — and is refused with the dedicated
    * diagnostic before any validation attribution or use recording. Absent when no seed is
    * ambiguous; the ambiguity clears when the namespace is dropped.
@@ -245,7 +242,7 @@ export interface ReferenceContext {
   readonly position: number;
   /**
    * Records a foreign key's use of the external table it resolved against, with the referenced
-   * columns (MYF-03 S4, ADR 0038 Decision 1). Absent when no callback was given.
+   * columns (ADR 0038 Decision 1). Absent when no callback was given.
    */
   readonly recordUse?: (table: DatabaseTable, columns: readonly string[]) => void;
 }
@@ -288,12 +285,9 @@ export const modelExternals = (
 };
 
 /**
- * The fail-closed declaration-registry key of an identity (decision 2026-12-25 item 11): the
- * database spelling exact, as the managed `relationCaseKey` keeps it, and the name compared by
- * the fail-closed part key. For ASCII names it is byte-identical to `relationCaseKey`, so every
- * ASCII declaration registry behaves exactly as before; a non-ASCII name keys exactly instead of
- * through the unproven JavaScript fold, so two spellings that may alias no longer collide as a
- * proven case pair — the caller refuses them with the dedicated diagnostic instead.
+ * The declaration-registry key of an identity: the database exact and the name by
+ * `referencePartKey`. It equals `relationCaseKey` for ASCII names, and never folds a non-ASCII
+ * one.
  */
 export const externalDeclarationKey = (identity: TableIdentity): string =>
   JSON.stringify([identity.schema ?? null, referencePartKey(identity.name)]);
@@ -302,26 +296,16 @@ export const externalDeclarationKey = (identity: TableIdentity): string =>
 const hasNonAsciiPart = (identity: TableIdentity): boolean =>
   (identity.schema !== undefined && !isAsciiName(identity.schema)) || !isAsciiName(identity.name);
 
-/** The direction of a possible non-ASCII alias (fail-closed non-ASCII, decision 2026-12-25 item 11). */
+/** The side of a possible non-ASCII alias that carries the non-ASCII spelling. */
 export type NonAsciiAliasCandidate =
   | { readonly candidate: TableIdentity; readonly kind: "declaration" }
   | { readonly kind: "target" };
 
 /**
- * Whether an unresolved qualified reference may alias a non-ASCII declaration, and in which
- * direction (fail-closed non-ASCII, decision 2026-12-25 item 11, review turn 20 blocker 2). The
- * candidacy compares BOTH identity parts with `compareNameParts` — it never labels a target
- * blindly and never requires an exact schema spelling (review turn 21 blocker 1):
- * - a declaration is a candidate whenever NEITHER part is proven distinct and AT LEAST ONE part
- *   is unproven — the full-identity possible-alias rule; exact pairs resolved and proven ASCII
- *   variants were reported before this check runs, so a candidate here is an unproven pair;
- * - the verdict names the side that carries the non-ASCII spelling: `target` when the reference
- *   itself does, `declaration` with the candidate otherwise, so every message stays truthful.
- *
- * A reference whose name or database is proven distinct from every declaration's
- * (`compareNameParts`) is genuinely missing and keeps its ordinary absence. Purely managed documents involve no externals and keep their
- * managed behavior untouched, and managed declarations never trigger this — only external ones
- * do.
+ * Whether an unresolved qualified reference may alias an external declaration: neither part is
+ * proven distinct and at least one is unproven (`compareNameParts`). Exact and ASCII case
+ * variant matches must already be handled. The result names the side that carries the non-ASCII
+ * spelling.
  */
 export const nonAsciiAliasCandidate = (
   externals: VisibleExternals,
@@ -365,9 +349,8 @@ export const nonAsciiAliasCandidate = (
 };
 
 /**
- * The truthful reason tail of the dedicated diagnostic, naming the side that carries the
- * non-ASCII spelling (fail-closed non-ASCII, decision 2026-12-25 item 11). Appended to a clause
- * that names the reference, as in `refers to table ext.οσ ${reason}`.
+ * The reason that ends the `UnprovenCaseAlias` message, after a clause naming the reference, as
+ * in `refers to table ext.οσ ${reason}`.
  */
 export const nonAsciiAliasReason = (
   alias: NonAsciiAliasCandidate,
@@ -393,7 +376,7 @@ export const caseVariantExternal = (
     : externals.byCaseKey.get(externalReferencePartKey(identity));
 
 /**
- * The forward-reference decision for a target at `position` (MYF-03 S2b): the earliest later
+ * The forward-reference decision for a target at `position`: the earliest later
  * external declaration whose database and name case-match the target, with whether any later
  * external declaration matches its exact key. `undefined` when no later external declaration
  * case-matches, or when a later managed declaration case-matches — a managed declaration, reached
@@ -437,7 +420,7 @@ const primaryKeyFirst = (constraints: readonly Constraint[]): readonly Constrain
   );
 
 /**
- * The external tables in canonical order (MYF-03 S3): by table key, each with its primary key
+ * The external tables in canonical order: by table key, each with its primary key
  * first and its `UNIQUE` constraints in model order; columns keep their model order. This is the
  * only ordering the writer and the round-trip comparator canonicalize.
  */

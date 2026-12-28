@@ -18,9 +18,8 @@ import type { MysqlSyntax } from "./syntax.ts";
 import { notSupportedYet, refuseUnread } from "./unsupported.ts";
 
 /**
- * `TRUNCATE [TABLE] name` — a data statement of the restricted internal MYF-05 slice. It is not
- * part of the public `Statement` union: the public grammar keeps rejecting TRUNCATE, and only the
- * internal replay of `data-replay.ts` reads this codec.
+ * `TRUNCATE [TABLE] name`, read only by the internal replay of `data-replay.ts`. It is not part
+ * of the public `Statement` union, and the public grammar rejects TRUNCATE.
  */
 export interface Truncate {
   readonly _tag: "Truncate";
@@ -28,9 +27,8 @@ export interface Truncate {
 }
 
 /**
- * `DELETE FROM name` — the unfiltered single-table delete of the same restricted internal slice,
- * with the same relation to the public grammar: the public grammar keeps rejecting DELETE, and
- * only the internal replay reads this codec.
+ * `DELETE FROM name`, the unfiltered single-table delete, read only by the internal replay; the
+ * public grammar rejects DELETE.
  */
 export interface Delete {
   readonly _tag: "Delete";
@@ -38,7 +36,7 @@ export interface Delete {
 }
 
 /**
- * One VALUES cell of the restricted internal INSERT: the NULL keyword or a canonical integer kept
+ * One VALUES cell of the internal INSERT: the NULL keyword or a canonical integer kept
  * as its exact text (magnitude `0|[1-9][0-9]*` with at most one direct unary minus on a nonzero
  * magnitude), so the AST is JSON-restorable and the resolution proof can re-check it exactly.
  */
@@ -47,8 +45,8 @@ export type InsertValue =
   | { readonly _tag: "Integer"; readonly text: string };
 
 /**
- * `INSERT INTO name [(column, …)] VALUES (value, …)` — the single-row, full-coverage literal
- * insert of the same restricted internal MYF-05 slice. The optional `columns` preserves the
+ * `INSERT INTO name [(column, …)] VALUES (value, …)`, the single-row literal insert of the
+ * internal replay. The optional `columns` preserves the
  * presence or absence of the written column list and, when present, its written order; `values`
  * is the single row in written order. Only the internal replay reads this codec.
  */
@@ -116,8 +114,8 @@ export const truncateRule = ({ names, syntax }: DataStatementRules): Codec<Trunc
 };
 
 /**
- * Builds `DELETE FROM [db.]name`, written canonically as `DELETE FROM [db.]name` — the only delete
- * form of the slice: unfiltered, single-table, without alias. The verb not matching fails
+ * Builds `DELETE FROM [db.]name`, written canonically as `DELETE FROM [db.]name`, the only delete
+ * form read: unfiltered, single-table, without alias. The verb not matching fails
  * uncommitted and reads nothing; once DELETE matches, a missing FROM or name, a modifier, an
  * alias or several tables, and every trailing form — WHERE, ORDER BY, LIMIT, USING, PARTITION
  * included — are committed refusals that never fall back to the public grammar, so a filtered
@@ -245,7 +243,7 @@ export const insertRule = ({ names, syntax }: DataStatementRules): Codec<Insert>
             [syntax.keyword("LOW_PRIORITY"), "INSERT LOW_PRIORITY"],
           ]);
           if ((yield* take(state, syntax.keyword("INTO"))) === undefined) {
-            // INTO is required in this slice; the optional-INTO spelling is a committed refusal.
+            // INTO is required; the spelling without it is a committed refusal.
             const at = (yield* syntax.trivia.decode(state.cursor)).next;
             return yield* Effect.fail(notSupportedYet(at, "INSERT without INTO"));
           }
@@ -267,7 +265,7 @@ export const insertRule = ({ names, syntax }: DataStatementRules): Codec<Insert>
             const at = (yield* syntax.trivia.decode(state.cursor)).next;
             return yield* Effect.fail(notSupportedYet(at, "INSERT without VALUES"));
           }
-          // The MySQL 8.0.19 ROW() row constructor is a later slice, refused committedly.
+          // The MySQL 8.0.19 ROW() row constructor is not supported yet: a committed refusal.
           yield* refuseUnread(syntax, state, [[syntax.keyword("ROW"), "INSERT with ROW"]]);
           yield* need(state, syntax.openParen);
           if (yield* peek(state, syntax.closeParen)) {
@@ -280,7 +278,7 @@ export const insertRule = ({ names, syntax }: DataStatementRules): Codec<Insert>
           }
           yield* need(state, syntax.closeParen);
           if (yield* peek(state, syntax.comma)) {
-            // Several rows are a later slice; a matched INSERT never falls back on them.
+            // Several rows are not supported yet; a matched INSERT never falls back on them.
             const at = (yield* syntax.trivia.decode(state.cursor)).next;
             return yield* Effect.fail(notSupportedYet(at, "INSERT with several rows"));
           }

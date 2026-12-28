@@ -25,16 +25,9 @@ import { resolveDelete, resolveInsert, resolveTruncate } from "./model/data-reso
 import type { DataStatementFacts } from "./model/data-resolution.ts";
 
 /**
- * Internal (MYF-05 restricted slice), not re-exported by the package index: the direct-source
- * composition root of the internal data replay. It builds the default lexical codecs exactly as
- * `assembleMysqlGrammar` does, attempts the internal TRUNCATE, DELETE and INSERT codecs in that
- * order and delegates every other statement from the original cursor to the unchanged public
- * grammar, so a document without data statements parses exactly as the public grammar parses it.
- * The walk of `database.ts` resolves each data statement through the walk's own target check;
- * flows and uses are buffered and returned only when the whole replay succeeds, so a later
- * failure discards all of them. This is partial data-flows-only output, not the ADR 0048 public
- * one-flow-per-statement contract; a later public integration must move the factory into
- * `assembleMysqlGrammar`, not done here.
+ * Internal: the parser of the data replay. It tries the TRUNCATE, DELETE and INSERT codecs, then
+ * the public grammar from the same cursor. Its output is data flows only, not the ADR 0048 public
+ * contract of one flow per statement.
  */
 
 const tokens = mysqlTokens(copyTrivia(mysqlTrivia));
@@ -101,15 +94,8 @@ export interface MysqlDataReplay {
 }
 
 /**
- * Replays one combined statement array through the internal data replay. Each data statement is
- * resolved by the walk's own resolution (`model/data-resolution.ts`). The buffered flows and uses are
- * returned only when the whole walk succeeds and every canonical print encodes, so any failure —
- * a later DDL statement included — discards all of them atomically. No flow or use is emitted for
- * a failed replay. Exported module-internally so a hand-built statement array is driven through
- * the same handler dispatch the source replay uses; not re-exported
- * by the package index. The options are narrowed to the external seed, and `replayDataSchema`
- * copies a fresh externals-only object before the walk, so a full `ReplayOptions` variable —
- * structurally assignable to the narrowed type — cannot make a public callback fire at runtime.
+ * Replays one statement array, resolving each data statement (`model/data-resolution.ts`). Flows
+ * and uses are returned only when the whole walk succeeds and every canonical print encodes.
  */
 export const replayDataStatements = (
   statements: readonly (Statement | DataStatement)[],

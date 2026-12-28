@@ -114,16 +114,9 @@ const relationCaseKey = (identity: TableIdentity): string =>
   JSON.stringify([identity.schema ?? null, caseKey(identity.name)]);
 
 /**
- * The declared identity that may alias `identity` under the full-identity rule (review turn 21
- * blocker 1, shared by the walk's declaration scans and canonical's pre-omission scan, review
- * turn 22 item 2): BOTH parts are compared with `compareNameParts` — never an exact schema
- * spelling only — and the pair is a possible alias whenever neither part is proven distinct and
- * at least one part is unproven. An unqualified identity (the connection database) is proven
- * distinct from any qualified one. Exact duplicates are not flagged here (no part is unproven) —
- * they are the registries' own checks — and proven ASCII case variants are found by the key
- * registries and reported as case collisions, so this scan finds only the unproven pairs those
- * keys intentionally miss: a declaration never asserts an unproven case relationship and never
- * stays silent about a possible alias.
+ * The declared identity that may alias `identity`: neither part is proven distinct and at least
+ * one is unproven (`compareNameParts`). Exact duplicates and ASCII case variants are left to the
+ * key registries. An unqualified identity is distinct from any qualified one.
  */
 const unprovenDeclaration = (
   identity: TableIdentity,
@@ -168,8 +161,7 @@ export interface MysqlModel {
 }
 
 /**
- * The per-call options of `toDatabaseSchema` (MYF-03 S4; ADR 0036 amendment A2, ADR 0038
- * Decision 1), the same shape as core's `Dialect.toDatabaseSchema` options. They are honoured
+ * The per-call options of `toDatabaseSchema` (ADR 0036 amendment A2, ADR 0038 Decision 1), the same shape as core's `Dialect.toDatabaseSchema` options. They are honoured
  * only by a profile with external tables (`supportsExternalTables`): a closed profile ignores
  * them, as it refuses authored declarations.
  */
@@ -185,7 +177,7 @@ export interface ReplayOptions {
   readonly externals?: DatabaseExternals;
   /**
    * Called once per data statement, in order, with what it reads, writes and overwrites. Not yet
-   * invoked: the MySQL grammar has no data statements (MYF-05).
+   * invoked: the MySQL grammar has no data statements.
    */
   readonly onDataStatement?: (use: DataStatementUse) => void;
   /**
@@ -197,10 +189,8 @@ export interface ReplayOptions {
 }
 
 /**
- * Internal (MYF-05 restricted slice): the data handler of one replay, called for a data statement
- * (Truncate, Delete or Insert), with the walk context the resolution reads. It is not part of the public model: `MysqlModel.toDatabaseSchema`
- * and `ReplayOptions` are unchanged, and without a handler a hand-built data statement fails
- * closed in the walk.
+ * Internal: called for each Truncate, Delete or Insert of a data replay, with the walk context the
+ * resolution reads. Without a handler the walk refuses a data statement.
  */
 export type MysqlDataHandler = (
   statement: DataStatement,
@@ -232,33 +222,16 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
  * must name a database that an earlier `CREATE DATABASE` declares and no later `DROP DATABASE`
  * removed, and `IF NOT EXISTS` on an existing object adds nothing. `ALTER DATABASE` changes the
  * defaults that later tables inherit. The column actions of `ALTER TABLE` (`model/alterations.ts`),
- * `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` apply whole or
- * not at all; a rename carries into foreign keys, and view bodies, checked at `CREATE VIEW`, are
- * kept as written. A `DECLARE EXTERNAL TABLE` registers an external table under `externals`, in
- * written order and with duplicates kept, in a registry no managed statement reads or mutates: an
- * unqualified declaration is refused because the connection database is always managed, and a
- * qualified one is refused when its database is managed — declared by an earlier `CREATE
- * DATABASE`, or still declared when the document ends. A case variant of a declared database is
- * reported as a case mismatch, as managed relations report it, and a declaration in an undeclared
- * database needs no `CREATE DATABASE`. Case variants of relation names collide across the managed
- * and external registries in either declaration order. Names that differ only by case, and
- * references whose spelling differs from the declaration only by case, are reported, since their
- * meaning depends on `lower_case_table_names`. It fails with a `SchemaDiffError` listing every
- * diagnostic, each with the `statement` (and, in a combined document, the `document`) it comes
- * from.
+ * `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` apply whole or not at all; a rename carries into
+ * foreign keys, and view bodies, checked at `CREATE VIEW`, are kept as written.
  *
- * `options.externals` seeds the replay with external tables declared elsewhere (MYF-03 S4; ADR
- * 0036 amendment A2): they count as declared before the first statement, one is hidden while its
- * database is managed and visible again once it is dropped, an unqualified one is never visible
- * without a diagnostic, and an authored declaration replaces the seed of its key from its
- * statement. Each seed is proven by the complete S3 declaration read-back validation before it is
- * deduplicated or read — datatype bounds, canonicalization and the identifier rules hold of a
- * seed exactly as of an authored declaration — and one the proof refuses is no seed, skipped
- * atomically without a diagnostic. Visible seeds come first in the result's `externals.tables`, then the authored
- * declarations. `options.onExternalUse` is told, on success only, what references resolved
- * against external tables, each use at its reference statement (ADR 0038 Decision 1); the result
- * and the diagnostics do not depend on it. Both are honoured only by a profile with external
- * tables.
+ * `DECLARE EXTERNAL TABLE` registers an external table, which no managed statement changes; it
+ * must be qualified by a database the document does not manage. Names and references that differ
+ * only by case are reported, since their meaning depends on `lower_case_table_names`. It fails
+ * with a `SchemaDiffError` listing every diagnostic with its `statement` (and `document`).
+ *
+ * `options` is described on `ReplayOptions`. A seed that the declaration read-back refuses is
+ * skipped without a diagnostic.
  */
 const toSchema = (
   rules: ModelRules,
@@ -347,46 +320,30 @@ const walkSchema = (
       readonly table: DatabaseTable;
     }[] = [];
     /**
-     * The case registry of the external tables, separate from `relationCase` but checked against
-     * it at every declaration and rename destination, so a managed relation and an external table
-     * that differ only by case collide in either declaration order. It is keyed by the fail-closed
-     * declaration key — the database spelling exact, the name by the proven part key — so only
-     * proven ASCII case variants share a key; a non-ASCII pair no fold can compare is refused by
-     * the `unprovenDeclaration` scan instead (review turn 20, blocker 1). Every distinct spelling
-     * is recorded whatever the collision outcome, and no managed statement ever removes an entry,
-     * so managed removal cannot erase external case membership.
+     * The case registry of the external tables, keyed by `externalDeclarationKey` and checked
+     * with `relationCase` at every declaration and rename destination, so case variants collide
+     * in either order. Every spelling is recorded, and managed statements remove none.
      */
     const externalCase = new Map<string, Set<string>>();
     // The exact tableKeys of the external declarations already made: an exact duplicate adds only
     // its DuplicateExternal, not another case collision.
     const externalKeys = new Set<string>();
     /**
-     * The external tables a reference can resolve to (MYF-03 S2b): the qualified declarations the
-     * walk has already reached, indexed by exact table key and by case-folded database and name,
-     * the first declaration winning in both. A registry separate from the managed relations and
-     * views: reading a visible external table is a read, never a mutation, and an unqualified
-     * declaration is refused and never visible, so an unqualified reference stays in the
-     * connection database.
+     * The external tables a reference can resolve to: the qualified declarations already reached,
+     * by exact and case-folded key, the first winning.
      */
     const visibleExternals = {
       byCaseKey: new Map<string, DatabaseTable>(),
       byKey: new Map<string, DatabaseTable>(),
     };
-    // The proven per-call seed tables (MYF-03 S4; ADR 0036 amendment A2) arrive ingested from
-    // `proveSeedTables`: external tables declared elsewhere, counting as declared before the
-    // first statement, each already proven by the complete S3 read-back validation. Only a
-    // profile with external tables reads them; a closed profile ignores the option, as it
-    // refuses authored declarations.
+    // The seed tables (ADR 0036 amendment A2), proven by `proveSeedTables`. Only a profile with
+    // external tables reads them.
     /** The keys whose seed an authored declaration has replaced, from that statement on. */
     const seedShadowed = new Set<string>();
     /**
-     * The seeds visible now: qualified, their database not managed by a live `CREATE DATABASE`
-     * under the fail-closed name relation — an exact or proven-ASCII case-variant spelling hides
-     * the seed in either direction while the database is managed, and the seed is visible again
-     * once it is dropped — and not replaced by an authored declaration. A non-ASCII pair no fold
-     * can compare does NOT hide the seed: hiding it would silently suppress the references that
-     * the dedicated alias diagnostic must refuse (review turn 20, blocker 1). Seeds never cause
-     * a diagnostic by existing.
+     * The seeds visible now: qualified, not replaced by an authored declaration, and their
+     * database not currently managed under an exact or ASCII case-variant spelling. An unproven
+     * non-ASCII pair does not hide a seed, so references to it get the alias diagnostic.
      */
     const visibleSeeds = (): readonly DatabaseTable[] =>
       seedTables.filter((table) => {
@@ -404,14 +361,9 @@ const walkSchema = (
     const unprovenNamespace = (schema: string): string | undefined =>
       [...namespaces.keys()].find((name) => compareNameParts(name, schema) === "unproven");
     /**
-     * The live managed namespace a VISIBLE seed's database may alias, if one exists (review turn
-     * 21 blocker 2). An unproven seed-schema/managed-namespace pair deliberately leaves the seed
-     * visible, so an otherwise exact reference to that seed is AMBIGUOUS — it may name the
-     * managed database's object — and every reference path refuses it with the dedicated
-     * diagnostic before any validation attribution or use recording. The seed is not hidden
-     * (hiding would recreate a suppressible absence), and the ambiguity clears when the
-     * namespace is dropped. Authored declarations are scope-checked at their own statement, so
-     * only seeds carry this ambiguity.
+     * The managed namespace a visible seed's database may alias, if any. A reference to such a
+     * seed is ambiguous and refused until the namespace is dropped. Only seeds can be: authored
+     * declarations are scope-checked at their statement.
      */
     const ambiguousSeedNamespace = (table: DatabaseTable): string | undefined => {
       const schema = table.identity.schema;
@@ -434,10 +386,8 @@ const walkSchema = (
       return map;
     };
     /**
-     * The externals a reference resolves against (MYF-03 S4): the reached authored declarations
-     * and the currently visible seeds, the authored winning on a shared key or case key — an
-     * authored declaration replaces the seed of its key from its statement, the seed being
-     * visible until then.
+     * The externals a reference resolves against: the reached declarations and the visible seeds,
+     * the authored winning on a shared key or case key.
      */
     const resolutionExternals = (): VisibleExternals => {
       const seeds = visibleSeeds();
@@ -457,8 +407,7 @@ const walkSchema = (
     };
     /**
      * The uses of external tables the walk reached, recorded at their reference statements and
-     * reported on success only, in source order and deduplicated (MYF-03 S4; ADR 0038 Decision
-     * 1). A failing replay never reports.
+     * reported on success only, in source order and deduplicated (ADR 0038 Decision 1).
      */
     const uses: { readonly at: number; readonly use: ExternalUse }[] = [];
     /**
@@ -513,7 +462,7 @@ const walkSchema = (
       }
     };
     /**
-     * The document's dated declaration events (MYF-03 S2b): every qualified authored external
+     * The document's dated declaration events: every qualified authored external
      * declaration and every managed relation declaration — CREATE TABLE, CREATE VIEW and RENAME
      * TABLE destinations, as `schemaDependencies` declares them — with its statement position.
      * Forward-reference decisions use only the events later than the reference, so an earlier
@@ -557,8 +506,8 @@ const walkSchema = (
     // recomputed at each statement: references within a statement see the state before it, and a
     // live managed relation or view matching a target on an exact or proven-ASCII key takes
     // precedence over any external lookup. A non-ASCII alias does not take precedence — the
-    // dedicated alias check below refuses it instead of the suppressible base path (review turn
-    // 20, blocker 4). Purely managed diagnostics keep the managed `relationCase` registry.
+    // dedicated alias check below refuses it instead of the suppressible base path. Purely
+    // managed diagnostics keep the managed `relationCase` registry.
     let managedCaseKeys: ReadonlySet<string> = new Set();
     // The database spellings already reported as case-mismatched by an external declaration:
     // as with managed relations, the mismatch is reported once per written name.
@@ -794,10 +743,8 @@ const walkSchema = (
           const resolution = resolutionExternals();
           const external = resolution.byKey.get(key);
           if (external !== undefined) {
-            // Review turn 21 blocker 2: an exact match against a seed whose database may alias a
-            // live managed namespace is ambiguous — refused before any validation attribution or
-            // use recording, as in every reference path. The seed stays visible and the
-            // ambiguity clears when the namespace is dropped.
+            // A seed whose database may alias a managed namespace is ambiguous: refused before
+            // any validation or use recording.
             const ambiguous = ambiguousSeedNamespace(external);
             if (ambiguous !== undefined) {
               local(
@@ -810,7 +757,7 @@ const walkSchema = (
               report(identity, code, `A foreign key of ${label}: ${message}`, column, missing),
             );
             // The use is recorded at the reference statement, whether or not the reference
-            // itself is clean: a failing replay never reports (MYF-03 S4).
+            // itself is clean: a failing replay never reports.
             recordUse(
               position,
               external,
@@ -843,14 +790,8 @@ const walkSchema = (
             }
             continue;
           }
-          // Fail-closed non-ASCII (decision 2026-12-25 item 11): a qualified reference that
-          // resolves to no declaration exactly and may alias a non-ASCII spelling is refused
-          // with a dedicated diagnostic — never an ordinary absence, which the script-diagnostics
-          // adapter could suppress as a missing external — instead of falling through to the
-          // managed path. The managed-precedence guard above uses the same fail-closed part key,
-          // so a managed relation keeps precedence only on an exact or proven-ASCII match, and
-          // purely managed documents involve no externals, so managed behavior is untouched. The
-          // message names the side that carries the non-ASCII spelling.
+          // A reference that may alias a non-ASCII declaration gets its own diagnostic, never an
+          // ordinary absence, which script diagnostics could suppress as a missing external.
           const alias = nonAsciiAliasCandidate(resolution, declarationEvents, target);
           if (alias !== undefined) {
             local(
@@ -910,7 +851,7 @@ const walkSchema = (
         // collision, not a case one, and is left to the registries' own checks. The managed
         // registry keeps its own fold for purely managed diagnostics; the external registry is
         // read by the fail-closed declaration key, so only proven ASCII case variants collide
-        // through it (review turn 20, blocker 1).
+        // through it.
         const caseKeyOf = relationCaseKey(identity);
         const declarationKey = externalDeclarationKey(identity);
         const managed = relationCase.get(caseKeyOf);
@@ -929,7 +870,7 @@ const walkSchema = (
         if (other === undefined) {
           // An external declaration whose spelling no Unicode fold can compare with this table is
           // refused with the dedicated diagnostic, never asserted as a case collision and never
-          // left silent (review turn 20, blocker 1).
+          // left silent.
           const alias = unprovenDeclaration(
             identity,
             externalDeclarations.map((item) => item.table.identity),
@@ -995,7 +936,7 @@ const walkSchema = (
         // The scope diagnostic applies to the exact spelling only; a proven ASCII case variant is
         // reported once per written name, as the managed qualifier reports it. A non-ASCII pair
         // no Unicode fold can compare is refused with the dedicated diagnostic instead of
-        // asserting an unproven case relationship (review turn 20, blocker 1). The managed
+        // asserting an unproven case relationship. The managed
         // qualifier keeps its own fold for purely managed references.
         const written = statement.database;
         const declared = [...namespaces.keys()].find(
@@ -1029,7 +970,7 @@ const walkSchema = (
       // duplicate of an earlier external declaration adds only its DuplicateExternal, which
       // `validateDatabase` reports, not another case collision. The external registry keys by the
       // fail-closed declaration key, so only proven ASCII case variants collide through it; a
-      // pair no Unicode fold can compare is refused by the scan below (review turn 20, blocker 1).
+      // pair no Unicode fold can compare is refused by the scan below.
       const id = tableKey(identity);
       const exactDuplicate = externalKeys.has(id);
       externalKeys.add(id);
@@ -1081,7 +1022,7 @@ const walkSchema = (
       // CREATE TABLE.
       if (identity.schema !== undefined) {
         const key = tableKey(identity);
-        // An authored declaration replaces the seed of its key from this statement (MYF-03 S4).
+        // An authored declaration replaces the seed of its key from this statement.
         seedShadowed.add(key);
         if (!visibleExternals.byKey.has(key)) {
           visibleExternals.byKey.set(key, table);
@@ -1157,9 +1098,8 @@ const walkSchema = (
           const resolution = resolutionExternals();
           const read = resolution.byKey.get(key);
           if (read !== undefined) {
-            // Review turn 21 blocker 2: as in the foreign-key path, an exact match against a
-            // seed whose database may alias a live managed namespace is ambiguous and refused
-            // before the use is recorded.
+            // As in the foreign-key path, an ambiguous seed is refused before the use is
+            // recorded.
             const ambiguous = ambiguousSeedNamespace(read);
             if (ambiguous !== undefined) {
               local(
@@ -1168,7 +1108,7 @@ const walkSchema = (
               );
               continue;
             }
-            // A view use names the table only (MYF-03 S4).
+            // A view use names the table only.
             recordUse(position, read, [], false);
             continue;
           }
@@ -1189,13 +1129,9 @@ const walkSchema = (
             caseMismatch(forward.event.identity);
             continue;
           }
-          // Fail-closed non-ASCII (decision 2026-12-25 item 11): as in the foreign-key path, an
-          // unresolved reference that may alias a non-ASCII spelling is refused with the dedicated
-          // diagnostic, never an ordinary absence the script-diagnostics adapter could suppress.
-          // It runs only when no later declaration case-matches at all: an exact forward
-          // declaration keeps the established base path below (source order), which reports it as
-          // undeclared. Managed case-matches never reach this block (the guard above), and purely
-          // managed documents involve no externals.
+          // As in the foreign-key path, a possible non-ASCII alias gets its own diagnostic. Only
+          // without a later case-matching declaration: an exact forward one is reported below as
+          // undeclared.
           if (forward === undefined) {
             const alias = nonAsciiAliasCandidate(resolution, declarationEvents, target);
             if (alias !== undefined) {
@@ -1235,7 +1171,7 @@ const walkSchema = (
       // As in `createTable`, the external case registry is read too, in either declaration
       // order: the managed registry keeps its own fold key, the external registry is read by the
       // fail-closed declaration key, and the shared full-identity scan refuses a pair no Unicode
-      // fold can compare before the view is registered (review turn 22, item 1).
+      // fold can compare before the view is registered.
       const caseKeyOf = relationCaseKey(identity);
       const declarationKey = externalDeclarationKey(identity);
       const managed = relationCase.get(caseKeyOf);
@@ -1505,8 +1441,7 @@ const walkSchema = (
       // A table may change the case of its own name; an external table holding the case-key is
       // always a distinct identity, which that exception must not hide. The registry is only
       // read: a rename never mutates an external declaration. The external registry is read by
-      // the fail-closed declaration key, so only proven ASCII case variants collide through it
-      // (review turn 20, blocker 1).
+      // the fail-closed declaration key, so only proven ASCII case variants collide through it.
       const other =
         managed !== undefined && keyTo !== relationCaseKey(from)
           ? managed
@@ -1519,7 +1454,7 @@ const walkSchema = (
       }
       // A rename destination whose spelling no Unicode fold can compare with an external
       // declaration is refused with the dedicated diagnostic, never asserted as a case collision
-      // and never left silent (review turn 20, blocker 1).
+      // and never left silent.
       const alias = unprovenDeclaration(
         to,
         externalDeclarations.map((item) => item.table.identity),
@@ -1683,10 +1618,9 @@ const walkSchema = (
       tables: [...relations.values()],
       ...(views.size ? { views: [...views.values()] } : {}),
     };
-    // The result's externals (MYF-03 S4): the seeds visible at the end, in seed order, then the
-    // authored declarations in document order — deterministic visible-seed then authored order.
-    // The authored declarations alone are validated below, as before; a seed never causes a
-    // diagnostic by existing.
+    // The result's externals: the seeds visible at the end, in seed order, then the authored
+    // declarations in document order. Only the authored ones are validated below; a seed never
+    // causes a diagnostic by existing.
     const authoredTables = externalDeclarations.map(({ table }) => table);
     const externalTables = [...visibleSeeds(), ...authoredTables];
     const result: DatabaseSchema = {
@@ -1720,7 +1654,7 @@ const walkSchema = (
       // fail-closed name relation, and a proven ASCII case variant is reported as a case mismatch
       // at the declaration, once per written name, unless the walk already reported it; a
       // non-ASCII pair no Unicode fold can compare is refused with the dedicated diagnostic
-      // instead of asserting an unproven case relationship (review turn 20, blocker 1). An exact
+      // instead of asserting an unproven case relationship. An exact
       // spelling is left to the core check below.
       const finalNames = (managed.namespaces ?? []).flatMap((namespace) =>
         namespace.identity.catalog === undefined ? [namespace.identity.name] : [],
@@ -1822,8 +1756,8 @@ const walkSchema = (
     return diagnostics.length
       ? Effect.fail(new SchemaDiffError({ diagnostics }))
       : Effect.sync(() => {
-          // The uses are told only once the whole replay and its validation succeeded (MYF-03
-          // S4; ADR 0038 Decision 1), and change neither the result nor the diagnostics.
+          // The uses are told only once the whole replay and its validation succeeded (ADR 0038
+          // Decision 1), and change neither the result nor the diagnostics.
           reportUses();
           return result;
         });
@@ -1863,9 +1797,8 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       // ADR 0020: an absent view options map and `{}` are the same value.
       .map(({ options, ...view }) => [tableKey(view.identity), view] as const)
       .toSorted(([a], [b]) => compareCodePoints(a, b)) as unknown as SchemaValue;
-  // MYF-03 S3: externals are written in key order, the primary key first, so their comparator
-  // canonicalizes exactly that ordering and nothing else — no changed column, key order or
-  // arity, constraint, identity or option is hidden.
+  // Externals are written in key order, the primary key first, so their comparator
+  // canonicalizes that ordering and nothing else.
   return (
     schemaValueEqual(
       (model.namespaces ?? []) as unknown as SchemaValue,
@@ -1880,25 +1813,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
 const schemaDocument = document(familyGrammar.schema, trivia);
 
 /**
- * The case-aware scope diagnostics of a model's external tables against its managed namespaces
- * (MYF-03 S3 review turns 9-10, turn 20 blocker 1): an external table whose database no namespace
- * declares exactly, but one declares with a different spelling, is a `CaseMismatch` when the pair
- * is a proven ASCII case variant — the diagnostic the S2a walk reports at the written declaration,
- * once per written database spelling, in written order — and the dedicated `UnprovenCaseAlias`
- * when a non-ASCII pair no Unicode fold can compare, instead of asserting an unproven case
- * relationship.
- *
- * Only the external/namespace interaction is read. Catalogued namespaces take no part (an external
- * identity never carries a catalog), the first matching spelling wins as in the walk, and
- * duplicate or case-colliding managed namespaces are neither reported nor refused here — they
- * remain the managed checks' concern, so canonical's managed leniency is unchanged. An external
- * database no namespace declares at all remains allowed, and exact matches are the shared
- * gateway's `ExternalInManagedNamespace`, not this check's.
- *
- * Canonical runs this check before omitting a model's externals, which once dropped such tables
- * silently. fromSchema does not: its full encode/reparse walk already reports the same
- * diagnostics with all managed diagnostics, in its own channel and precedence, so the shared
- * gateway must not return these diagnostics early (review turn 10).
+ * The diagnostics of external tables whose database a namespace declares under a different
+ * spelling: `CaseMismatch` for an ASCII case variant, `UnprovenCaseAlias` for an unproven
+ * non-ASCII pair, once per written spelling. Canonical needs it because it omits externals;
+ * `fromSchema`'s reparse walk reports the same diagnostics itself. Exact matches and managed
+ * namespace collisions are left to other checks.
  */
 const externalNamespaceCaseDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
   const exact = new Set<string>();
@@ -1919,9 +1838,8 @@ const externalNamespaceCaseDiagnostics = (model: DatabaseSchema): readonly DiffD
     if (schema === undefined || exact.has(schema) || reported.has(schema)) {
       continue;
     }
-    // The fail-closed name relation (review turn 20, blocker 1): a proven ASCII case variant is
-    // a CaseMismatch, as the walk reports it; a non-ASCII pair no Unicode fold can compare is
-    // refused with the dedicated diagnostic instead of asserting an unproven case relationship.
+    // An ASCII case variant is a CaseMismatch, as the walk reports it; an unproven non-ASCII
+    // pair gets the dedicated diagnostic.
     const declared = names.find((name) => compareNameParts(name, schema) !== "distinct");
     if (declared === undefined) {
       continue;
@@ -1940,13 +1858,7 @@ const externalNamespaceCaseDiagnostics = (model: DatabaseSchema): readonly DiffD
   return diagnostics;
 };
 
-/**
- * The case-aware external/namespace scope check as an Effect (MYF-03 S3 review turns 9-10): the
- * `CaseMismatch` diagnostics of `externalNamespaceCaseDiagnostics`, failed as a `SchemaDiffError`.
- * Canonical runs this before omitting a model's externals; fromSchema does not — its full
- * encode/reparse walk reports the same diagnostics with all managed diagnostics, in its own
- * channel and precedence.
- */
+/** `externalNamespaceCaseDiagnostics` as an Effect failing with a `SchemaDiffError`. */
 export const checkExternalNamespaceCases = (
   model: DatabaseSchema,
 ): Effect.Effect<void, SchemaDiffError> =>
@@ -1957,18 +1869,9 @@ export const checkExternalNamespaceCases = (
   );
 
 /**
- * The external-reference diagnostics of a whole model (review turn 20, blocker 6): every managed
- * foreign key and view read resolved against the model's external tables with the SAME relation
- * the replay walk uses — an exact key resolves; a proven ASCII case variant is a `CaseMismatch`;
- * a pair no Unicode fold can compare is the dedicated `UnprovenCaseAlias`. Managed precedence is
- * the walk's guard: a reference that matches a managed relation or view exactly or on the
- * fail-closed part key stays on the managed path and is not read here, so canonical's
- * intentionally reduced purely managed checks are untouched. A reference that touches no external
- * at all produces no diagnostic — canonical's managed leniency is not tightened.
- *
- * Canonical runs this gate before omitting a model's externals, which once kept an aliased
- * reference silently; fromSchema does not — its full encode/reparse walk already reports these
- * diagnostics with all managed ones, in its own channel and precedence.
+ * The `CaseMismatch` and `UnprovenCaseAlias` diagnostics of every managed foreign key and view
+ * read against the model's external tables, by the replay walk's relation and managed
+ * precedence. Canonical needs it because it omits externals.
  */
 const externalReferenceCaseDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
   const { events, externals } = modelExternals(model);
@@ -2060,13 +1963,7 @@ const externalReferenceCaseDiagnostics = (model: DatabaseSchema): readonly DiffD
   return diagnostics;
 };
 
-/**
- * The whole-model external-reference gate as an Effect (review turn 20, blocker 6): the
- * diagnostics of `externalReferenceCaseDiagnostics`, failed as a `SchemaDiffError`. Canonical
- * runs this before omitting a model's externals; fromSchema does not — its full encode/reparse
- * walk reports the same diagnostics with all managed diagnostics, in its own channel and
- * precedence.
- */
+/** `externalReferenceCaseDiagnostics` as an Effect failing with a `SchemaDiffError`. */
 export const checkExternalReferenceCases = (
   model: DatabaseSchema,
 ): Effect.Effect<void, SchemaDiffError> =>
@@ -2077,20 +1974,9 @@ export const checkExternalReferenceCases = (
   );
 
 /**
- * The declaration-alias diagnostics of a model's external tables against its managed tables and
- * views (review turn 22, item 2): EVERY external identity is compared with every managed table
- * and view identity by the shared full-identity rule (`unprovenDeclaration`) — a possible alias
- * (neither part proven distinct, at least one unproven) is refused with the dedicated diagnostic
- * instead of being silently omitted. Exact duplicates and proven ASCII pairs are not flagged
- * here — they are the registries' own checks — so canonical's managed leniency and its
- * pure-ASCII behavior are unchanged.
- *
- * Canonical runs this scan before omitting a model's externals: the shared gateway proves the
- * declarations in an external-only model, which cannot see the managed relations, and the
- * whole-model reference gate checks references, not declaration identities — so a hand-restored
- * managed/external declaration alias once dropped the external silently. fromSchema does not run
- * it — its full encode/reparse walk reports the same pairs at the declarations, in its own
- * channel and precedence.
+ * The diagnostics of external tables that may alias a managed table or view
+ * (`unprovenDeclaration`). Canonical needs it because it omits externals, and
+ * `externalDeclarations` validates them without the managed relations.
  */
 const externalDeclarationAliasDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
   const managed = [...model.tables, ...(model.views ?? [])].map(({ identity }) => identity);
@@ -2109,12 +1995,7 @@ const externalDeclarationAliasDiagnostics = (model: DatabaseSchema): readonly Di
   return diagnostics;
 };
 
-/**
- * The declaration-alias scan as an Effect (review turn 22, item 2): the diagnostics of
- * `externalDeclarationAliasDiagnostics`, failed as a `SchemaDiffError`. Canonical runs this
- * before omitting a model's externals; fromSchema does not — its full encode/reparse walk
- * reports the same pairs at the declarations, in its own channel and precedence.
- */
+/** `externalDeclarationAliasDiagnostics` as an Effect failing with a `SchemaDiffError`. */
 export const checkExternalDeclarationAliases = (
   model: DatabaseSchema,
 ): Effect.Effect<void, SchemaDiffError> =>
@@ -2125,25 +2006,10 @@ export const checkExternalDeclarationAliases = (
   );
 
 /**
- * The shared external-validation gateway (MYF-03 S3 review): everything that must hold of a
- * model's externals before anything writes or omits them, in one place for `fromSchema` and the
- * canonical model alike.
- *
- * - the unsupported external objects — enums, comments, extensions, functions — refused by name,
- *   with the standing messages, over an external-only model so the collectors read nothing else;
- * - the declarations themselves, strictly validated and in canonical order (`externalStatements`);
- * - core's diagnostics over an external-only validation model — namespaces retained for the
- *   managed-scope check, managed tables and views excluded so canonical managed normalization is
- *   not tightened — with managed-namespace diagnostics left to the caller's whole-model check;
- * - the proof: the declarations encoded, reparsed, walked (`toSchema`, so the MySQL walk
- *   diagnostics fire) and compared against the input through the shared comparator, so no value
- *   is dropped or normalized silently.
- *
- * A closed profile stops after the writer: its caller refuses the declarations by name, so the
- * diagnostics and the proof — which a closed profile would refuse anyway — do not run. The
- * case-aware external/namespace scope check is deliberately not here: fromSchema's full walk
- * reports those diagnostics with all managed ones, and canonical runs the limited check itself
- * before omission (review turn 10).
+ * Validates a model's externals before `fromSchema` or the canonical model writes or omits them,
+ * and returns their declarations: unsupported external objects are refused by name, then core's
+ * diagnostics run over the externals alone and the declarations must read back unchanged. A
+ * closed profile skips that validation, since its caller refuses the declarations.
  */
 export const externalDeclarations = (
   rules: ModelRules,
@@ -2240,7 +2106,7 @@ export const externalDeclarations = (
 
 /**
  * Writes a model back as MySQL statements, including a JSON-restored one: `CREATE DATABASE` for
- * every namespace, then the external table declarations in canonical order (MYF-03 S3), then
+ * every namespace, then the external table declarations in canonical order, then
  * every table, each with both `CHARACTER SET` and `COLLATE` wherever the model has them, then
  * every view in dependency order. Values the subset cannot write (catalogs, unknown options,
  * non-canonical or unsupported charsets, constraint kinds, key parts, undeclared databases, view
@@ -2514,10 +2380,7 @@ const fromSchema = (
           .join("; "),
       );
     }
-    // MYF-03 S3: the shared external-validation gateway — unsupported objects refused by name,
-    // the declarations strictly validated and proven by encode, reparse, walk and comparison.
-    // A closed profile refuses the declarations by name here, as its model refuses their
-    // declarations; an open profile writes them.
+    // A closed profile refuses the declarations by name; an open profile writes them.
     const declarations = yield* externalDeclarations(rules, model);
     if (declarations.length && !rules.supportsExternalTables) {
       return yield* refuse(
@@ -2550,7 +2413,7 @@ const fromSchema = (
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
     // The external declarations follow the databases and precede the managed tables and views,
-    // so a reparse resolves the references to them in source order (MYF-03 S2b). Their databases
+    // so a reparse resolves the references to them in source order. Their databases
     // need not be declared, and no managed check reads them.
     const statements: readonly Statement[] = [...databases, ...declarations, ...tables, ...views];
     // Encoding and reparsing validate the asserted ASTs; the model of the result must be the
@@ -2589,14 +2452,9 @@ export const normalizeSchema: MysqlModel["normalizeSchema"] = mysql.normalizeSch
 export const fromDatabaseSchema: MysqlModel["fromDatabaseSchema"] = mysql.fromDatabaseSchema;
 
 /**
- * Internal (MYF-05 restricted slice), not re-exported by the package index: the schema walk with
- * a data handler, for the internal data replay (`data-replay.ts`). MySQL's own profile, so the
- * model the replay proves is exactly the public one; the public `toDatabaseSchema` is unchanged
- * and passes no handler. The walk receives a FRESH options object holding only the external seed:
- * a full `ReplayOptions` variable is structurally assignable to the narrowed parameter type, so
- * forwarding the original object would let its `onDataStatement`/`onExternalUse` callbacks ride
- * along and fire in the walk at runtime. The copy is the runtime isolation — no public callback
- * can be invoked through this entry, whatever object the caller passed.
+ * Internal: the schema walk with a data handler, under MySQL's profile, for `data-replay.ts`.
+ * The options are copied to the external seed alone, so no `ReplayOptions` callback the caller's
+ * object carries can fire.
  */
 export const replayDataSchema = (
   statements: readonly (Statement | DataStatement)[],

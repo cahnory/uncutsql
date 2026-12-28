@@ -21,8 +21,8 @@ const schemaDocument = document(schema, trivia);
  * The MySQL dialect record of ADR 0010 Decision 6 and ADR 0011 Decision 5. Combined documents keep
  * source order, which `CREATE DATABASE` relies on. It has no `emptyDatabaseSchema` (core's empty
  * baseline holds no namespace, like an empty MySQL model). `resolveSemanticSchema` is the ADR 0011
- * resolver, required as in the PostgreSQL record. `editStatements` and `carryStatements` are the
- * MYF-04 slice of ADR 0065 Decision 2.3 (ADR 0037 Decision 3, ADR 0050 Decision 1).
+ * resolver, required as in the PostgreSQL record. `editStatements` and `carryStatements` follow
+ * ADR 0065 Decision 2.3 (ADR 0037 Decision 3, ADR 0050 Decision 1).
  */
 export const dialect: Dialect<
   readonly Statement[],
@@ -45,7 +45,7 @@ export const dialect: Dialect<
   resolveSemanticSchema,
   schemaDependencies,
   supportsDropGuards: true,
-  // MYF-03 activation: the dialect reports the external tables its migrations rely on, so the
+  // The dialect reports the external tables its migrations rely on, so the
   // CLI derives each migration's reliance, verify seeds the replay from the schema declarations,
   // and rebase replays external references (ADR 0036 amendment A2, ADR 0038 Decision 1).
   supportsExternals: true,

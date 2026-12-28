@@ -39,21 +39,12 @@ export type OmittedActionForm = "NO ACTION" | "RESTRICT";
 export type IncompatibleTypes = (left: unknown, right: unknown) => boolean;
 
 /**
- * MySQL's foreign-key type alignment, proven natively on the pinned MySQL 8.4 (the
- * `externalTypeCases` of tests/native/externals.ts; user decision 2026-12-24: the static generate
- * rule follows the proven server behavior for managed and external targets alike — the server
- * sees no difference between them):
- * - different numeric names are refused (errno 3780): INT/BIGINT, INT/DECIMAL;
- * - the same integer name compares signedness only (INT vs INT UNSIGNED is refused, errno 3780);
- *   display-width precision or scale a JSON-restored model may carry is ignored — native accepts
- *   INT(5)→INT(10). The grammar refuses INT(n) and UNSIGNED on DECIMAL altogether, so those two
- *   proofs are native-only and the rule is covered through direct model shapes in the pure tests;
- * - the same DECIMAL name ignores precision, scale and unsigned — native accepts DECIMAL
- *   precision and scale differences and DECIMAL signed↔UNSIGNED in both directions;
- * - strings keep the historic rule: length is ignored (native accepts VARCHAR length-only
- *   differences) and a declared charset or collation is compared only when both sides carry a
- *   pair (differences are refused, errno 3780); types whose charset inherits a default are not
- *   compared. Unproven types (FLOAT and the others) are not expanded.
+ * MySQL's foreign-key type compatibility, for managed and external targets alike, as the server
+ * behaves (errno 3780; `externalTypeCases` of tests/native/externals.ts; ADR 0065 Decision 10.4):
+ * - different numeric names are refused;
+ * - the same integer name compares signedness only, not display width;
+ * - DECIMAL ignores precision, scale and unsigned;
+ * - strings ignore length, and compare charset and collation only when both sides declare a pair.
  */
 const mysqlIncompatibleTypes: IncompatibleTypes = (left, right) => {
   if (!isRecord(left) || !isRecord(right)) {

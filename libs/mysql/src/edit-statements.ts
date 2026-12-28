@@ -1,7 +1,7 @@
 // `Dialect.editStatements` for MySQL (ADR 0037 Decision 3): the edited statements are located by
 // the document's source map and rewritten through the statement codec. `carryStatements` (ADR
-// 0050 Decision 1) delimits them the same way. MySQL generates no temporary table in this slice,
-// so `intoTargetOf` stays undefined.
+// 0050 Decision 1) delimits them the same way. MySQL generates no temporary table, so
+// `intoTargetOf` stays undefined.
 import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
