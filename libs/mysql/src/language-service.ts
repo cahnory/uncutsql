@@ -1,9 +1,8 @@
-// The bounded MYF-02 MySQL language-service slice (ADR 0036 Decision 6): `analyze` — parse and
-// replay diagnostics, Outline symbols, declarations, the foreign-key and view FROM references,
-// the proven occurrences (ADR 0018 Decision 2) and the minimal whitelisted ALTER actions
-// (AddColumn, AddPrimaryKey, AddIndex, AddForeignKey) — and the direct `complete` of ADR 0025,
-// built on the core LanguageService frames and the script lifetimes and diagnostics adapters.
-// Managed table and
+// The MySQL language service (ADR 0036 Decision 6): `analyze` — parse and replay diagnostics,
+// Outline symbols, declarations, the foreign-key and view FROM references, the proven occurrences
+// (ADR 0018 Decision 2) and the minimal whitelisted ALTER actions (AddColumn, AddPrimaryKey,
+// AddIndex, AddForeignKey) — and the direct `complete` of ADR 0025, built on the core
+// LanguageService frames and the script lifetimes and diagnostics adapters. Managed table and
 // column declarations layer `kind`, `scope`, conditional-backtick `text`, a self-describing
 // family `nameKey` (`preserve` for relations, `foldAscii` for columns)
 // and — only when a named database can qualify it — `qualifiedText`, beside `key`, `selection`
@@ -19,12 +18,11 @@
 // typed statement with a placeholder name and re-walking it in probe mode, which ignores the
 // failure of the statement being completed without hiding any other. No name reading, unresolved
 // names or occurrence sites beyond the proven lists above. FAIL CLOSED for unsupported graph
-// shapes: any ALTER action outside the minimal whitelist closes the whole graph, a DECLARE
-// EXTERNAL TABLE binds nothing, and seeded context externals are refused outright. Exported at
-// the package root and the ./language-service subpath with exactly `analyze` and `complete`;
-// `name` is deliberately absent, so exporting the service activates no rename (PD-10). The
-// internal parse-spy/count seam of the PD-27 performance slice lives in the package-unexported
-// completion-parse-spy.ts, which the pure tests import by relative source path.
+// shapes: any ALTER action outside the minimal whitelist closes the whole graph, and a DECLARE
+// EXTERNAL TABLE binds nothing. Context externals seed every combined replay: a seeded table is
+// another document's relation. Exported at the package root and the ./language-service subpath
+// with exactly `analyze` and `complete`; `name` is deliberately absent, so exporting the service
+// activates no rename.
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
@@ -50,8 +48,6 @@ import type { ForeignKeyElement } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { identifier } from "./codecs/lexical.ts";
 import type { Statement } from "./codecs/schema.ts";
-import { completionParseSpy } from "./completion-parse-spy.ts";
-import { toDatabaseSchema } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { schema } from "./grammar.ts";
 import { foldAsciiNameKey, isValidName, preserveNameKey } from "./language-service-name.ts";
@@ -60,7 +56,7 @@ import { skipMysqlTrivia } from "./lexer/trivia.ts";
 import { relationIdentity } from "./model/identity.ts";
 import { foldKey } from "./model/names.ts";
 import { queryRelations } from "./model/views.ts";
-import { declaredRelationNames, scriptDiagnostics } from "./script-diagnostics.ts";
+import { declaredRelationNames, scriptDiagnostics, seededReplay } from "./script-diagnostics.ts";
 import { databaseScope, lifetimes, relationKey } from "./script-lifetimes.ts";
 import type { Key, Relation, RelationName, WrittenName } from "./script-lifetimes.ts";
 import { trivia } from "./tokens.ts";
@@ -70,10 +66,7 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 /** Built once at module load from the default grammar, as the dialect's own document parser. */
 const parser = document(schema, trivia);
 
-const parse = (source: string) => {
-  completionParseSpy.current?.({ hit: false, text: source });
-  return Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
-};
+const parse = (source: string) => Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
 
 const parsedOf = (source: string) => {
   const parsed = parse(source);
@@ -301,12 +294,14 @@ interface Walked {
  * symbols are retained), and a name a DECLARE EXTERNAL TABLE declares never binds a reference.
  * `probe` is an offset in the statement being completed, which applies even though its placeholder
  * denotes nothing; the completion sites are collected at the proven direct positions only.
+ * `externals` seeds the replay of a `source` that holds the context documents too.
  */
 const walk = (
   source: string,
   parsed: ReturnType<typeof parse>,
   combined: CombinedReplay | undefined,
   probe?: number,
+  externals?: SchemaContext["externals"],
 ): Walked => {
   const declared: Declared[] = [];
   const diagnostics: SchemaDiagnostic[] = [];
@@ -328,7 +323,7 @@ const walk = (
   }
   const statements = parsed.success.value;
   const sourceMap = parsed.success.sourceMap;
-  const { failed: localFailed, shown } = scriptDiagnostics(statements);
+  const { failed: localFailed, shown } = scriptDiagnostics(statements, externals);
   // Mode selection, matching the diagnostics mode: when a combined replay ran, its
   // current-document failure set ALONE gates mutations — a statement the combined replay applies
   // converts even when the local replay refuses it, and one it refuses converts nothing even when
@@ -473,7 +468,7 @@ const walk = (
    * document declares the name — exactly (`externalKeys`, `declaredExact`: a DECLARE EXTERNAL
    * TABLE, or a name dropped, renamed away or declared later) or only as an ASCII case variant
    * (`declaredFolded`) — because it is a local name, never another document's relation to guess
-   * at; seeded externals are refused before the walk. When a combined replay ran and applied the
+   * at. When a combined replay ran and applied the
    * statement, exactly one context document must declare the target, proven unique: any document's
    * collision or case diagnostic naming it (`combined.ambiguousRelations`,
    * `combined.ambiguousDatabases`) refuses the placeholder, because a collision in a preceding
@@ -1271,12 +1266,12 @@ const boundaries = (source: string, end: number) => {
 };
 
 /**
- * The invocation-local parse frame of one `complete` call (PD-27 slice A). A fresh map per
+ * The invocation-local parse frame of one `complete` call. A fresh map per
  * invocation, keyed by the exact input text, caches the parse result — Success AND Failure — so
  * an identical text parses once however many probes request it. Nothing else is cached: no
  * Walked, analysis, declaration or lifetime closure, and no entry survives the invocation — no
  * module, service, document or version cache. `analyze` keeps the module-level `parse`, which
- * never reads this map, and every early return and probe order is unchanged.
+ * never reads this map.
  */
 const completionRun = () => {
   const cache = new Map<string, ReturnType<typeof parse>>();
@@ -1284,7 +1279,6 @@ const completionRun = () => {
     parse: (text: string): ReturnType<typeof parse> => {
       const cached = cache.get(text);
       if (cached !== undefined) {
-        completionParseSpy.current?.({ hit: true, text });
         return cached;
       }
       const parsed = parse(text);
@@ -1490,6 +1484,7 @@ const inDocument = (
   tail: string,
   preceding: ReturnType<typeof precedingOf> | undefined,
   run: ReturnType<typeof completionRun>,
+  externals: SchemaContext["externals"],
 ): DocumentProbe | undefined => {
   const repaired = head + placeholder + tail + (tail.endsWith(";") ? "" : ";");
   const rest = statementEnd(source, offset);
@@ -1505,6 +1500,7 @@ const inDocument = (
       script ? (Result.succeed(script.parsed) as ReturnType<typeof parse>) : run.parse(text),
       undefined,
       base + boundary + head.length,
+      externals,
     );
     if (walked.parseFailure !== undefined) {
       continue;
@@ -1575,7 +1571,10 @@ const insertedGraphClosed = (
   return parsed._tag === "Success" && statementsGraphClosed(parsed.success.value);
 };
 
-/** Completes the statement with a placeholder name and reads the site the walk reports for it. */
+/**
+ * Completes the statement with a placeholder name and reads the site the walk reports for it.
+ * `context.externals` seed the replay of the walk over the context documents and the current one.
+ */
 const complete = (
   source: string,
   offset: number,
@@ -1584,12 +1583,7 @@ const complete = (
   if (!Number.isInteger(offset) || offset < 0 || offset > source.length) {
     return undefined;
   }
-  // Seeded externals are refused in this slice, as in `analyze`: no partial external completion.
-  // Semantically empty externals (absent, {}, all-empty collections) are omitted per core.
-  if (!externalsAreEmpty(context?.externals)) {
-    return undefined;
-  }
-  // PD-27 slice A: one fresh invocation-local parse frame per call, threaded through every probe
+  // One fresh invocation-local parse frame per call, threaded through every probe
   // below; it caches parse results only, never walks or analyses.
   const run = completionRun();
   // A graph-closed original document refuses completion outright, before any probe repair can
@@ -1645,7 +1639,16 @@ const complete = (
       if (!preceding && !hasScopeChangingStatement(source)) {
         return { ...alone, span: { end: offset, start } };
       }
-      const probed = inDocument(source, offset, boundary, head, tail, preceding, run);
+      const probed = inDocument(
+        source,
+        offset,
+        boundary,
+        head,
+        tail,
+        preceding,
+        run,
+        context?.externals,
+      );
       // A graph-closed full-document probe refuses the completion outright: the repaired statement
       // alone must never revive a site that the document's graph boundary closes. An ordinary
       // parse or no-site outcome still falls back to the statement alone.
@@ -1664,52 +1667,6 @@ const refusal = (source: string, message: string): SchemaDiagnostic => ({
   message,
   start: 0,
 });
-
-/** The known external collections of core's `DatabaseExternals`. */
-const externalCollections: readonly string[] = ["enums", "extensions", "functions", "tables"];
-
-/**
- * Whether `externals` seeds nothing. Core reads absent and empty as the same value ("Absent and
- * `[]` are the same value" for each collection, "Absent and `{}` are the same value" for
- * externals), so an absent value, `{}`, and all-empty known collections are omitted, not a
- * refusal. FAIL CLOSED: only a plain record (Object.prototype or null prototype) whose every own
- * key — `Reflect.ownKeys`, so non-enumerable strings and symbols count — is a known, enumerable
- * data property holding a genuine empty array (no own properties beyond the standard `length`)
- * counts as empty. Anything else — a nonempty collection, an unknown or symbol key, an accessor,
- * a non-enumerable property, a non-plain object such as a Map, Date, Set or RegExp, an array
- * carrying extra own properties, a malformed value — seeds externals or is an unsupported shape,
- * and is refused rather than silently ignored.
- */
-const externalsAreEmpty = (externals: unknown): boolean => {
-  if (externals === undefined) {
-    return true;
-  }
-  if (typeof externals !== "object" || externals === null) {
-    return false;
-  }
-  const prototype: unknown = Object.getPrototypeOf(externals);
-  if (prototype !== Object.prototype && prototype !== null) {
-    return false;
-  }
-  for (const key of Reflect.ownKeys(externals)) {
-    if (typeof key !== "string" || !externalCollections.includes(key)) {
-      return false;
-    }
-    const descriptor = Object.getOwnPropertyDescriptor(externals, key)!;
-    if (!descriptor.enumerable || !("value" in descriptor)) {
-      return false;
-    }
-    const value: unknown = descriptor.value;
-    if (
-      !Array.isArray(value) ||
-      value.length > 0 ||
-      !Reflect.ownKeys(value).every((own) => own === "length")
-    ) {
-      return false;
-    }
-  }
-  return true;
-};
 
 /**
  * The outcome of the combined replay over the context documents and the current one, or
@@ -1822,8 +1779,8 @@ const ambiguityNames = (
 };
 
 /**
- * The combined replay's outcome when a context is present. Duplicate replay with
- * `followingDiagnostics` is accepted in this first slice; core is unchanged.
+ * The outcome of the replay of the context documents and `current`, seeded with the context's
+ * externals.
  */
 const combinedContextFailed = (
   context: SchemaContext | undefined,
@@ -1841,7 +1798,9 @@ const combinedContextFailed = (
   const ambiguousDatabases = new Set<string>();
   let unmappedAmbiguity = false;
   const all = [...parts.map((part) => part!.value), current];
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(combineDocuments(all))));
+  const result = Effect.runSync(
+    Effect.result(seededReplay(combineDocuments(all), context.externals)),
+  );
   if (result._tag === "Success" || !(result.failure instanceof SchemaDiffError)) {
     return { ambiguousDatabases, ambiguousRelations, failed, unmappedAmbiguity };
   }
@@ -1874,27 +1833,13 @@ const combinedContextFailed = (
 };
 
 /**
- * The bounded MYF-02 MySQL language service: `analyze` and the direct `complete`. Synchronous and
- * total: neither throws. Seeded context externals are refused — with an explicit diagnostic in
- * `analyze`, by no completion in `complete` — never ignored.
+ * The MySQL language service: `analyze` and the direct `complete`. Synchronous and total: neither
+ * throws.
  */
 export const languageService: LanguageService<readonly Statement[]> = {
   analyze: (source, context) => {
     let ast: readonly Statement[] | undefined;
     try {
-      if (!externalsAreEmpty(context?.externals)) {
-        // FAIL CLOSED: seeded externals are unsupported in this slice; no partial external graph.
-        // Semantically empty externals (absent, {}, all-empty collections) are omitted per core
-        // and analyze normally.
-        return {
-          declarations: [],
-          diagnostics: [
-            refusal(source, "Seeded externals (context.externals) are not supported in this slice"),
-          ],
-          references: [],
-          symbols: [],
-        };
-      }
       const parsed = parse(source);
       let combined: CombinedReplay | undefined;
       if (parsed._tag === "Success") {
@@ -1906,7 +1851,7 @@ export const languageService: LanguageService<readonly Statement[]> = {
       const following =
         context &&
         followingDiagnostics(source, context.documents, parsedOf, combineDocuments, (statements) =>
-          Effect.runSync(Effect.result(toDatabaseSchema(statements))),
+          Effect.runSync(Effect.result(seededReplay(statements, context.externals))),
         );
       return {
         ...analysis,

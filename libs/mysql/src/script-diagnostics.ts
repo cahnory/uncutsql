@@ -3,7 +3,12 @@
 // runs the dialect's replay; this adapter decides which diagnostics are external to the document,
 // which statements failed, and the result shape (ADR 0065 Decision 2.2).
 import { scriptDiagnosticsFrame, tableKey } from "@uncutsql/core";
-import type { DiffDiagnostic, ScriptDiagnosticsAdapter, TableIdentity } from "@uncutsql/core";
+import type {
+  DiffDiagnostic,
+  SchemaContext,
+  ScriptDiagnosticsAdapter,
+  TableIdentity,
+} from "@uncutsql/core";
 
 import type { Query } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
@@ -335,6 +340,15 @@ const adapter: ScriptDiagnosticsAdapter<Statement, ScriptDiagnostics> = {
   },
 };
 
+/** The replay of `statements`, seeded with a context's `externals` when it has them. */
+export const seededReplay = (
+  statements: readonly Statement[],
+  externals: SchemaContext["externals"],
+) => toDatabaseSchema(statements, "after", externals && { externals });
+
 /** The script diagnostics of one MySQL document, replayed through `toDatabaseSchema`. */
-export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagnostics =>
-  scriptDiagnosticsFrame(statements, (all) => toDatabaseSchema(all), adapter);
+export const scriptDiagnostics = (
+  statements: readonly Statement[],
+  externals?: SchemaContext["externals"],
+): ScriptDiagnostics =>
+  scriptDiagnosticsFrame(statements, (all) => seededReplay(all, externals), adapter);

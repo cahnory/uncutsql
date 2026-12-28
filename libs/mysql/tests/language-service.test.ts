@@ -5,7 +5,7 @@
 // and encoded bytes unchanged, Outline symbols, managed declaration metadata (kind, scope, text,
 // nameKey, qualifiedText) with base-only views and ended lifetimes that keep their nameKey but
 // lose kind and subject, foreign-key and view FROM references, surviving managed subjects, and
-// the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE and seeded-externals guards. This file
+// the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE and context externals. This file
 // characterizes `analyze`; the direct `complete` is characterized in
 // language-service-completion.test.ts. The service is exported at the package root and the
 // ./language-service subpath with exactly `analyze` and `complete` (PD-10 Slice A); `name` and
@@ -19,8 +19,9 @@ import { Effect } from "effect";
 import { document } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
 import { definitions, referenceAt } from "@uncutsql/core";
-import type { DatabaseTable, SchemaContext, SourceSpan } from "@uncutsql/core";
+import type { SchemaContext, SourceSpan } from "@uncutsql/core";
 
+import { toDatabaseSchema } from "../src/database.ts";
 import { schema } from "../src/grammar.ts";
 import * as packageRoot from "../src/index.ts";
 import { dialect } from "../src/index.ts";
@@ -40,12 +41,6 @@ const nth = (source: string, token: string, n = 1) => {
 };
 
 const text = (source: string, span: SourceSpan) => source.slice(span.start, span.end);
-
-/** A context whose `externals` is an arbitrary value, to probe the fail-closed refusal. */
-const contextWith = (externals: unknown): SchemaContext => ({
-  documents: [],
-  externals: externals as SchemaContext["externals"],
-});
 
 /** Every source node of a successfully parsed document, depth first. */
 const nodesOf = (source: string): readonly SourceNode[] => {
@@ -889,88 +884,50 @@ test("a refused duplicate CREATE declares nothing and its columns do not resolve
   );
 });
 
-test("semantically empty context externals are omitted; nonempty or malformed ones are refused", () => {
-  const source = "CREATE TABLE t (a INT);";
-  const normal = analyze(source);
-  // Core reads absent and empty as the same value: absent, {} and all-empty known collections
-  // are omitted, not a refusal, and analyze normally.
-  for (const externals of [
-    undefined,
-    {},
-    { tables: [] },
-    { enums: [], extensions: [], functions: [], tables: [] },
-  ]) {
-    assert.deepEqual(
-      analyze(source, { documents: [], externals }),
-      normal,
-      JSON.stringify(externals),
-    );
-  }
-  // A complete current DatabaseTable shape seeds a nonempty external and is refused, as are
-  // malformed and unsupported shapes.
-  const table = {
-    columns: [{ constraints: [], dataType: { name: "int" }, key: "id", name: "id" }],
-    constraints: [],
-    identity: { name: "ext", schema: "db" },
-    name: "ext",
-    options: {},
-  } satisfies DatabaseTable;
-  for (const externals of [{ tables: [table] }, { tables: "malformed" }, { unknown: [] }, []]) {
-    const analysis = analyze(source, contextWith(externals));
-    assert.equal(analysis.diagnostics.length, 1, JSON.stringify(externals));
-    assert.match(analysis.diagnostics[0]!.message, /[Ee]xternals.*not supported/);
-    assert.deepEqual([analysis.diagnostics[0]!.start, analysis.diagnostics[0]!.end], [0, 1]);
-    assert.equal(analysis.ast, undefined);
-    assert.deepEqual(analysis.declarations, []);
-    assert.deepEqual(analysis.references, []);
-    assert.deepEqual(analysis.symbols, []);
-  }
+/** The context of a down script: the chain through its up, and the parent model's externals. */
+const downContext: SchemaContext = {
+  documents: [
+    "CREATE DATABASE app;\nCREATE TABLE app.posts (id INT NOT NULL, author INT NOT NULL, PRIMARY KEY (id), FOREIGN KEY (author) REFERENCES auth.users (id));",
+  ],
+  externals: Effect.runSync(
+    toDatabaseSchema(
+      Effect.runSync(
+        document(schema, trivia).decode(
+          "DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, PRIMARY KEY (id));",
+        ),
+      ),
+    ),
+  ).externals!,
+};
+
+test("context externals seed the replay of a down script", () => {
+  const source =
+    "DROP TABLE app.posts;\nCREATE TABLE app.drafts (id INT NOT NULL, author INT, FOREIGN KEY (author) REFERENCES auth.users (id));";
+  const analysis = analyze(source, downContext);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => text(source, declaration.selection)),
+    ["drafts", "id", "author"],
+  );
+  assert.ok(analysis.references.some((use) => text(source, use) === "auth.users"));
+  // The external table is declared nowhere: its reference has no navigation target.
+  const parent = analysis.references.find((use) => text(source, use) === "auth.users")!;
+  assert.deepEqual(definitions(parent, analysis), []);
+  // Without the externals the foreign key has no parent.
+  assert.notDeepEqual(analyze(source, { documents: downContext.documents }).diagnostics, []);
 });
 
-test("the externals refusal fails closed on non-plain objects, hidden keys and array extras", () => {
-  const source = "CREATE TABLE t (a INT);";
-  // Object.entries sees none of these: non-plain objects and non-enumerable or symbol keys look
-  // empty to it. The refusal must see them all and fail closed.
-  const shapes: [string, unknown][] = [
-    ["Map", new Map()],
-    ["Date", new Date(0)],
-    ["Set", new Set()],
-    ["RegExp", /x/],
-    ["a custom prototype", Object.assign(Object.create({}), { tables: [] })],
-    [
-      "a non-enumerable known property",
-      Object.defineProperty({}, "tables", { enumerable: false, value: [] }),
-    ],
-    [
-      "a non-enumerable unknown property",
-      Object.defineProperty({}, "secret", { enumerable: false, value: 1 }),
-    ],
-    ["a symbol key", { [Symbol("tables")]: [] }],
-    [
-      "an accessor",
-      {
-        get tables() {
-          return [];
-        },
-      },
-    ],
-    ["an array with an extra own property", { tables: Object.assign([], { extra: true }) }],
-    ["an array with an extra symbol", { tables: Object.assign([], { [Symbol("x")]: 1 }) }],
-  ];
-  for (const [label, externals] of shapes) {
-    const analysis = analyze(source, contextWith(externals));
-    assert.equal(analysis.diagnostics.length, 1, label);
-    assert.match(analysis.diagnostics[0]!.message, /[Ee]xternals.*not supported/, label);
-    assert.deepEqual([analysis.diagnostics[0]!.start, analysis.diagnostics[0]!.end], [0, 1], label);
-    assert.equal(analysis.ast, undefined, label);
-    assert.deepEqual(analysis.declarations, [], label);
-    assert.deepEqual(analysis.references, [], label);
-    assert.deepEqual(analysis.symbols, [], label);
+test("a down script reports its own errors and references to undeclared externals", () => {
+  for (const statement of [
+    "DROP TABLE app.missing;",
+    "CREATE TABLE app.drafts (a INT, FOREIGN KEY (a) REFERENCES auth.teams (id));",
+  ]) {
+    const source = `DROP TABLE app.posts;\n${statement}`;
+    assert.deepEqual(
+      analyze(source, downContext).diagnostics.map((diagnostic) => text(source, diagnostic)),
+      [statement],
+    );
   }
-  // A null-prototype plain record whose known collections are genuinely empty is still omitted
-  // and analyzes normally, as {} does.
-  const nullPrototype = Object.assign(Object.create(null), { tables: [] });
-  assert.deepEqual(analyze(source, contextWith(nullPrototype)), analyze(source));
 });
 
 test("replay diagnostics show at their statement; absences another document may declare are suppressed", () => {

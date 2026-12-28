@@ -6,6 +6,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { Effect } from "effect";
+
+import type { LanguageService } from "@uncutsql/core";
+
+import { downContext } from "../src/down-context.ts";
+import { mysqlDialect, mysqlUrl, preamble, project } from "./mysql-externals-helpers.ts";
+
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 const skipped = "Skipped standalone down SQL. Use uncutsql verify to check the migration pair.\n";
 
@@ -93,3 +100,31 @@ for (const name of ["sqlite", "postgresql"] as const) {
     skip("migrations/baseline-000002.down.sql", /a baseline down is not analyzed/);
   });
 }
+
+test("mysql: the context of a down analyzes it against the project's external tables", async (t) => {
+  const f = project(t);
+  const result = f.generate(
+    `${preamble}DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, PRIMARY KEY (id));
+CREATE TABLE app.posts (id INT NOT NULL, author INT NOT NULL, PRIMARY KEY (id), FOREIGN KEY (author) REFERENCES auth.users (id));`,
+    { confirm: true },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const down = f.down(1);
+  const context = await Effect.runPromise(
+    downContext(mysqlDialect, join(f.directory, "000001.down.sql"), down),
+  );
+  assert.ok("documents" in context, "skip" in context ? context.skip : "");
+  const { languageService } = (await import(mysqlUrl)) as { languageService: LanguageService };
+  const analysis = languageService.analyze(down, {
+    documents: context.documents.map((document) => document.sql),
+    ...(context.externals && { externals: context.externals }),
+  });
+  assert.ok(context.externals?.tables?.length);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.ok(analysis.ast);
+  assert.notDeepEqual(
+    languageService.analyze(down, { documents: context.documents.map(({ sql }) => sql) })
+      .diagnostics,
+    [],
+  );
+});

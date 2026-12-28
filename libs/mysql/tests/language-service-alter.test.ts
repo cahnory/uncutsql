@@ -15,7 +15,7 @@ import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
 import { completionCandidates, referenceAt, renameSpans } from "@uncutsql/core";
-import type { DatabaseTable, SchemaCompletion, SchemaReference } from "@uncutsql/core";
+import type { SchemaCompletion, SchemaReference } from "@uncutsql/core";
 
 import { toDatabaseSchema } from "../src/database.ts";
 import { schema } from "../src/grammar.ts";
@@ -425,20 +425,17 @@ test("external, seeded, case and ambiguity targets are refused", () => {
   assert.deepEqual(external.declarations, []);
   assert.deepEqual(external.references, []);
 
-  // Seeded externals are refused outright, before any walk.
-  const seededTable = {
-    columns: [{ constraints: [], dataType: { name: "int" }, key: "id", name: "id" }],
-    constraints: [],
-    identity: { name: "t" },
-    name: "t",
-    options: {},
-  } satisfies DatabaseTable;
-  const seeded = analyze("ALTER TABLE t ADD COLUMN b INT;", {
+  // A seeded external target behaves as one another document declares.
+  const seededSource = "ALTER TABLE db.t ADD COLUMN b INT;";
+  const declaring = "DECLARE EXTERNAL TABLE db.t (id INT NOT NULL, PRIMARY KEY (id));";
+  const seeded = analyze(seededSource, {
     documents: [],
-    externals: { tables: [seededTable] },
+    externals: Effect.runSync(toDatabaseSchema(Effect.runSync(parser.decode(declaring))))
+      .externals!,
   });
+  const declared = analyze(seededSource, { documents: [declaring] });
   assert.equal(seeded.diagnostics.length, 1);
-  assert.match(seeded.diagnostics[0]!.message, /Seeded externals/);
+  assert.deepEqual(seeded, declared);
   assert.equal(seeded.occurrences, undefined);
   assert.deepEqual(seeded.declarations, []);
 
