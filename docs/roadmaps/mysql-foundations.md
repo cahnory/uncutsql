@@ -91,7 +91,7 @@ The queries roadmap starts when this roadmap closes (ADR 0064 Decision 7.2). It 
 
 ### MYF-00 — Review fixes of 2026-12-21 and 2026-12-28
 
-Decided by the user on 2026-12-28: the compatibility layer goes; code with no production caller is removed and lands again with the milestone that first uses it; the SQLite foreign-key change has its own branch. The project rules apply as written: no backward compatibility (no capability markers, no "legacy" paths, names or tests, no compatibility re-exports); errors are values (no `throw` beyond the lint rule's exceptions); one copy of a helper per package; no test seams in shipped code; PostgreSQL and SQLite behavior unchanged.
+User decisions of 2026-12-28: no compatibility layer; code with no production caller lands with its first user; the SQLite foreign-key change has its own branch. Rules: no backward compatibility (capability markers, "legacy" paths, names or tests, compatibility re-exports); errors are values (no `throw` beyond the lint rule's exceptions); one copy of a helper per package; no test seams in shipped code; PostgreSQL and SQLite behavior unchanged.
 
 **Compatibility layer (2026-12-21 items 1 and 4).**
 
