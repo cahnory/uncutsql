@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,14 +8,10 @@ import type { TestContext } from "node:test";
 import { Effect, Result } from "effect";
 
 import { defineConfig, resolveConfig } from "../src/api.ts";
-import {
-  ConfigurationError,
-  discoverInitConfigs,
-  resolveStructuralConfig,
-  validateManagedSchemas,
-} from "../src/config.ts";
+import { discoverInitConfigs } from "../src/config.ts";
 import { configUpdate } from "../src/init-config.ts";
-import { PluginError } from "../src/plugins.ts";
+import { loadConfiguredDialect } from "../src/schema-input.ts";
+import { ConfigurationError, validateManagedSchemas } from "../src/shared-config.ts";
 
 const fixture = (t: TestContext) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-config-"));
@@ -221,7 +216,17 @@ test("JSONC configs allow comments and trailing commas, and init keeps them", as
   assert.match(broken.failure.message, /Configuration: comma expected at line 1, column 26/);
 });
 
-test("resolveConfig is validated by default; resolveStructuralConfig stays structural", async (t) => {
+test("resolveConfig loads no dialect, with or without a managedSchemas list", async (t) => {
+  const { cwd, put } = fixture(t);
+  // No dialect, and a dialect module that does not exist: loading either would fail.
+  for (const dialect of [undefined, "./missing.mjs"]) {
+    put("uncutsql.config.json", JSON.stringify({ dialect, managedSchemas: ["public"] }));
+    const settings = await Effect.runPromise(resolveConfig({}, cwd));
+    assert.deepEqual(settings.config.managedSchemas, ["public"]);
+  }
+});
+
+test("a dialect rule of managedSchemas fails where the dialect is loaded", async (t) => {
   const { cwd, put } = fixture(t);
   // A fake dialect with PostgreSQL's managed-schema rules. Its methods are only checked to be
   // functions while loading; validation reads the record's fields.
@@ -239,8 +244,6 @@ test("resolveConfig is validated by default; resolveStructuralConfig stays struc
   );
   const config = (managedSchemas: unknown) =>
     put("uncutsql.config.json", JSON.stringify({ dialect: "./dialect.mjs", managedSchemas }));
-  // The default resolveConfig validates a defined list against the loaded dialect's rules; the
-  // structural export resolves the same configuration without loading anything.
   for (const [managedSchemas, message] of [
     [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
     [
@@ -253,24 +256,26 @@ test("resolveConfig is validated by default; resolveStructuralConfig stays struc
     ],
   ] as const) {
     config(managedSchemas);
-    const validated = await Effect.runPromise(Effect.result(resolveConfig({}, cwd)));
-    assert.ok(Result.isFailure(validated));
-    assert.equal(validated.failure.message, message);
-    const structural = await Effect.runPromise(resolveStructuralConfig({}, cwd));
-    assert.deepEqual(structural.config.managedSchemas, managedSchemas);
+    const settings = await Effect.runPromise(resolveConfig({}, cwd));
+    const loaded = await Effect.runPromise(Effect.result(loadConfiguredDialect(settings)));
+    assert.ok(Result.isFailure(loaded));
+    assert.ok(loaded.failure instanceof ConfigurationError);
+    assert.equal(loaded.failure.message, message);
   }
-  // Malformed lists and duplicates still fail both resolutions early, at config time.
+});
+
+test("a malformed managedSchemas list fails in resolveConfig", async (t) => {
+  const { cwd, put } = fixture(t);
   for (const [managedSchemas, message] of [
     ["public", "Configuration: managedSchemas must be a list of nonempty schema names"],
     [["public", ""], "Configuration: managedSchemas must be a list of nonempty schema names"],
     [["public", "app", "app"], 'Configuration: managedSchemas lists "app" more than once'],
   ] as const) {
-    config(managedSchemas);
-    for (const resolve of [resolveConfig, resolveStructuralConfig]) {
-      const result = await Effect.runPromise(Effect.result(resolve({}, cwd)));
-      assert.ok(Result.isFailure(result));
-      assert.equal(result.failure.message, message);
-    }
+    put("uncutsql.config.json", JSON.stringify({ managedSchemas }));
+    const result = await Effect.runPromise(Effect.result(resolveConfig({}, cwd)));
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof ConfigurationError);
+    assert.equal(result.failure.message, message);
   }
 });
 
@@ -291,87 +296,4 @@ test("validateManagedSchemas accepts [] structurally and refuses malformed lists
       "Configuration: managedSchemas must be a list of nonempty schema names",
     );
   }
-});
-
-test("resolveConfig loads no dialect without a list, and fails with PluginError for a defined list without one", async (t) => {
-  const { cwd, put } = fixture(t);
-  // Absent list: the configured dialect module does not exist, and resolution still succeeds.
-  put("uncutsql.config.json", JSON.stringify({ dialect: "./missing.mjs" }));
-  const lazy = await Effect.runPromise(resolveConfig({}, cwd));
-  assert.equal(lazy.configured, true);
-  // Defined list, no selected dialect: the loader's PluginError, not a ConfigurationError.
-  put("uncutsql.config.json", JSON.stringify({ managedSchemas: ["public"] }));
-  const refused = await Effect.runPromise(Effect.result(resolveConfig({}, cwd)));
-  assert.ok(Result.isFailure(refused));
-  assert.ok(refused.failure instanceof PluginError);
-  assert.equal(
-    refused.failure.message,
-    "Cannot load dialect: Select a dialect with --dialect or configuration",
-  );
-  // The structural export resolves the same configuration without loading anything.
-  const structural = await Effect.runPromise(resolveStructuralConfig({}, cwd));
-  assert.deepEqual(structural.config.managedSchemas, ["public"]);
-  // Defined list with a missing dialect module: the loader's PluginError names the module.
-  put(
-    "uncutsql.config.json",
-    JSON.stringify({ dialect: "./missing.mjs", managedSchemas: ["public"] }),
-  );
-  const missing = await Effect.runPromise(Effect.result(resolveConfig({}, cwd)));
-  assert.ok(Result.isFailure(missing));
-  assert.ok(missing.failure instanceof PluginError);
-  assert.match(missing.failure.message, /Cannot load dialect/);
-});
-
-test("ConfigurationError and validateManagedSchemas are one binding across shared-config, config, plugins and api, in either import order", async () => {
-  // Forward order in this process (config.ts and api.ts are already statically imported above).
-  const shared = await import("../src/shared-config.ts");
-  const config = await import("../src/config.ts");
-  const plugins = await import("../src/plugins.ts");
-  const api = await import("../src/api.ts");
-  assert.equal(config.ConfigurationError, shared.ConfigurationError);
-  assert.equal(config.validateManagedSchemas, shared.validateManagedSchemas);
-  assert.equal(config.configValidationCapability, 1);
-  assert.equal(api.configValidationCapability, 1);
-  assert.equal(typeof api.resolveStructuralConfig, "function");
-  assert.equal(typeof plugins.loadDialectModule, "function");
-  // instanceof and exact messages through the re-exported binding.
-  const error = new config.ConfigurationError({ message: "Configuration: boom" });
-  assert.ok(error instanceof shared.ConfigurationError);
-  assert.equal(error.message, "Configuration: boom");
-  const result = await Effect.runPromise(
-    Effect.result(shared.validateManagedSchemas(["public", "app", "app"])),
-  );
-  assert.ok(Result.isFailure(result));
-  assert.ok(result.failure instanceof config.ConfigurationError);
-  assert.equal(result.failure.message, 'Configuration: managedSchemas lists "app" more than once');
-  // Reverse order in a fresh process: plugins.ts first, then config.ts, shared-config.ts, api.ts.
-  const href = (name: string) => JSON.stringify(new URL(`../src/${name}`, import.meta.url).href);
-  const probe = spawnSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `const plugins = await import(${href("plugins.ts")});
-       const config = await import(${href("config.ts")});
-       const shared = await import(${href("shared-config.ts")});
-       const api = await import(${href("api.ts")});
-       const { Effect, Result } = await import("effect");
-       if (config.ConfigurationError !== shared.ConfigurationError) throw new Error("ConfigurationError identity");
-       if (config.validateManagedSchemas !== shared.validateManagedSchemas) throw new Error("validateManagedSchemas identity");
-       if (api.configValidationCapability !== 1 || config.configValidationCapability !== 1) throw new Error("capability marker");
-       if (typeof api.resolveStructuralConfig !== "function") throw new Error("structural export");
-       const failure = await Effect.runPromise(
-         Effect.result(plugins.checkManagedSchemas({ name: "fixture", managedSchemaRules: { noun: "Schema", predefined: ["public"] } }, [])),
-       );
-       if (!Result.isFailure(failure)) throw new Error("expected a refusal");
-       if (!(failure.failure instanceof shared.ConfigurationError)) throw new Error("instanceof");
-       if (failure.failure.message !== 'Configuration: managedSchemas cannot be empty: it must include "public"') {
-         throw new Error("message: " + failure.failure.message);
-       }
-       console.log("ok");`,
-    ],
-    { encoding: "utf8" },
-  );
-  assert.equal(probe.status, 0, probe.stderr);
-  assert.equal(probe.stdout.trim(), "ok");
 });

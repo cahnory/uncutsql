@@ -182,9 +182,7 @@ test("a structurally invalid managedSchemas list still fails at config time", as
   }
 });
 
-// The dialect-required shape is validated by the default resolveConfig, which loads the selected
-// dialect when the list is defined: the list is structurally valid, and the PostgreSQL rules
-// refuse it during resolution and in every command, with the dialect-shape messages.
+// The list is structurally valid; the PostgreSQL rules refuse it where the dialect is loaded.
 for (const [managedSchemas, message] of [
   [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
   [
@@ -192,12 +190,9 @@ for (const [managedSchemas, message] of [
     'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
   ],
 ] as const) {
-  test(`the validated default resolveConfig and the commands refuse managedSchemas ${JSON.stringify(managedSchemas)}`, async (t) => {
+  test(`the commands refuse managedSchemas ${JSON.stringify(managedSchemas)}`, async (t) => {
     const f = fixture(t);
     f.configure(managedSchemas);
-    const resolved = await Effect.runPromise(Effect.result(resolveConfig({}, f.cwd)));
-    assert.ok(Result.isFailure(resolved));
-    assert.equal(resolved.failure.message, message);
     for (const args of [["generate"], ["diff"]]) {
       const run = f.invoke(...args);
       assert.equal(run.status, 1, args.join(" "));
@@ -337,61 +332,4 @@ test("the real MySQL dialect requires a listed database to be created", async (t
   assert.equal(run.status, 1);
   assert.ok(run.stderr.includes(databaseNotCreated), run.stderr);
   assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
-});
-
-// Every command resolves the configuration through the validated default resolveConfig, so a
-// defined managedSchemas list is validated before the command's own early returns. Each case
-// below reaches an early return that bypasses the dialect load: without the validation at
-// resolution time, the command would print its own early message (or succeed) instead of the
-// configuration error.
-test("commands validate a defined managedSchemas list before their own early returns", (t) => {
-  const f = fixture(t);
-  f.put("notes.down.sql", "SELECT 1;");
-  const bare = (list: unknown) =>
-    f.put(
-      "uncutsql.config.json",
-      JSON.stringify({ dialect: "./dialect.mjs", managedSchemas: list }),
-    );
-  const cases: readonly {
-    readonly args: readonly string[];
-    readonly configure: (list: unknown) => void;
-    readonly early: string;
-  }[] = [
-    // migrationDirectory users that never load a dialect themselves.
-    { args: ["discard"], configure: (list) => f.configure(list), early: "No draft." },
-    { args: ["compact", "1"], configure: (list) => f.configure(list), early: "Cannot load driver" },
-    // generateConfiguredCode returns before loading the dialect.
-    {
-      args: ["codegen", "nope"],
-      configure: (list) => f.configure(list),
-      early: "Unknown generator",
-    },
-    { args: ["codegen"], configure: bare, early: "Configure at least one generator" },
-    // Usage errors returned after resolving the configuration but before loading the dialect.
-    { args: ["diff"], configure: bare, early: "diff requires a schema path" },
-    { args: ["generate"], configure: bare, early: "generate requires a schema path" },
-    { args: ["rebase", "--onto", "onto"], configure: bare, early: "rebase requires" },
-    // checkDown returns its skip reason before loading the dialect.
-    {
-      args: ["check", "notes.down.sql"],
-      configure: (list) => f.configure(list),
-      early: "Skipped standalone down SQL",
-    },
-  ];
-  for (const [managedSchemas, message] of [
-    [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
-    [
-      ["app"],
-      'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
-    ],
-  ] as const) {
-    for (const { args, configure, early } of cases) {
-      configure(managedSchemas);
-      const run = f.invoke(...args);
-      const label = `${args.join(" ")} with managedSchemas ${JSON.stringify(managedSchemas)}`;
-      assert.equal(run.status, 1, label);
-      assert.ok(run.stderr.includes(message), `${label}: ${run.stderr}`);
-      assert.ok(!run.stderr.includes(early), `${label}: ${run.stderr}`);
-    }
-  }
 });

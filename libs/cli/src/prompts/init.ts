@@ -3,14 +3,10 @@ import { basename, resolve } from "node:path";
 import { log, note, select, text } from "@clack/prompts";
 import { Effect } from "effect";
 
-import {
-  ConfigurationError,
-  discoverInitConfigs,
-  isJsonConfig,
-  resolveStructuralConfig,
-} from "../config.ts";
+import { discoverInitConfigs, isJsonConfig, resolveConfig } from "../config.ts";
 import { planSetup, writeSetup } from "../init.ts";
 import officialPlugins from "../official-plugins.json" with { type: "json" };
+import { ConfigurationError } from "../shared-config.ts";
 import { promptIO, withConversation } from "./conversation.ts";
 import type { PromptError } from "./conversation.ts";
 
@@ -22,7 +18,7 @@ const experimentalName = (kind: "dialect" | "driver", specifier: string | undefi
     kind === "dialect" ? plugin.dialect === specifier : plugin.drivers.includes(specifier ?? ""),
   )?.experimental;
 
-export const initProject = (options: Parameters<typeof resolveStructuralConfig>[0], cwd: string) =>
+export const initProject = (options: Parameters<typeof resolveConfig>[0], cwd: string) =>
   withConversation("Initialization cancelled.", (ui) =>
     Effect.gen(function* () {
       let step = 0;
@@ -128,11 +124,7 @@ export const initProject = (options: Parameters<typeof resolveStructuralConfig>[
             ? yield* choose("Config", configs, true)
             : yield* ask(numbered("Config filename"), "uncutsql.config.json");
         }));
-      // Structural exception: init resolves without loading plugins, because setup must work
-      // before the plugins are installed and init never consumes the managed scope. The default
-      // public resolveConfig is validated; init and editor discovery are the structural
-      // exceptions (the editor walk is src/projectConfig.ts in apps/vscode).
-      const selected = yield* resolveStructuralConfig({ ...options, config: filename }, cwd, true);
+      const selected = yield* resolveConfig({ ...options, config: filename }, cwd, true);
       const configPath = selected.source?.path ?? resolve(cwd, filename || "uncutsql.config.json");
       if (
         !selected.source &&

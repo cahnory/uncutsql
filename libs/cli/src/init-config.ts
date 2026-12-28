@@ -3,10 +3,11 @@ import { open, readFile, realpath, rename, stat, unlink } from "node:fs/promises
 import { Effect } from "effect";
 import { applyEdits, modify } from "jsonc-parser";
 
-import { ConfigurationError, isJsonConfig, record } from "./config.ts";
+import { isJsonConfig, record } from "./config.ts";
 import type { ConfigSource } from "./config.ts";
 import { tryFileSystem } from "./file-system.ts";
 import { parseJsonc } from "./json.ts";
+import { ConfigurationError } from "./shared-config.ts";
 
 const failure = (cause: unknown) =>
   new ConfigurationError({ message: cause instanceof Error ? cause.message : String(cause) });

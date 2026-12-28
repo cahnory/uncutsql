@@ -9,7 +9,7 @@ import { decodeGeneratorPlugin, decodeMapperPlugin } from "@uncutsql/core";
 import type { Dialect, LanguageService, MigrationExecutor } from "@uncutsql/core";
 
 import { parseJsonc } from "./json.ts";
-import { ConfigurationError, validateManagedSchemas } from "./shared-config.ts";
+import { ConfigurationError } from "./shared-config.ts";
 import type { PluginSelection } from "./shared-config.ts";
 
 export class PluginError extends Data.TaggedError("PluginError")<{ readonly message: string }> {}
@@ -137,13 +137,10 @@ export const loadGenerator = (selection: PluginSelection) =>
   Effect.flatMap(load(selection, "generator"), decodeGeneratorPlugin);
 
 /**
- * Post-load validation of `managedSchemas` (ADR 0024 Decision 1), in order: the structure,
- * re-checked here for direct callers (`resolveConfig` validates it early); the dialect's support,
- * declared by `dialect.managedSchemaRules`; and the shape those rules require: the list must be
- * nonempty when the dialect predefines names (a dialect with no predefined names, such as
- * MySQL's connection database, allows `[]`) and must include every predefined name. The dialect
- * cannot be inferred from the specifier, so the dialect-required checks cannot run at config
- * time.
+ * The dialect rules of `managedSchemas` (ADR 0024 Decision 1), for a list `resolveConfig` has
+ * accepted: the dialect must declare `managedSchemaRules`; the list must be nonempty when the
+ * rules predefine names (with none, as for MySQL's connection database, `[]` is allowed) and
+ * must include every predefined name.
  */
 export const checkManagedSchemas = (
   dialect: Dialect<unknown, unknown>,
@@ -153,7 +150,6 @@ export const checkManagedSchemas = (
     if (managedSchemas === undefined) {
       return dialect;
     }
-    yield* validateManagedSchemas(managedSchemas);
     const rules = dialect.managedSchemaRules;
     if (rules === undefined) {
       return yield* new ConfigurationError({

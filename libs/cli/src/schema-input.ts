@@ -8,9 +8,9 @@ import { ParseError } from "@uncutsql/codec";
 import { checkManagedScope, orderSchemaDocuments, SchemaDiffError } from "@uncutsql/core";
 import type { Dialect } from "@uncutsql/core";
 
-import type { PluginSelection } from "./config.ts";
 import { checkManagedSchemas, loadDialect } from "./plugins.ts";
 import { schemaFiles } from "./schema-files.ts";
+import type { PluginSelection } from "./shared-config.ts";
 import { style } from "./terminal.ts";
 
 export class InputError extends Data.TaggedError("InputError")<{ readonly message: string }> {}

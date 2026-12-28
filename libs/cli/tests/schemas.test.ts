@@ -15,7 +15,7 @@ import type {
   VirtualTableAnswer,
 } from "@uncutsql/core";
 
-import { resolveStructuralConfig } from "../src/config.ts";
+import { resolveConfig } from "../src/config.ts";
 import { decodeRebaseDecisions, keptResolution } from "../src/rebase-decisions.ts";
 
 const compile = (name: string) =>
@@ -75,13 +75,11 @@ test("config schema agrees with runtime on editor metadata and invalid options",
     ] as const) {
       assert.equal(validate(config), valid, JSON.stringify(validate.errors));
       writeFileSync(join(cwd, "uncutsql.config.json"), JSON.stringify(config));
-      // The JSON schema describes structure only, so it agrees with the structural resolution.
-      // The default resolveConfig additionally validates the dialect-required shape after loading
-      // the selected dialect (see config.test.ts).
+      // The JSON schema describes structure only, as resolveConfig checks it.
       if (valid) {
-        await Effect.runPromise(resolveStructuralConfig({}, cwd));
+        await Effect.runPromise(resolveConfig({}, cwd));
       } else {
-        await assert.rejects(Effect.runPromise(resolveStructuralConfig({}, cwd)));
+        await assert.rejects(Effect.runPromise(resolveConfig({}, cwd)));
       }
     }
   } finally {

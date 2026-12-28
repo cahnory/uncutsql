@@ -1,6 +1,6 @@
 import { Data, Effect } from "effect";
 
-/** A configuration error: structural validation, or the post-load managed-schema validation. */
+/** A configuration error: structural validation, or the dialect's `managedSchemas` rules. */
 export class ConfigurationError extends Data.TaggedError("ConfigurationError")<{
   readonly message: string;
 }> {}
@@ -17,13 +17,8 @@ export const invalid = (message: string) =>
   Effect.fail(new ConfigurationError({ message: `Configuration: ${message}` }));
 
 /**
- * The structural validation of `managedSchemas` only: a list of nonempty, unique names. The
- * dialect-required shape runs after the dialect loads, in `checkManagedSchemas` (plugins.ts):
- * the list must be nonempty only when the dialect predefines names (`predefined.length > 0`; a
- * dialect with no predefined names allows `[]`) and must include every predefined name. Command
- * and API paths get that post-load validation from the default `resolveConfig` (config.ts), which
- * loads the selected dialect when the list is defined; init and editor discovery resolve
- * structurally on purpose (see prompts/init.ts and the editor's projectConfig.ts).
+ * The structural validation of `managedSchemas`: a list of nonempty, unique names. The dialect's
+ * rules are checked where the dialect is loaded (`checkManagedSchemas` in plugins.ts).
  */
 export const validateManagedSchemas = (value: unknown) => {
   if (

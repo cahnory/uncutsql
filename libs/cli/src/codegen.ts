@@ -17,11 +17,11 @@ import type {
 } from "@uncutsql/core";
 
 import { resolveConfig } from "./config.ts";
-import type { ConfigurationError } from "./config.ts";
 import { loadGenerator, loadMapper } from "./plugins.ts";
 import type { PluginError } from "./plugins.ts";
 import { loadConfiguredDialect, readSchemaWith, toDesiredSchema } from "./schema-input.ts";
 import type { InputError } from "./schema-input.ts";
+import type { ConfigurationError } from "./shared-config.ts";
 
 export interface CodegenOptions {
   readonly config?: string | undefined;

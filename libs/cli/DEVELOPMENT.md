@@ -629,21 +629,15 @@ Use an explicit `-` to read stdin when a project schema is configured.
 ## Managed schemas
 
 `managedSchemas` ([ADR 0024](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md),
-Decision 1) is structurally shape-checked (a list of nonempty, unique names) by
-`validateManagedSchemas` in `src/shared-config.ts`. The default `resolveConfig` is validated: when
-the list is defined it loads the selected dialect plugin and runs `checkManagedSchemas`, which
-refuses the key without `Dialect.managedSchemaRules` and checks the shape those rules require
-(nonempty only when the dialect predefines names, and including every predefined name).
-Resolving a defined list therefore executes plugin code and can fail with the loader's
-`PluginError` — including when no dialect is selected — alongside
-`ConfigurationError`; without a list no plugin runs. `resolveStructuralConfig` resolves
-structurally only: it loads no plugins (JavaScript and TypeScript configuration files may still be
-imported), and malformed structural lists still fail early. Init (`src/prompts/init.ts`) and
-editor discovery use it on purpose.
-`configValidationCapability = 1` (exported from `src/config.ts` and `src/api.ts`) marks the atomic
-capability — structural resolution, validated default, rules-aware `loadDialectModule` — that
-editors gate workspace installations on before calling any configuration API. Commands load
-dialects through `loadConfiguredDialect` as before. `toDesiredSchema` runs core `checkManagedScope`
+Decision 1) is checked in two places. `resolveConfig` requires a list of nonempty, unique names
+(`validateManagedSchemas` in `src/shared-config.ts`) and loads no plugin; JavaScript and
+TypeScript configuration files are still imported. Where the dialect is loaded
+(`loadConfiguredDialect`, `loadDialectModule`), `checkManagedSchemas` refuses the key without
+`Dialect.managedSchemaRules` and checks the shape those rules require: nonempty only when the
+dialect predefines names, and including every predefined name. Both failures are a
+`ConfigurationError`. A command that loads no dialect does not check the dialect's rules.
+`config.schema.json` describes the structure only: it no longer requires a nonempty list
+containing `public`, since that rule is the dialect's. `toDesiredSchema` runs core `checkManagedScope`
 with the dialect's rules on the project's schema for `generate` (including decision preparation),
 `diff <schema>` and `codegen`. Comparisons of two explicit paths are not checked. The dialect,
 driver and language service never receive the list.
@@ -686,20 +680,9 @@ re-exports both core functions.
 
 ### Editor API
 
-Editors resolve configurations with `resolveStructuralConfig` (structural only, no plugin
-execution; JavaScript and TypeScript configuration files may still be imported, and malformed
-structural lists still fail early) and gate workspace installations on
-`configValidationCapability === 1` plus a
-`resolveStructuralConfig` function before calling any configuration API. The default
-`resolveConfig` is validated: with a defined `managedSchemas` list it executes the selected
-dialect plugin and can fail with `PluginError` as well as `ConfigurationError`.
-
-**Release note.** The validated default must not ship as a patch release. An older extension
-bundled with CLI 0.14.0 accepts an in-range 0.14.1 workspace install, and a patch carrying the
-new default could make that extension's configuration resolution fail before its former
-fallback. Ship the change through the repository's breaking/minor release path with a
-coordinated extension and bundled-CLI update, and run the extension-host GUI checks before
-release.
+Editors resolve configurations with `resolveConfig` and load the dialect with
+`loadDialectModule`, which returns a refused `managedSchemas` list as `dialectError` beside the
+`languageService`.
 
 `loadDialectModule` takes the resolved configuration and its dialect selection.
 It loads the named language service alongside the validated dialect. An import

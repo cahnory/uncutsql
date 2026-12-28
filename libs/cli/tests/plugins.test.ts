@@ -19,10 +19,11 @@ import { Effect, Result } from "effect";
 
 import { loadDialectModule } from "@uncutsql/cli";
 
-import { ConfigurationError, resolveConfig, UsageError } from "../src/config.ts";
+import { resolveConfig, UsageError } from "../src/config.ts";
 import officialPlugins from "../src/official-plugins.json" with { type: "json" };
 import { loadDialect, loadDriver, PluginError, pluginPackage } from "../src/plugins.ts";
 import { runCommands } from "../src/router.ts";
+import { ConfigurationError } from "../src/shared-config.ts";
 
 const fixture = () => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-plugins-"));
@@ -736,13 +737,10 @@ test("init lists available configs and displays all six steps for the selected f
   }
 });
 
-test("init resolves structurally: a defined managedSchemas list neither refuses nor loads the dialect", () => {
+test("init neither loads the dialect nor checks its managedSchemas rules", () => {
   const f = fixture();
   try {
-    // The configured dialect module does not exist. init deliberately resolves structurally
-    // through resolveStructuralConfig (prompts/init.ts): setup must work before plugins are
-    // installed, so the defined list is neither refused nor validated here — the default public
-    // resolveConfig validates it on command and API paths instead.
+    // The configured dialect module does not exist: setup works before plugins are installed.
     f.put(
       "reporting.json",
       JSON.stringify({ dialect: "./missing.mjs", managedSchemas: [], schema: "report.sql" }),
@@ -990,10 +988,8 @@ test("loadDialectModule validates managedSchemas against the loaded dialect's ru
     return loaded.dialectError.message;
   };
   const empty = 'Configuration: managedSchemas cannot be empty: it must include "public"';
-  const malformed = "Configuration: managedSchemas must be a list of nonempty schema names";
   const noPublic =
     'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet';
-  const duplicate = 'Configuration: managedSchemas lists "app" more than once';
   const unsupported = "managedSchemas is not supported by the fixture dialect yet";
   // An absent list is not validated, whatever the rules.
   assert.ok("dialect" in (await load("./schema-rules.mjs", undefined)));
@@ -1004,22 +1000,14 @@ test("loadDialectModule validates managedSchemas against the loaded dialect's ru
   assert.equal(await refused("./schema-rules.mjs", ["app"]), noPublic);
   // Names are case-sensitive: "Public" is not the predefined "public".
   assert.equal(await refused("./schema-rules.mjs", ["Public"]), noPublic);
-  // The structure is re-checked for direct callers before the dialect-required shape. These
-  // lists also lack `public`, so only the precedence distinguishes the two errors.
-  assert.equal(await refused("./schema-rules.mjs", [""]), malformed);
-  assert.equal(await refused("./schema-rules.mjs", ["app", "app"]), duplicate);
   // Database rules: no predefined names, so [] and any list pass the post-load validation.
   for (const managedSchemas of [[], ["app"], ["Public"]]) {
     assert.equal(await refused("./database-rules.mjs", managedSchemas), undefined);
   }
-  // A dialect without support refuses by name after the structure but before the
-  // dialect-required shape: [] and ["app"] would fail the default shape, while [""] and a
-  // duplicate fail the structure that runs first.
+  // A dialect without support refuses by name, before the rules of any shape.
   assert.equal(await refused("./dialect.mjs", ["public"]), unsupported);
   assert.equal(await refused("./dialect.mjs", []), unsupported);
   assert.equal(await refused("./dialect.mjs", ["app"]), unsupported);
-  assert.equal(await refused("./dialect.mjs", [""]), malformed);
-  assert.equal(await refused("./dialect.mjs", ["app", "app"]), duplicate);
 });
 
 test("pluginPackage names the package or the relative file of a plugin", async (t) => {
