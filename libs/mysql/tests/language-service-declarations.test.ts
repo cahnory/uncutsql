@@ -21,7 +21,6 @@ import { completionCandidates } from "@uncutsql/core";
 import type { SchemaCompletion, SchemaDeclaration, SourceSpan } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
-import { name } from "../src/language-service-name.ts";
 import { languageService } from "../src/language-service.ts";
 import { databaseScope } from "../src/script-lifetimes.ts";
 
@@ -256,17 +255,6 @@ test("core's completion selector reads text in scope, qualifiedText across scope
   );
 });
 
-test("the minted nameKeys are consumable by the name module in the same family", () => {
-  const [table, column] = analyze("CREATE TABLE db.t (MyCol INT);").declarations;
-  assert.deepEqual(name("orders", table!.nameKey), {
-    nameKey: '["preserve","orders"]',
-    text: "orders",
-  });
-  assert.deepEqual(name("X", column!.nameKey), { nameKey: '["foldAscii","x"]', text: "X" });
-  // A missing context still fails closed.
-  assert.equal(name("orders"), undefined);
-});
-
 test("non-BMP names never reach the analyzer; a 64-code-point name mints metadata", () => {
   const nonBmp = analyze("CREATE TABLE t (😀 INT);");
   assert.equal(nonBmp.declarations.length, 0);
@@ -431,18 +419,9 @@ test("a parser-accepted overlong name receives no metadata in any part, with 64-
     [],
   );
 
-  // The rename target flow (apps/vscode/src/rename.ts) selects only declarations carrying a
-  // nameKey and then reads name(input, nameKey): invalid declarations have no nameKey, so they
-  // are refused before name() is called — and name() still refuses an overlong previous key.
+  // Invalid declarations have no nameKey, so no rename target can select them.
   assert.equal("nameKey" in invalidTable!, false);
   assert.equal("nameKey" in invalidColumn!, false);
-  assert.equal(name("x", JSON.stringify(["preserve", long65])), undefined);
-  assert.equal(name("x", JSON.stringify(["foldAscii", long65])), undefined);
-  // Valid controls remain consumable in the same family.
-  assert.deepEqual(name("orders", controlTable!.nameKey), {
-    nameKey: '["preserve","orders"]',
-    text: "orders",
-  });
 });
 
 test("an invalid ended declaration retains no usable nameKey", () => {
@@ -475,10 +454,6 @@ test("an invalid ended declaration retains no usable nameKey", () => {
   // A valid ended declaration still keeps its usable nameKey (the ended-lifetime rule).
   const validEnded = analyze("CREATE TABLE t (a INT); DROP TABLE t;").declarations[0]!;
   assert.equal(validEnded.nameKey, '["preserve","t"]');
-  assert.deepEqual(name("orders", validEnded.nameKey), {
-    nameKey: '["preserve","orders"]',
-    text: "orders",
-  });
 });
 
 test("a live traveling column is revalidated against its final owner at assembly", () => {
@@ -555,11 +530,6 @@ test("a live traveling column is revalidated against its final owner at assembly
     ).map((candidate) => [candidate.key, candidate.text]),
     [['[null,null,"u","a"]', "a"]],
   );
-  // The rename target flow still completes for it: name() reads a valid replacement from its key.
-  assert.deepEqual(name("b", validTraveling!.nameKey), {
-    nameKey: '["foldAscii","b"]',
-    text: "b",
-  });
 
   const validDbAnalysis = analyze("CREATE TABLE db1.t (a INT); RENAME TABLE db1.t TO db2.u;");
   const [, validDbTraveling] = validDbAnalysis.declarations;

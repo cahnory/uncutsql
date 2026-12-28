@@ -139,7 +139,7 @@ test("the language-service entry point imports through its subpath and the root 
   assert.deepEqual(Object.keys(subpath.languageService), ["analyze", "complete"]);
   assert.equal(typeof subpath.languageService.analyze, "function");
   assert.equal(typeof subpath.languageService.complete, "function");
-  // PD-10 Slice A: `name` is deliberately absent, so the export activates no rename.
+  // The service has no `name`, so no rename is offered until a rename policy is decided.
   assert.equal("name" in subpath.languageService, false);
   assert.equal(
     subpath.languageService.analyze("CREATE TABLE t (a INT);").symbols[0]?.kind,

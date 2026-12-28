@@ -237,7 +237,7 @@ describe("editStatements retarget of an index or named-constraint target", () =>
 });
 
 describe("editStatements retarget index and constraint identity", () => {
-  // Legacy review item 8: the diagnostic carries the folded name of the missing index or
+  // The diagnostic carries the folded name of the missing index or
   // constraint in `missing` — and, for a constraint, its kind — and the rewriter compares the
   // full identity against the action's own name and kind. A diagnostic paired with a statement
   // that names a different object, or the other constraint kind of the same folded name, must

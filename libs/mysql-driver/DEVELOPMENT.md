@@ -274,6 +274,12 @@ and drop only the databases carrying it (`tests/run-databases.ts`), so an extern
 shared. The identity test runs only the setting of an external server's
 `lower_case_table_names`; setting 0 needs a case-sensitive data directory.
 
+Tests import `externalMismatches`, `compareExternalTable` and the two report functions from
+`src/externals.ts`. These are not test seams: `checkPendingExternals` and `checkRepeatExternals`
+run them in production, they take no test-only parameter, and the package entry does not export
+them. `@uncutsql/postgresql-driver` tests its checker the same way. A test seam is code or a
+parameter that only a test uses.
+
 The partial-failure test hook (`StatementHook`, `src/hook.ts`) is not in the package entry. The
 development-only export `@uncutsql/mysql-driver/testing` (absent from `publishConfig`) gives it to
 derived drivers' tests.

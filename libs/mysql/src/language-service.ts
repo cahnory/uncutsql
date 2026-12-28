@@ -159,8 +159,7 @@ const columnFields = (
  * Whether every part of a managed relation declaration is a valid semantic name under the
  * language-service-name rules. A parser-accepted name that fails them keeps its base key and
  * selection but receives no metadata — no nameKey, kind, text, scope, qualifiedText or subject —
- * so neither core's completionCandidates nor the rename target flow can select it, and name() is
- * never handed a key it would refuse.
+ * so neither core's completionCandidates nor the rename target flow can select it.
  */
 const validRelationName = (database: string | undefined, name: string): boolean =>
   isValidName(name) && (database === undefined || isValidName(database));
@@ -747,7 +746,7 @@ const walk = (
           };
           // A parser-accepted name that is not a valid semantic name keeps its base key and
           // selection but receives no metadata, so no completion candidate or rename target can
-          // select it and name() is never handed a key it would refuse.
+          // select it.
           declared.push(
             validRelationName(statement.database, statement.name)
               ? {

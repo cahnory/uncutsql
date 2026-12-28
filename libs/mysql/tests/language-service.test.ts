@@ -8,7 +8,7 @@
 // the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE and context externals. This file
 // characterizes `analyze`; the direct `complete` is characterized in
 // language-service-completion.test.ts. The service is exported at the package root and the
-// ./language-service subpath with exactly `analyze` and `complete` (PD-10 Slice A); `name` and
+// ./language-service subpath with exactly `analyze` and `complete`; `name` and
 // unresolved-name collection are deliberately absent, so the export activates no rename. No name
 // reading or unresolved names.
 import assert from "node:assert/strict";
