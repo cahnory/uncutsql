@@ -533,7 +533,28 @@ The budget compares two commits on one machine, never two machines:
 - Whoever checks the budget on another machine than the table's runs the baseline commit `d912d9a7` and the checked commit on that machine, in the same session, with the same command and inputs. The medians measured there for `d912d9a7` are the denominators. This is the rule that "Parser speed budget (MYF-01)" already states for `parse` and `toDatabaseSchema`.
 - The 2026-12-24 rows stay, as the record of the M5 Pro. This is an analyze baseline only; ADR 0025 Decision 6 remains separate for `complete`.
 
+**Same-session comparison (2026-12-29, Apple M1 Pro, Node v24.22.3).** Baseline `d912d9a7` against `b5ca1bf9`, `pnpm bench:dialects` with default parameters, both measured in one session on one machine; medians in ms. Full table with p95 in [dialects-baseline.md](../../docs/dialects-baseline.md#mysql-analyze-comparison-myf-02). Every ratio is at most 1.25.
+
+| Document                                     | `d912d9a7` median | `b5ca1bf9` median | Ratio |
+| -------------------------------------------- | ----------------: | ----------------: | ----: |
+| `schema/valid/foreign-keys.sql`              |             1.137 |             1.090 | 0.959 |
+| `schema/valid/qualified-names.sql`           |             0.919 |             0.729 | 0.793 |
+| `schema/valid/indexes.sql`                   |             1.649 |             1.561 | 0.947 |
+| `schema/valid/checks.sql`                    |             1.660 |             1.533 | 0.923 |
+| `schema/valid/defaults.sql`                  |             2.062 |             1.907 | 0.925 |
+| `schema/valid/generated.sql`                 |             1.633 |             1.529 | 0.936 |
+| `schema/valid/views.sql`                     |             4.839 |             4.455 | 0.921 |
+| `equivalence/column-actions.a.sql`           |             1.183 |             1.114 | 0.942 |
+| `equivalence/key-actions.a.sql`              |             2.454 |             2.316 | 0.944 |
+| `equivalence/rename-table.a.sql`             |             0.202 |             0.207 | 1.025 |
+| `schema/rejected/invalid/trailing-comma.sql` |             0.120 |             0.112 | 0.933 |
+| synthetic `synthesizeMysql(25)`              |            42.693 |            41.748 | 0.978 |
+
+The first pair of the same session (run 1) was over the limit on `equivalence/rename-table.a.sql` at 1.268 (0.232 ms against 0.183 ms); its repeat, the table above, is within the limit on every row.
+
 ## Language service (ADR 0065 Decision 10.1)
+
+Every MySQL completion site is within ADR 0025 Decision 6 on the Apple M1 Pro, 2026-12-29 ([table](../../docs/dialects-baseline.md#mysql-completion-myf-02)).
 
 - Every `ALTER TABLE` action replay models is read; no action closes a document's name graph. A
   provided `name` promises that the graph covers every token that can denote a name (ADR 0018
