@@ -7,7 +7,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { FromItem, Query, QueryBody } from "../codecs/query/types.ts";
-import { relationIdentity, relationLabel } from "./identity.ts";
+import { modelIdentity, relationIdentity, relationLabel } from "./identity.ts";
 
 /*
  * Views of ADR 0009 Decisions 4 and 6. A view lives in its database's namespace and shares the
@@ -71,20 +71,17 @@ export const viewSyntax = (
   declared: ReadonlySet<string>,
 ): Effect.Effect<CreateView, EncodeError> =>
   Effect.gen(function* () {
-    const identity = isRecord(view) && isRecord(view.identity) ? view.identity : undefined;
+    const identity = modelIdentity(view);
     if (
       identity === undefined ||
       Object.keys(view).some((key) => !viewKeys.has(key)) ||
-      Object.keys(identity).some((key) => key !== "name" && key !== "schema") ||
-      (identity.schema !== undefined && typeof identity.schema !== "string") ||
-      typeof view.name !== "string" ||
-      identity.name !== view.name
+      Object.keys(view.identity).some((key) => key !== "name" && key !== "schema")
     ) {
       return yield* refuse(
         "Database model contains a view identity unsupported by the subset: no catalog, an optional database and a name equal to the view name",
       );
     }
-    const database = identity.schema as string | undefined;
+    const database = identity.schema;
     const label = `View ${relationLabel(view.identity)}`;
     const options: unknown = view.options ?? {};
     if (!isRecord(options)) {

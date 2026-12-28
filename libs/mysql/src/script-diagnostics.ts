@@ -10,7 +10,6 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
-import type { Query } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
 import { relationIdentity } from "./model/identity.ts";
@@ -153,18 +152,6 @@ const singleKey = (items: readonly string[]): string | undefined => {
 };
 
 /**
- * `queryRelations` over a parsed query. A malformed query reads nothing, which leaves the target
- * unidentified, so the diagnostic is shown rather than guessed external.
- */
-const safeQueryRelations = (query: Query): readonly TableIdentity[] => {
-  try {
-    return queryRelations(query);
-  } catch {
-    return [];
-  }
-};
-
-/**
  * The database names a statement qualifies or references, as written. An `UndeclaredNamespace`
  * diagnostic misses one of them; when several are written the target is ambiguous.
  */
@@ -188,7 +175,7 @@ const databaseCandidates = (statement: Statement): readonly string[] => {
     case "CreateView":
       return defined([
         statement.database,
-        ...safeQueryRelations(statement.query).map((target) => target.schema),
+        ...queryRelations(statement.query).map((target) => target.schema),
       ]);
     case "AlterTable":
       return defined([
@@ -251,7 +238,7 @@ const resolveTarget = (statement: Statement, diagnostic: DiffDiagnostic): Target
         statement._tag === "CreateIndex"
           ? [relationIdentity(statement.database, statement.table)]
           : statement._tag === "CreateView"
-            ? safeQueryRelations(statement.query)
+            ? queryRelations(statement.query)
             : [];
       const key = singleKey(identities.map((identity) => tableKey(identity)));
       return key === undefined ? undefined : { key, kind: "relation" };

@@ -712,6 +712,8 @@ connection-database ownership under `lower_case_table_names` 1 and 2; setting 0 
 
 - A JSON-restored model with `externals` (ADR 0024) is refused by name in `fromDatabaseSchema` and
   in lowering of either model (`UnsupportedExternal`), by MariaDB too.
+- `externals.roles`, `externals.databases` and `externals.tablespaces` are not refused:
+  `fromDatabaseSchema` writes the model without them (core's `externalObjects` does not list them).
 - `extensions` and `externals.extensions` (ADR 0026) are refused the same way
   (`UnsupportedExtension`); `ModelProfile.subsetName` names MariaDB in the message.
 - MySQL compares column names with its accent-insensitive system collation. Two non-ASCII column

@@ -60,8 +60,8 @@ import type { Expression } from "../codecs/expression/types.ts";
 import { constraintNames } from "../model/constraint-names.ts";
 import { indexSyntax } from "../model/constraints.ts";
 import {
-  checkExternalShape,
   externalReferencePartKey,
+  modelExternals,
   nonAsciiAliasCandidate,
   nonAsciiAliasReason,
 } from "../model/externals.ts";
@@ -131,41 +131,24 @@ const foreignKeyDiagnostics = (
   // reference on the managed path and blocks the external lookup, and only a qualified target
   // resolves externally, by exact key, the first declaration winning. A folded-only match is a
   // case mismatch, not a resolution, so it produces no type diagnostic on either side. A closed
-  // profile reads no external target: it refuses the tables by name instead, and its behavior
-  // is unchanged. Ill-typed identities are never folded (MYF-03 G1 review): the registries skip
-  // them and the writer refuses them with a typed error.
-  const views = new Set<string>();
-  for (const view of model.views ?? []) {
-    const key = exactIdentityKey(view.identity);
-    if (key !== undefined) {
-      views.add(key);
-    }
-  }
-  const managedCaseKeys = new Set<string>();
-  for (const relation of [...model.tables, ...(model.views ?? [])]) {
-    const folded = foldedIdentityKey(relation.identity);
-    if (folded !== undefined) {
-      managedCaseKeys.add(folded);
-    }
-  }
-  const externals = new Map<string, DatabaseTable>();
-  if (rules.model.supportsExternalTables) {
-    for (const table of model.externals?.tables ?? []) {
-      const key = exactIdentityKey(table.identity);
-      if (key !== undefined && !externals.has(key)) {
-        externals.set(key, table);
-      }
-    }
-  }
-  // Fail-closed non-ASCII (review turn 20, blocker 3): the alias context of the same model, so an
-  // unresolved target that may alias an external declaration is refused instead of skipped.
-  const aliasContext = externalAliasContext(model);
+  // profile reads no external target: it refuses the tables by name instead.
+  const views = new Set((model.views ?? []).map((view) => tableKey(view.identity)));
+  const managedCaseKeys = new Set(
+    [...model.tables, ...(model.views ?? [])].map(({ identity }) =>
+      externalReferencePartKey(identity),
+    ),
+  );
+  // Fail-closed non-ASCII: an unresolved target that may alias an external declaration is refused
+  // instead of skipped.
+  const aliasContext = modelExternals(model);
+  const externals = rules.model.supportsExternalTables
+    ? aliasContext.externals.byKey
+    : new Map<string, DatabaseTable>();
   return model.tables.flatMap((table) =>
     constraintNames(table, rules.derivedNames).flatMap(({ constraint, kind, name }) => {
       const identity = foreignKeyTarget(constraint);
       const key = tableKey(identity);
-      const folded = foldedIdentityKey(identity);
-      const managedGuard = folded !== undefined && managedCaseKeys.has(folded);
+      const managedGuard = managedCaseKeys.has(externalReferencePartKey(identity));
       const target =
         tables.get(key) ??
         (kind === "ForeignKey" && identity.schema !== undefined && !views.has(key) && !managedGuard
@@ -183,13 +166,7 @@ const foreignKeyDiagnostics = (
         // blocker 3). Managed precedence (the exact maps and the guard above) and view precedence
         // are unchanged. A target PROVEN DISTINCT from every declaration (`compareNameParts`)
         // stays deferred to the server.
-        if (
-          identity.schema === undefined ||
-          typeof identity.name !== "string" ||
-          typeof identity.schema !== "string" ||
-          views.has(key) ||
-          managedGuard
-        ) {
+        if (identity.schema === undefined || views.has(key) || managedGuard) {
           return [];
         }
         const alias = nonAsciiAliasCandidate(aliasContext.externals, aliasContext.events, identity);
@@ -389,20 +366,18 @@ const viewDiagnostics = (model: DatabaseSchema): readonly MigrationDiagnostic[] 
   ]);
   // Fail-closed non-ASCII (review turn 20, blocker 3): the alias context of the same model, and
   // the managed part keys for the precedence the replay walk's guard gives a managed relation.
-  const aliasContext = externalAliasContext(model);
+  const aliasContext = modelExternals(model);
   const managedCaseKeys = new Set(
-    [...model.tables, ...(model.views ?? [])].flatMap((relation) => {
-      const folded = foldedIdentityKey(relation.identity);
-      return folded === undefined ? [] : [folded];
-    }),
+    [...model.tables, ...(model.views ?? [])].map(({ identity }) =>
+      externalReferencePartKey(identity),
+    ),
   );
   for (const view of views.values()) {
     for (const target of viewReads(view)) {
       if (relations.has(tableKey(target))) {
         continue;
       }
-      const folded = foldedIdentityKey(target);
-      const managedPrecedence = folded !== undefined && managedCaseKeys.has(folded);
+      const managedPrecedence = managedCaseKeys.has(externalReferencePartKey(target));
       // A read that matches no relation exactly and may alias an external declaration is refused
       // with the dedicated diagnostic before the missing-relation one — generate must not emit
       // SQL naming a possible alias. Managed precedence keeps the existing diagnostic, as the
@@ -594,137 +569,9 @@ const emptyBaseline = (model: DatabaseSchema): DatabaseSchema =>
     ? { ...model, namespaces: [] }
     : model;
 
-/**
- * The one external shape the collectors read that `checkExternalShape` deliberately leaves to
- * the writer: an external table's identity record. `fromDatabaseSchema` and the canonical form
- * run the writer before `externalObjects`, and the writer is what refuses an identity-less
- * table there; lowering runs the collectors first (MYF-03 G1), so it refuses the shape itself,
- * as an `EncodeError` in the same malformed-externals channel, before any collector reads it
- * and before any plan diagnostic. Content rules stay with the writer and the strict validation;
- * this only makes the collectors total.
- */
-const checkExternalTableIdentities = (model: DatabaseSchema): Effect.Effect<void, EncodeError> =>
-  Effect.gen(function* () {
-    const externals: unknown = model.externals;
-    const tables: unknown = isRecord(externals) ? externals["tables"] : undefined;
-    if (!Array.isArray(tables)) {
-      return; // not an array: the shape gate already refused it
-    }
-    for (const entry of tables) {
-      // The shape gate guarantees a record entry; only the identity is left to the writer.
-      const identity: unknown = isRecord(entry) ? entry["identity"] : undefined;
-      if (!isRecord(identity) || typeof identity["name"] !== "string") {
-        return yield* Effect.fail(
-          new EncodeError({
-            message:
-              "Database model contains malformed externals: an external table has no identity record with a name",
-          }),
-        );
-      }
-      // MYF-03 G1 review: every identity field the lowering registries read must be well-typed
-      // before any caseKey fold — an object, null or numeric schema or catalog would otherwise
-      // throw a TypeError instead of failing in the typed error channel. The writer refuses the
-      // same identities with its own typed error; this gate only makes the registries total.
-      const schema: unknown = identity["schema"];
-      if (schema !== undefined && typeof schema !== "string") {
-        return yield* Effect.fail(
-          new EncodeError({
-            message:
-              "Database model contains malformed externals: an external table identity has a schema that is not a string",
-          }),
-        );
-      }
-      const catalog: unknown = identity["catalog"];
-      if (catalog !== undefined && typeof catalog !== "string") {
-        return yield* Effect.fail(
-          new EncodeError({
-            message:
-              "Database model contains malformed externals: an external table identity has a catalog that is not a string",
-          }),
-        );
-      }
-    }
-  });
-
-/**
- * The fail-closed reference key of an identity, or `undefined` when any field the key reads is
- * ill-typed (fail-closed non-ASCII, review turn 20 blocker 3): each part folds with the proven
- * ASCII fold when pure ASCII and keeps its exact spelling when it carries a non-ASCII character,
- * so the lowering registries and guards read the same relation as the replay walk. The registries
- * skip ill-typed identities rather than folding them — the fold would throw on a non-string — and
- * the writer refuses them with a typed error, so a JSON-restored model or procedure never defects
- * the lowering (MYF-03 G1 review). For ASCII identities the key is byte-identical to the old
- * `caseKey` fold.
- */
-const foldedIdentityKey = (identity: unknown): string | undefined => {
-  if (!isRecord(identity)) {
-    return undefined;
-  }
-  const name = identity["name"];
-  const schema = identity["schema"];
-  const catalog = identity["catalog"];
-  if (typeof name !== "string") {
-    return undefined;
-  }
-  if (schema !== undefined && typeof schema !== "string") {
-    return undefined;
-  }
-  if (catalog !== undefined && typeof catalog !== "string") {
-    return undefined;
-  }
-  return externalReferencePartKey(identity as unknown as TableIdentity);
-};
-
-/** The exact key of an identity, or `undefined` when it is not a record. `tableKey` itself only
- * JSON-stringifies, so it never throws on ill-typed fields. */
-const exactIdentityKey = (identity: unknown): string | undefined =>
-  isRecord(identity) ? tableKey(identity as unknown as TableIdentity) : undefined;
-
-/** The fail-closed key of a namespace name, or `undefined` when it is not a string. */
-const foldedNamespaceKey = (name: unknown): string | undefined =>
-  typeof name === "string" ? referencePartKey(name) : undefined;
-
-/**
- * The model-level alias context of `nonAsciiAliasCandidate` (fail-closed non-ASCII, review turn
- * 20 blockers 3 and 6): the model's external tables as visible externals — exact key and
- * fail-closed part key, the first declaration winning, ill-typed identities skipped — and as
- * declaration events, so the lowering and the canonical gate read the same relation as the replay
- * walk. A model without externals yields an empty context, and purely managed references keep
- * their behavior untouched.
- */
-const externalAliasContext = (
-  model: DatabaseSchema,
-): { readonly events: readonly DeclarationEvent[]; readonly externals: VisibleExternals } => {
-  const byKey = new Map<string, DatabaseTable>();
-  const byCaseKey = new Map<string, DatabaseTable>();
-  const events: DeclarationEvent[] = [];
-  for (const table of model.externals?.tables ?? []) {
-    const identity: unknown = table.identity;
-    if (!isRecord(identity) || typeof identity["name"] !== "string") {
-      continue;
-    }
-    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
-      continue;
-    }
-    const typed = identity as unknown as TableIdentity;
-    const key = tableKey(typed);
-    if (!byKey.has(key)) {
-      byKey.set(key, table);
-    }
-    const folded = externalReferencePartKey(typed);
-    if (!byCaseKey.has(folded)) {
-      byCaseKey.set(folded, table);
-    }
-    events.push({ external: true, identity: typed, position: 0 });
-  }
-  return { events, externals: { byCaseKey, byKey } };
-};
-
 /** The per-model target registries of `externalProcedureDiagnostics`. */
 interface TargetRegistries {
   readonly events: readonly DeclarationEvent[];
-  readonly externalCaseKeys: ReadonlySet<string>;
-  readonly externalKeys: ReadonlySet<string>;
   readonly externals: VisibleExternals;
   readonly externalSchemaCaseKeys: ReadonlySet<string>;
   readonly externalSchemas: ReadonlySet<string>;
@@ -735,54 +582,21 @@ interface TargetRegistries {
 }
 
 const targetRegistries = (model: DatabaseSchema): TargetRegistries => {
-  const externalKeys = new Set<string>();
-  const externalCaseKeys = new Set<string>();
-  const externalSchemas = new Set<string>();
-  const externalSchemaCaseKeys = new Set<string>();
-  const managedKeys = new Set<string>();
-  const managedCaseKeys = new Set<string>();
-  const managedNamespaces = new Set<string>();
-  const managedNamespaceCaseKeys = new Set<string>();
-  for (const table of model.externals?.tables ?? []) {
-    const key = exactIdentityKey(table.identity);
-    if (key !== undefined) {
-      externalKeys.add(key);
-    }
-    const folded = foldedIdentityKey(table.identity);
-    if (folded !== undefined) {
-      externalCaseKeys.add(folded);
-    }
-    if (isRecord(table.identity) && typeof table.identity["schema"] === "string") {
-      externalSchemas.add(table.identity["schema"]);
-      externalSchemaCaseKeys.add(referencePartKey(table.identity["schema"]));
-    }
-  }
-  for (const relation of [...model.tables, ...(model.views ?? [])]) {
-    const key = exactIdentityKey(relation.identity);
-    if (key !== undefined) {
-      managedKeys.add(key);
-    }
-    const folded = foldedIdentityKey(relation.identity);
-    if (folded !== undefined) {
-      managedCaseKeys.add(folded);
-    }
-  }
-  for (const namespace of model.namespaces ?? []) {
-    if (typeof namespace.name === "string") {
-      managedNamespaces.add(namespace.name);
-      managedNamespaceCaseKeys.add(referencePartKey(namespace.name));
-    }
-  }
+  const externalSchemas = new Set(
+    (model.externals?.tables ?? []).flatMap(({ identity }) =>
+      identity.schema === undefined ? [] : [identity.schema],
+    ),
+  );
+  const managed = [...model.tables, ...(model.views ?? [])].map(({ identity }) => identity);
+  const namespaces = (model.namespaces ?? []).map(({ name }) => name);
   return {
-    ...externalAliasContext(model),
-    externalCaseKeys,
-    externalKeys,
-    externalSchemaCaseKeys,
+    ...modelExternals(model),
+    externalSchemaCaseKeys: new Set([...externalSchemas].map(referencePartKey)),
     externalSchemas,
-    managedCaseKeys,
-    managedKeys,
-    managedNamespaceCaseKeys,
-    managedNamespaces,
+    managedCaseKeys: new Set(managed.map(externalReferencePartKey)),
+    managedKeys: new Set(managed.map(tableKey)),
+    managedNamespaceCaseKeys: new Set(namespaces.map(referencePartKey)),
+    managedNamespaces: new Set(namespaces),
   };
 };
 
@@ -809,8 +623,7 @@ const targetRegistries = (model: DatabaseSchema): TargetRegistries => {
  * so no SQL naming an external object is ever emitted and no requested external operation is
  * silently dropped. Cross-model collisions are not blanket-refused: a managed DropTable whose
  * after model holds an external decoy of the same key, and a managed CreateTable whose before
- * model holds one, remain allowed. Ill-typed identities are never folded: the registries skip
- * them and the writer refuses them with a typed error. A closed profile reads no external
+ * model holds one, remain allowed. A closed profile reads no external
  * target: its by-name refusal of the models is unchanged. SetComment procedures are already
  * refused by name as comments, and function, sequence and trigger procedures by
  * `procedureDiagnostics`.
@@ -826,89 +639,56 @@ const externalProcedureDiagnostics = (
   }
   const beforeRegistries = targetRegistries(before);
   const afterRegistries = targetRegistries(after);
-  const isExternalTable = (registries: TargetRegistries, identity: unknown): boolean => {
-    const key = exactIdentityKey(identity);
-    const folded = foldedIdentityKey(identity);
-    if (key === undefined) {
-      return false;
-    }
-    if (
-      registries.managedKeys.has(key) ||
-      (folded !== undefined && registries.managedCaseKeys.has(folded))
-    ) {
-      return false;
-    }
-    return (
-      registries.externalKeys.has(key) ||
-      (folded !== undefined && registries.externalCaseKeys.has(folded))
-    );
-  };
-  const isExternalNamespace = (registries: TargetRegistries, name: unknown): boolean => {
-    if (typeof name !== "string") {
-      return false;
-    }
-    const folded = foldedNamespaceKey(name);
-    if (
-      registries.managedNamespaces.has(name) ||
-      (folded !== undefined && registries.managedNamespaceCaseKeys.has(folded))
-    ) {
-      return false;
-    }
-    return (
-      registries.externalSchemas.has(name) ||
-      (folded !== undefined && registries.externalSchemaCaseKeys.has(folded))
-    );
-  };
+  const isManagedTable = (registries: TargetRegistries, identity: TableIdentity): boolean =>
+    registries.managedKeys.has(tableKey(identity)) ||
+    registries.managedCaseKeys.has(externalReferencePartKey(identity));
+  const isManagedNamespace = (registries: TargetRegistries, name: string): boolean =>
+    registries.managedNamespaces.has(name) ||
+    registries.managedNamespaceCaseKeys.has(referencePartKey(name));
   const diagnostics: MigrationDiagnostic[] = [];
   const seen = new Set<string>();
-  const table = (registries: TargetRegistries, identity: unknown): void => {
-    const key = exactIdentityKey(identity);
-    if (key === undefined || seen.has(`table ${key}`)) {
+  const table = (registries: TargetRegistries, identity: TableIdentity): void => {
+    const key = tableKey(identity);
+    // Managed precedence, as the replay walk's guard gives it: a target that matches a managed
+    // relation exactly or on the fail-closed part key is a managed procedure, never an alias.
+    if (seen.has(`table ${key}`) || isManagedTable(registries, identity)) {
       return;
     }
-    if (isExternalTable(registries, identity)) {
+    if (
+      registries.externals.byKey.has(key) ||
+      registries.externals.byCaseKey.has(externalReferencePartKey(identity))
+    ) {
       seen.add(`table ${key}`);
       diagnostics.push({
         code: "UnsupportedExternal",
-        message: `External table ${relationLabel(identity as unknown as TableIdentity)} cannot be lowered: no procedure targets an external table in the ${rules.model.subsetName} subset; remove the procedure`,
-        table: identity as unknown as TableIdentity,
+        message: `External table ${relationLabel(identity)} cannot be lowered: no procedure targets an external table in the ${rules.model.subsetName} subset; remove the procedure`,
+        table: identity,
       });
       return;
     }
-    // Managed precedence, as the replay walk's guard gives it: a target that matches a managed
-    // relation exactly or on the fail-closed part key is a managed procedure, never an alias.
-    const folded = foldedIdentityKey(identity);
-    if (
-      registries.managedKeys.has(key) ||
-      (folded !== undefined && registries.managedCaseKeys.has(folded))
-    ) {
-      return;
-    }
-    // Fail-closed non-ASCII (review turn 20, blocker 3): a target that matches no registry key
-    // but may alias an external declaration — the part key intentionally keeps non-ASCII
-    // spellings exact, so the registries alone cannot see the alias — is refused with the
-    // dedicated diagnostic. No SQL naming a possible alias is ever emitted, and no requested
-    // operation returns an empty success. A target PROVEN DISTINCT from every declaration
-    // (`compareNameParts`) stays allowed.
-    const alias = nonAsciiAliasCandidate(
-      registries.externals,
-      registries.events,
-      identity as unknown as TableIdentity,
-    );
+    // Fail-closed non-ASCII: a target that matches no registry key but may alias an external
+    // declaration — the part key intentionally keeps non-ASCII spellings exact, so the registries
+    // alone cannot see the alias — is refused with the dedicated diagnostic. No SQL naming a
+    // possible alias is ever emitted, and no requested operation returns an empty success. A
+    // target proven distinct from every declaration (`compareNameParts`) stays allowed.
+    const alias = nonAsciiAliasCandidate(registries.externals, registries.events, identity);
     if (alias !== undefined) {
       seen.add(`table ${key}`);
       diagnostics.push({
         code: "UnprovenCaseAlias",
-        message: `Cannot lower ${relationLabel(identity as unknown as TableIdentity)} ${nonAsciiAliasReason(alias, identity as unknown as TableIdentity)}`,
-        table: identity as unknown as TableIdentity,
+        message: `Cannot lower ${relationLabel(identity)} ${nonAsciiAliasReason(alias, identity)}`,
+        table: identity,
       });
     }
   };
-  const namespace = (registries: TargetRegistries, name: unknown): void => {
-    if (typeof name !== "string" || seen.has(`database ${name}`)) {
-      return;
+  const namespace = (registries: TargetRegistries, name: string): void => {
+    if (seen.has(`database ${name}`) || isManagedNamespace(registries, name)) {
+      return; // managed precedence, as the replay walk's guard gives it
     }
-    if (isExternalNamespace(registries, name)) {
+    if (
+      registries.externalSchemas.has(name) ||
+      registries.externalSchemaCaseKeys.has(referencePartKey(name))
+    ) {
       seen.add(`database ${name}`);
       diagnostics.push({
         code: "UnsupportedExternal",
@@ -917,16 +697,9 @@ const externalProcedureDiagnostics = (
       });
       return;
     }
-    const folded = foldedNamespaceKey(name);
-    if (
-      registries.managedNamespaces.has(name) ||
-      (folded !== undefined && registries.managedNamespaceCaseKeys.has(folded))
-    ) {
-      return; // managed precedence, as the replay walk's guard gives it
-    }
-    // Fail-closed non-ASCII (review turn 20, blocker 3): a namespace target that matches no
-    // registry key but may alias an external database — compared by the fail-closed name relation
-    // in both directions — is refused with the dedicated diagnostic.
+    // Fail-closed non-ASCII: a namespace target that matches no registry key but may alias an
+    // external database — compared by the fail-closed name relation in both directions — is
+    // refused with the dedicated diagnostic.
     const alias = [...registries.externalSchemas].find(
       (schema) => compareNameParts(schema, name) === "unproven",
     );
@@ -1002,19 +775,10 @@ export const lowerMigrationOf = (
   after: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
-    // MYF-03 G1: the defensive external shape gate runs on both models before every collector
-    // that reads their externals — the enum, comment, extension and external collectors below
-    // and the external-table lookup of `viewDiagnostics` — so a malformed JSON-restored model
-    // fails as an `EncodeError`, never a defect. It also precedes every plan diagnostic: the
-    // precedence is pinned, shape error first.
-    yield* checkExternalShape(before);
-    yield* checkExternalShape(after);
-    yield* checkExternalTableIdentities(before);
-    yield* checkExternalTableIdentities(after);
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     // MYF-03 G1 review: caller-supplied procedures and drop guards never target an external
-    // table or namespace. The refusal runs after the shape and identity gates and before any
+    // table or namespace. The refusal runs before any
     // other diagnostic or phase construction, so no external SQL is emitted and no requested
     // external operation returns an empty plan.
     const externalProcedures = externalProcedureDiagnostics(rules, migration, before, after);

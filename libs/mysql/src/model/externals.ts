@@ -14,7 +14,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { DeclareExternalTable, ExternalTableElement } from "../codecs/declare-external.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
-import { relationIdentity, relationLabel } from "./identity.ts";
+import { modelIdentity, relationIdentity, relationLabel } from "./identity.ts";
 import { compareNameParts, foldKey, isAsciiName, referencePartKey } from "./names.ts";
 import type { ModelRules } from "./profile.ts";
 import type { Report } from "./tables.ts";
@@ -251,19 +251,41 @@ export interface ReferenceContext {
 }
 
 /**
- * The fail-closed reference key of an identity (decision 2026-12-25 item 11): each part folds
- * with the proven ASCII fold when it is pure ASCII and keeps its exact spelling when it carries
- * any non-ASCII character, because no non-ASCII fold is proven (MySQL stored ΟΣ as οσ where
- * JavaScript folds to ος, and İ as i where JavaScript produces i+U+0307). Exact non-ASCII
- * spellings match; unproven non-ASCII aliases do not, and no Unicode mapping is invented. For
- * ASCII identities the key is byte-identical to the old `caseKey` fold, which the managed
- * registries keep for purely managed diagnostics.
+ * The fail-closed reference key of an identity: each part folds with the proven ASCII fold when it
+ * is pure ASCII and keeps its exact spelling when it carries any non-ASCII character, because no
+ * non-ASCII fold is proven (MySQL stores ΟΣ as οσ where JavaScript folds to ος, and İ as i where
+ * JavaScript produces i+U+0307). Exact non-ASCII spellings match; unproven non-ASCII aliases do
+ * not.
  */
 export const externalReferencePartKey = (identity: TableIdentity): string =>
   JSON.stringify([
     identity.schema === undefined ? null : referencePartKey(identity.schema),
     referencePartKey(identity.name),
   ]);
+
+/**
+ * The external tables of a whole model as the externals and declaration events a reference
+ * resolves against, the first declaration of a key winning.
+ */
+export const modelExternals = (
+  model: DatabaseSchema,
+): { readonly events: readonly DeclarationEvent[]; readonly externals: VisibleExternals } => {
+  const byKey = new Map<string, DatabaseTable>();
+  const byCaseKey = new Map<string, DatabaseTable>();
+  const events: DeclarationEvent[] = [];
+  for (const table of model.externals?.tables ?? []) {
+    const key = tableKey(table.identity);
+    if (!byKey.has(key)) {
+      byKey.set(key, table);
+    }
+    const folded = externalReferencePartKey(table.identity);
+    if (!byCaseKey.has(folded)) {
+      byCaseKey.set(folded, table);
+    }
+    events.push({ external: true, identity: table.identity, position: 0 });
+  }
+  return { events, externals: { byCaseKey, byKey } };
+};
 
 /**
  * The fail-closed declaration-registry key of an identity (decision 2026-12-25 item 11): the
@@ -299,21 +321,13 @@ export type NonAsciiAliasCandidate =
  * A reference whose name or database is proven distinct from every declaration's
  * (`compareNameParts`) is genuinely missing and keeps its ordinary absence. Purely managed documents involve no externals and keep their
  * managed behavior untouched, and managed declarations never trigger this — only external ones
- * do. The function is total: an ill-typed identity (a JSON-restored model the shape gates have
- * not refused yet) yields no verdict rather than a defect, and the writer refuses it with its
- * own typed error.
+ * do.
  */
 export const nonAsciiAliasCandidate = (
   externals: VisibleExternals,
   events: readonly DeclarationEvent[],
   identity: TableIdentity,
 ): NonAsciiAliasCandidate | undefined => {
-  if (typeof identity?.name !== "string") {
-    return undefined;
-  }
-  if (identity.schema !== undefined && typeof identity.schema !== "string") {
-    return undefined;
-  }
   const externalEvents = events.filter((event) => event.external);
   if (externals.byKey.size === 0 && externalEvents.length === 0) {
     return undefined; // purely managed document: managed behavior untouched
@@ -330,9 +344,7 @@ export const nonAsciiAliasCandidate = (
   ];
   const candidate = declared.find((item) => {
     if (
-      typeof item?.name !== "string" ||
       item.schema === undefined ||
-      typeof item.schema !== "string" ||
       tableKey(item) === key ||
       externalReferencePartKey(item) === folded
     ) {
@@ -411,219 +423,9 @@ export const forwardExternalDeclaration = (
       };
 };
 
-// From the model back to the AST (MYF-03 S3), and the shape gate every reader of a model's
-// externals runs first (MYF-03 S3 review): no core traversal may ever see a malformed external.
+// From the model back to the AST.
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
-
-const malformed = (detail?: string) =>
-  refuse(`Database model contains malformed externals${detail === undefined ? "" : `: ${detail}`}`);
-
-/** The own keys a declaration can carry, at each level of an external model. */
-const containerKeys: ReadonlySet<string> = new Set([
-  "databases",
-  "enums",
-  "extensions",
-  "foreignData",
-  "functions",
-  "publications",
-  "roles",
-  "tables",
-  "tablespaces",
-]);
-const identityKeys: ReadonlySet<string> = new Set(["catalog", "name", "schema"]);
-const tableKeys: ReadonlySet<string> = new Set([
-  "columns",
-  "comment",
-  "constraints",
-  "identity",
-  "indexes",
-  "name",
-  "options",
-]);
-const columnKeys: ReadonlySet<string> = new Set([
-  "comment",
-  "constraints",
-  "dataType",
-  "key",
-  "name",
-]);
-const constraintKeys: ReadonlySet<string> = new Set(["comment", "kind", "properties"]);
-const functionKeys: ReadonlySet<string> = new Set([
-  "comment",
-  "definition",
-  "identity",
-  "name",
-  "signature",
-]);
-
-/** The first own key of `value` outside `allowed`, if any. */
-const unknownKey = (value: object, allowed: ReadonlySet<string>) =>
-  Object.keys(value).find((key) => !allowed.has(key));
-
-/**
- * Whether an external table entry tree carries a comment anywhere core's comment traversal
- * reads one — the table, its columns and their constraints, its constraints, its indexes.
- */
-const carriesComment = (entry: Readonly<Record<string, unknown>>): boolean => {
-  if (entry["comment"] !== undefined) {
-    return true;
-  }
-  for (const key of ["columns", "constraints", "indexes"] as const) {
-    const items: unknown = entry[key];
-    if (!Array.isArray(items)) {
-      continue;
-    }
-    for (const item of items) {
-      if (!isRecord(item)) {
-        continue;
-      }
-      if (item["comment"] !== undefined) {
-        return true;
-      }
-      const nested: unknown = item["constraints"];
-      if (
-        Array.isArray(nested) &&
-        nested.some((constraint) => isRecord(constraint) && constraint["comment"] !== undefined)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-};
-
-const checkTableEntryShape = (
-  entry: Readonly<Record<string, unknown>>,
-): Effect.Effect<void, EncodeError> =>
-  Effect.gen(function* () {
-    for (const key of ["columns", "constraints", "indexes"] as const) {
-      const items: unknown = entry[key];
-      if (items === undefined) {
-        continue;
-      }
-      if (!Array.isArray(items)) {
-        return yield* malformed(`an external table's "${key}" is not an array`);
-      }
-      for (const item of items) {
-        if (!isRecord(item)) {
-          return yield* malformed(`an external table's "${key}" entry is not a record`);
-        }
-        if (key === "columns") {
-          const constraints: unknown = item["constraints"];
-          if (constraints !== undefined) {
-            if (!Array.isArray(constraints)) {
-              return yield* malformed("an external column's constraints are not an array");
-            }
-            for (const constraint of constraints) {
-              if (!isRecord(constraint)) {
-                return yield* malformed("an external column constraint is not a record");
-              }
-            }
-          }
-        }
-      }
-    }
-    // Core's comment traversal builds labels from the identity of any commented object.
-    if (carriesComment(entry) && !isRecord(entry["identity"])) {
-      return yield* malformed("a commented external table has no identity record");
-    }
-  });
-
-const checkFunctionEntryShape = (
-  entry: Readonly<Record<string, unknown>>,
-): Effect.Effect<void, EncodeError> =>
-  Effect.gen(function* () {
-    const unknown = unknownKey(entry, functionKeys);
-    if (unknown !== undefined) {
-      return yield* malformed(`an external function has an unknown key ${JSON.stringify(unknown)}`);
-    }
-    const identity: unknown = entry["identity"];
-    if (!isRecord(identity) || typeof identity["name"] !== "string") {
-      return yield* malformed("an external function has no identity record with a name");
-    }
-    const unknownIdentity = unknownKey(identity, identityKeys);
-    if (unknownIdentity !== undefined) {
-      return yield* malformed(
-        `an external function identity has an unknown key ${JSON.stringify(unknownIdentity)}`,
-      );
-    }
-    if (!Array.isArray(entry["signature"])) {
-      return yield* malformed("an external function has no signature array");
-    }
-    if (!isRecord(entry["definition"])) {
-      return yield* malformed("an external function has no definition record");
-    }
-  });
-
-const checkEnumEntryShape = (
-  entry: Readonly<Record<string, unknown>>,
-): Effect.Effect<void, EncodeError> =>
-  Effect.gen(function* () {
-    const identity: unknown = entry["identity"];
-    if (!isRecord(identity) || typeof identity["name"] !== "string") {
-      return yield* malformed("an external enum has no identity record with a name");
-    }
-    const unknownIdentity = unknownKey(identity, identityKeys);
-    if (unknownIdentity !== undefined) {
-      return yield* malformed(
-        `an external enum identity has an unknown key ${JSON.stringify(unknownIdentity)}`,
-      );
-    }
-  });
-
-const checkExtensionEntryShape = (
-  entry: Readonly<Record<string, unknown>>,
-): Effect.Effect<void, EncodeError> =>
-  typeof entry["name"] === "string" ? Effect.void : malformed("an external extension has no name");
-
-/**
- * The defensive shape gate of a model's externals (MYF-03 S3 review). It enforces the exact
- * own-key allowlist of the externals container and the shapes every core traversal reads —
- * records where records are read, arrays where arrays are iterated, a function's identity,
- * signature and definition, an enum's identity, an extension's name — so `enumObjects`,
- * `commentObjects`, `extensionObjects`, `externalObjects` and `validateDatabase` can never
- * defect on a JSON-restored model: every malformed input fails as an `EncodeError`. Content
- * rules belong to the writer; this gate only makes the traversals total, and it runs before
- * every one of them.
- */
-export const checkExternalShape = (model: DatabaseSchema): Effect.Effect<void, EncodeError> =>
-  Effect.gen(function* () {
-    const externals: unknown = model.externals;
-    if (externals === undefined) {
-      return;
-    }
-    if (!isRecord(externals)) {
-      return yield* malformed();
-    }
-    const unknown = unknownKey(externals, containerKeys);
-    if (unknown !== undefined) {
-      return yield* malformed(`unknown key ${JSON.stringify(unknown)}`);
-    }
-    for (const key of ["enums", "extensions", "functions", "tables"] as const) {
-      const entries: unknown = externals[key];
-      if (entries === undefined) {
-        continue;
-      }
-      if (!Array.isArray(entries)) {
-        return yield* malformed(`"${key}" is not an array`);
-      }
-      for (const entry of entries) {
-        if (!isRecord(entry)) {
-          return yield* malformed(`a ${key} entry is not a record`);
-        }
-        if (key === "tables") {
-          yield* checkTableEntryShape(entry);
-        } else if (key === "functions") {
-          yield* checkFunctionEntryShape(entry);
-        } else if (key === "enums") {
-          yield* checkEnumEntryShape(entry);
-        } else {
-          yield* checkExtensionEntryShape(entry);
-        }
-      }
-    }
-  });
 
 /**
  * The constraints of an external table in canonical order: the primary key first, the `UNIQUE`
@@ -649,10 +451,9 @@ export const orderExternalTables = (tables: readonly DatabaseTable[]): readonly 
     );
 
 /**
- * The external tables of a model as a comparable value (MYF-03 S3 review): canonical order with
- * the primary key first, and an empty index list dropped (ADR 0020) — the only canonicalization
- * the round-trip proofs apply. The own-key allowlists are enforced separately, before this
- * comparator ever runs, so no unknown key can hide behind it.
+ * The external tables of a model as a comparable value: canonical order with the primary key
+ * first, and an empty index list dropped (ADR 0020) — the only canonicalization the round-trip
+ * proofs apply.
  */
 export const comparableExternalTables = (schema: DatabaseSchema): SchemaValue => {
   const comparable = (table: DatabaseTable) => {
@@ -665,35 +466,29 @@ export const comparableExternalTables = (schema: DatabaseSchema): SchemaValue =>
 };
 
 /**
- * The qualified identity of an external table model: no catalog, no unknown keys, a database and
- * a name equal to the table name. An unqualified identity is refused, as the model refuses an
- * unqualified declaration — the connection database is always managed.
+ * The qualified identity of an external table model: no catalog, a database and a name equal to
+ * the table name. An unqualified identity is refused, as the model refuses an unqualified
+ * declaration — the connection database is always managed.
  */
 const externalIdentityOf = (
   table: DatabaseTable,
 ): Effect.Effect<{ readonly database: string; readonly name: string }, EncodeError> => {
-  const identity: unknown = isRecord(table) ? table.identity : undefined;
-  return isRecord(identity) &&
-    unknownKey(identity, identityKeys) === undefined &&
-    identity["catalog"] === undefined &&
-    typeof identity["schema"] === "string" &&
-    typeof table.name === "string" &&
-    identity["name"] === table.name
-    ? Effect.succeed({ database: identity["schema"], name: table.name })
-    : refuse(
+  const identity = modelIdentity(table);
+  return identity?.schema === undefined
+    ? refuse(
         "Database model contains an external table identity unsupported by the subset: no catalog, a database and a name equal to the table name",
-      );
+      )
+    : Effect.succeed({ database: identity.schema, name: identity.name });
 };
 
 /**
- * The `DECLARE EXTERNAL TABLE` of an external table model (MYF-03 S3), strictly validated: a
- * qualified identity with no catalog, no unknown keys and a name equal to the table name, empty
- * options, no indexes, exactly the own keys a declaration carries at every level, columns in
- * model order carrying only an empty-property `NotNull` constraint, and only unnamed `PrimaryKey`
- * and `Unique` constraints whose single nonempty `properties.columns` string array resolves to
- * declared folded column keys, each named at most once. A key column is written with the declared
- * spelling of the column it resolves to, not its folded key. Content a declaration cannot carry —
- * options, indexes, unknown keys, named or part-based constraints, repeated, malformed or
+ * The `DECLARE EXTERNAL TABLE` of an external table model, strictly validated: a qualified
+ * identity with no catalog and a name equal to the table name, empty options, no indexes, columns
+ * in model order carrying only an empty-property `NotNull` constraint, and only unnamed
+ * `PrimaryKey` and `Unique` constraints whose single nonempty `properties.columns` string array
+ * resolves to declared folded column keys, each named at most once. A key column is written with
+ * the declared spelling of the column it resolves to, not its folded key. Content a declaration
+ * cannot carry — options, indexes, named or part-based constraints, repeated, malformed or
  * ambiguous keys, unsupported types — fails with `EncodeError`.
  */
 export const externalTableSyntax = (
@@ -703,12 +498,6 @@ export const externalTableSyntax = (
   Effect.gen(function* () {
     const { database, name } = yield* externalIdentityOf(table);
     const label = `External table ${database}.${name}`;
-    const unknownTableKey = unknownKey(table, tableKeys);
-    if (unknownTableKey !== undefined) {
-      return yield* refuse(
-        `${label} has an unknown key ${JSON.stringify(unknownTableKey)}, which a declaration cannot carry`,
-      );
-    }
     if (!isRecord(table.options) || Object.keys(table.options).length) {
       return yield* refuse(`${label} has options, which a declaration cannot carry`);
     }
@@ -726,12 +515,6 @@ export const externalTableSyntax = (
       if (!isRecord(column)) {
         return yield* refuse(`${label} has a column key that is not its folded name`);
       }
-      const unknownColumnKey = unknownKey(column, columnKeys);
-      if (unknownColumnKey !== undefined) {
-        return yield* refuse(
-          `${label} has a column with an unknown key ${JSON.stringify(unknownColumnKey)}, which a declaration cannot carry`,
-        );
-      }
       if (typeof column.name !== "string" || column.key !== foldKey(column.name)) {
         return yield* refuse(`${label} has a column key that is not its folded name`);
       }
@@ -741,14 +524,6 @@ export const externalTableSyntax = (
       declared.set(column.key, column.name);
       if (!Array.isArray(column.constraints)) {
         return yield* refuse(`${label}: column ${column.name} has malformed constraints`);
-      }
-      const unknownConstraintKey = column.constraints
-        .flatMap((item) => (isRecord(item) ? Object.keys(item) : []))
-        .find((key) => !constraintKeys.has(key));
-      if (unknownConstraintKey !== undefined) {
-        return yield* refuse(
-          `${label}: column ${column.name} has a constraint with an unknown key ${JSON.stringify(unknownConstraintKey)}, which a declaration cannot carry`,
-        );
       }
       if (
         column.constraints.length > 1 ||
@@ -789,12 +564,6 @@ export const externalTableSyntax = (
     let primary: ExternalTableElement | undefined;
     const uniques: ExternalTableElement[] = [];
     for (const item of primaryKeyFirst(table.constraints)) {
-      const unknownConstraintKey = isRecord(item) ? unknownKey(item, constraintKeys) : undefined;
-      if (unknownConstraintKey !== undefined) {
-        return yield* refuse(
-          `${label} has a constraint with an unknown key ${JSON.stringify(unknownConstraintKey)}, which a declaration cannot carry`,
-        );
-      }
       const properties: unknown = isRecord(item) ? item.properties : undefined;
       const columns = isRecord(properties) ? properties["columns"] : undefined;
       if (
@@ -837,16 +606,14 @@ export const externalTableSyntax = (
 
 /**
  * The `DECLARE EXTERNAL TABLE` statements of a model, including a JSON-restored one, in canonical
- * order (MYF-03 S3): the shape gate first, then the tables by key, each with its primary key
- * first and its `UNIQUE` constraints in model order. Content that a declaration cannot carry
- * fails with `EncodeError`.
+ * order: the tables by key, each with its primary key first and its `UNIQUE` constraints in model
+ * order. Content that a declaration cannot carry fails with `EncodeError`.
  */
 export const externalStatements = (
   model: DatabaseSchema,
   rules: ModelRules,
 ): Effect.Effect<readonly DeclareExternalTable[], EncodeError> =>
   Effect.gen(function* () {
-    yield* checkExternalShape(model);
     const tables = model.externals?.tables ?? [];
     for (const table of tables) {
       yield* externalIdentityOf(table);

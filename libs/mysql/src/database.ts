@@ -34,7 +34,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
-import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CreateDatabase } from "./codecs/create-database.ts";
@@ -52,17 +52,11 @@ import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { alterTableModel, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
-import {
-  dataStatementLabel,
-  dataStatementMeta,
-  dataStatementTable,
-  refuseUnknownTag,
-} from "./model/data-resolution.ts";
+import { dataStatementLabel, refuseUnknownTag } from "./model/data-resolution.ts";
 import type { DataResolutionContext } from "./model/data-resolution.ts";
 import {
   caseVariantExternal,
   checkExternalReference,
-  checkExternalShape,
   comparableExternalTables,
   externalDeclarationKey,
   externalKey,
@@ -70,6 +64,7 @@ import {
   externalStatements,
   externalTableModel,
   forwardExternalDeclaration,
+  modelExternals,
   nonAsciiAliasCandidate,
   nonAsciiAliasReason,
   orderExternalTables,
@@ -86,7 +81,7 @@ import {
   isSystemDatabase,
   systemDatabases,
 } from "./model/names.ts";
-import { checkNamespaceShape, namespaceStatement } from "./model/namespaces.ts";
+import { namespaceStatement } from "./model/namespaces.ts";
 import { normalForm } from "./model/normal-form.ts";
 import { modelRules, mysqlModelProfile } from "./model/profile.ts";
 import type { ModelProfile, ModelRules } from "./model/profile.ts";
@@ -128,19 +123,13 @@ const relationCaseKey = (identity: TableIdentity): string =>
  * they are the registries' own checks — and proven ASCII case variants are found by the key
  * registries and reported as case collisions, so this scan finds only the unproven pairs those
  * keys intentionally miss: a declaration never asserts an unproven case relationship and never
- * stays silent about a possible alias. Ill-typed identities are skipped, never compared.
+ * stays silent about a possible alias.
  */
 const unprovenDeclaration = (
   identity: TableIdentity,
   others: readonly TableIdentity[],
 ): TableIdentity | undefined =>
   others.find((item) => {
-    if (typeof item?.name !== "string") {
-      return false;
-    }
-    if (item.schema !== undefined && typeof item.schema !== "string") {
-      return false;
-    }
     const schemaRelation =
       identity.schema === undefined || item.schema === undefined
         ? identity.schema === item.schema
@@ -403,7 +392,7 @@ const walkSchema = (
       seedTables.filter((table) => {
         const schema = table.identity.schema;
         return (
-          typeof schema === "string" &&
+          schema !== undefined &&
           ![...namespaces.keys()].some((name) => {
             const relation = compareNameParts(name, schema);
             return relation === "exact" || relation === "case-variant";
@@ -426,7 +415,7 @@ const walkSchema = (
      */
     const ambiguousSeedNamespace = (table: DatabaseTable): string | undefined => {
       const schema = table.identity.schema;
-      return typeof schema === "string" && visibleSeeds().includes(table)
+      return schema !== undefined && visibleSeeds().includes(table)
         ? unprovenNamespace(schema)
         : undefined;
     };
@@ -435,7 +424,7 @@ const walkSchema = (
       const map = new Map<string, string>();
       for (const seed of visibleSeeds()) {
         const schema = seed.identity.schema;
-        if (typeof schema === "string") {
+        if (schema !== undefined) {
           const namespace = unprovenNamespace(schema);
           if (namespace !== undefined) {
             map.set(tableKey(seed.identity), namespace);
@@ -1653,13 +1642,9 @@ const walkSchema = (
         case "Delete":
         case "Insert": {
           if (data === undefined) {
-            // No internal data handler: a hand-built data statement fails closed, its shape
-            // validated before the target is read.
-            const table = dataStatementTable(statement);
+            // No internal data handler: a hand-built data statement fails closed.
             report(
-              table === undefined
-                ? { name: dataStatementMeta[statement._tag].placeholder }
-                : identityOf(table),
+              identityOf(statement.table),
               NotModelledYet,
               `${dataStatementLabel(statement)}: data statements are not supported yet`,
             );
@@ -1880,8 +1865,7 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       .toSorted(([a], [b]) => compareCodePoints(a, b)) as unknown as SchemaValue;
   // MYF-03 S3: externals are written in key order, the primary key first, so their comparator
   // canonicalizes exactly that ordering and nothing else — no changed column, key order or
-  // arity, constraint, identity or option is hidden. The own-key allowlists are enforced by the
-  // shape gate and the writer before this comparator ever runs.
+  // arity, constraint, identity or option is hidden.
   return (
     schemaValueEqual(
       (model.namespaces ?? []) as unknown as SchemaValue,
@@ -1909,8 +1893,7 @@ const schemaDocument = document(familyGrammar.schema, trivia);
  * duplicate or case-colliding managed namespaces are neither reported nor refused here — they
  * remain the managed checks' concern, so canonical's managed leniency is unchanged. An external
  * database no namespace declares at all remains allowed, and exact matches are the shared
- * gateway's `ExternalInManagedNamespace`, not this check's. Malformed managed entries are skipped,
- * never reported — `checkNamespaceShape` refuses them before any reader runs.
+ * gateway's `ExternalInManagedNamespace`, not this check's.
  *
  * Canonical runs this check before omitting a model's externals, which once dropped such tables
  * silently. fromSchema does not: its full encode/reparse walk already reports the same
@@ -1921,16 +1904,12 @@ const externalNamespaceCaseDiagnostics = (model: DatabaseSchema): readonly DiffD
   const exact = new Set<string>();
   const names: string[] = [];
   for (const namespace of model.namespaces ?? []) {
-    const identity: unknown = namespace.identity;
-    if (
-      !isRecord(identity) ||
-      identity["catalog"] !== undefined ||
-      typeof identity["name"] !== "string"
-    ) {
+    const { catalog, name } = namespace.identity;
+    if (catalog !== undefined) {
       continue;
     }
-    exact.add(identity["name"]);
-    names.push(identity["name"]);
+    exact.add(name);
+    names.push(name);
   }
   const reported = new Set<string>();
   const diagnostics: DiffDiagnostic[] = [];
@@ -1989,47 +1968,13 @@ export const checkExternalNamespaceCases = (
  *
  * Canonical runs this gate before omitting a model's externals, which once kept an aliased
  * reference silently; fromSchema does not — its full encode/reparse walk already reports these
- * diagnostics with all managed ones, in its own channel and precedence. Ill-typed identities are
- * skipped, never folded: the shape gates refuse them before any reader runs.
+ * diagnostics with all managed ones, in its own channel and precedence.
  */
 const externalReferenceCaseDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
-  const byKey = new Map<string, DatabaseTable>();
-  const byCaseKey = new Map<string, DatabaseTable>();
-  const events: DeclarationEvent[] = [];
-  for (const table of model.externals?.tables ?? []) {
-    const identity: unknown = table.identity;
-    if (!isRecord(identity) || typeof identity["name"] !== "string") {
-      continue;
-    }
-    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
-      continue;
-    }
-    const typed = identity as unknown as TableIdentity;
-    const key = tableKey(typed);
-    if (!byKey.has(key)) {
-      byKey.set(key, table);
-    }
-    const folded = externalReferencePartKey(typed);
-    if (!byCaseKey.has(folded)) {
-      byCaseKey.set(folded, table);
-    }
-    events.push({ external: true, identity: typed, position: 0 });
-  }
-  const externals: VisibleExternals = { byCaseKey, byKey };
-  const managedKeys = new Set<string>();
-  const managedCaseKeys = new Set<string>();
-  for (const relation of [...model.tables, ...(model.views ?? [])]) {
-    const identity: unknown = relation.identity;
-    if (!isRecord(identity) || typeof identity["name"] !== "string") {
-      continue;
-    }
-    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
-      continue;
-    }
-    const typed = identity as unknown as TableIdentity;
-    managedKeys.add(tableKey(typed));
-    managedCaseKeys.add(externalReferencePartKey(typed));
-  }
+  const { events, externals } = modelExternals(model);
+  const managed = [...model.tables, ...(model.views ?? [])].map(({ identity }) => identity);
+  const managedKeys = new Set(managed.map(tableKey));
+  const managedCaseKeys = new Set(managed.map(externalReferencePartKey));
   const diagnostics: DiffDiagnostic[] = [];
   /** The diagnostic of one reference, or `undefined` when it touches no external. */
   const referenceDiagnostic = (
@@ -2045,7 +1990,7 @@ const externalReferenceCaseDiagnostics = (model: DatabaseSchema): readonly DiffD
     if (managedKeys.has(key) || managedCaseKeys.has(externalReferencePartKey(target))) {
       return undefined; // managed precedence, as the walk's guard gives it
     }
-    if (byKey.has(key)) {
+    if (externals.byKey.has(key)) {
       return undefined; // an exact external reference resolves, as in the walk
     }
     const variant = caseVariantExternal(externals, target);
@@ -2096,19 +2041,8 @@ const externalReferenceCaseDiagnostics = (model: DatabaseSchema): readonly DiffD
   }
   for (const view of model.views ?? []) {
     const label = relationLabel(view.identity);
-    let reads: readonly TableIdentity[];
-    try {
-      reads = queryRelations(view.query as never);
-    } catch {
-      continue; // a malformed query reads nothing and is refused by its encoder
-    }
-    for (const target of reads) {
-      if (typeof target?.name !== "string") {
-        continue;
-      }
-      if (target.schema !== undefined && typeof target.schema !== "string") {
-        continue;
-      }
+    // A canonical view holds no query.
+    for (const target of view.query === null ? [] : queryRelations(view.query as never)) {
       const diagnostic = referenceDiagnostic(
         view.identity,
         target,
@@ -2149,8 +2083,7 @@ export const checkExternalReferenceCases = (
  * (neither part proven distinct, at least one unproven) is refused with the dedicated diagnostic
  * instead of being silently omitted. Exact duplicates and proven ASCII pairs are not flagged
  * here — they are the registries' own checks — so canonical's managed leniency and its
- * pure-ASCII behavior are unchanged. Ill-typed identities are skipped, never compared; the shape
- * gates refuse them before any reader runs.
+ * pure-ASCII behavior are unchanged.
  *
  * Canonical runs this scan before omitting a model's externals: the shared gateway proves the
  * declarations in an external-only model, which cannot see the managed relations, and the
@@ -2160,33 +2093,16 @@ export const checkExternalReferenceCases = (
  * channel and precedence.
  */
 const externalDeclarationAliasDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
-  const managed = [...model.tables, ...(model.views ?? [])].flatMap((relation) => {
-    const identity: unknown = relation.identity;
-    if (!isRecord(identity) || typeof identity["name"] !== "string") {
-      return [];
-    }
-    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
-      return [];
-    }
-    return [identity as unknown as TableIdentity];
-  });
+  const managed = [...model.tables, ...(model.views ?? [])].map(({ identity }) => identity);
   const diagnostics: DiffDiagnostic[] = [];
-  for (const table of orderExternalTables(model.externals?.tables ?? [])) {
-    const identity: unknown = table.identity;
-    if (!isRecord(identity) || typeof identity["name"] !== "string") {
-      continue;
-    }
-    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
-      continue;
-    }
-    const typed = identity as unknown as TableIdentity;
-    const alias = unprovenDeclaration(typed, managed);
+  for (const { identity } of orderExternalTables(model.externals?.tables ?? [])) {
+    const alias = unprovenDeclaration(identity, managed);
     if (alias !== undefined) {
       diagnostics.push({
         code: "UnprovenCaseAlias",
-        message: `External table ${relationLabel(typed)} may alias the managed relation ${relationLabel(alias)}: no Unicode fold is proven for their non-ASCII spellings, so the possible alias is refused; write the exact stored spelling`,
+        message: `External table ${relationLabel(identity)} may alias the managed relation ${relationLabel(alias)}: no Unicode fold is proven for their non-ASCII spellings, so the possible alias is refused; write the exact stored spelling`,
         side: "after",
-        table: typed,
+        table: identity,
       });
     }
   }
@@ -2213,8 +2129,6 @@ export const checkExternalDeclarationAliases = (
  * model's externals before anything writes or omits them, in one place for `fromSchema` and the
  * canonical model alike.
  *
- * - the defensive shape gate (`checkExternalShape`), so no core traversal can defect on a
- *   JSON-restored model — every malformed input fails as an `EncodeError`;
  * - the unsupported external objects — enums, comments, extensions, functions — refused by name,
  *   with the standing messages, over an external-only model so the collectors read nothing else;
  * - the declarations themselves, strictly validated and in canonical order (`externalStatements`);
@@ -2236,10 +2150,6 @@ export const externalDeclarations = (
   model: DatabaseSchema,
 ): Effect.Effect<readonly DeclareExternalTable[], EncodeError | SchemaDiffError> =>
   Effect.gen(function* () {
-    yield* checkExternalShape(model);
-    // The managed-namespace shape guard runs before every collector that reads namespaces,
-    // phase D's `validateDatabase` included (MYF-03 S3 review turn 10).
-    yield* checkNamespaceShape(model);
     // The external-only model the collectors read: nothing managed, so their labels and messages
     // are exactly the standing ones.
     const externalOnly: DatabaseSchema = {
@@ -2313,13 +2223,7 @@ export const externalDeclarations = (
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
     // The proof: encode, reparse, walk, and read the externals back as themselves.
-    const text = yield* schemaDocument
-      .encode(declarations)
-      .pipe(
-        Effect.catchDefect(() =>
-          refuse("Invalid constraint, expression or name in database model"),
-        ),
-      );
+    const text = yield* schemaDocument.encode(declarations);
     const decoded = yield* schemaDocument
       .decode(text)
       .pipe(Effect.mapError((error) => new EncodeError({ message: error.message })));
@@ -2359,13 +2263,6 @@ const fromSchema = (
     if (virtualTables.length) {
       return yield* refuse(virtualTablesUnsupported(virtualTables, rules.subsetName));
     }
-    // The defensive shape gate runs before every core traversal below, none of which may defect
-    // on a JSON-restored model's externals (MYF-03 S3 review).
-    yield* checkExternalShape(model);
-    // The managed-namespace shape guard runs before every managed collector below — the comment
-    // traversal first — so a JSON-restored namespace entry fails as an EncodeError, never a
-    // defect (MYF-03 S3 review turn 10).
-    yield* checkNamespaceShape(model);
     // ADR 0022: sequences are refused by name, never written without them.
     if (model.sequences?.length) {
       return yield* refuse(

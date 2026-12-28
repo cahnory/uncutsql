@@ -26,10 +26,8 @@ import {
 import { inheritCharset } from "../model/charsets.ts";
 import type { CharsetPair, CharsetRules } from "../model/charsets.ts";
 import { constraintNames } from "../model/constraint-names.ts";
-import { checkExternalShape } from "../model/externals.ts";
 import { charsetOption, charsetOptions, collationOption } from "../model/identity.ts";
 import { supportIndexes } from "../model/indexes.ts";
-import { checkNamespaceShape } from "../model/namespaces.ts";
 import { indexTypeOf, usingOption } from "../model/profile.ts";
 import { virtualTablesUnsupported } from "../model/virtual-tables.ts";
 import { primaryKeyName } from "./names.ts";
@@ -320,15 +318,6 @@ export const canonicalSchemaOf = (
         }),
       );
     }
-    // The defensive shape gate runs before every core traversal below, so no traversal can
-    // defect on a JSON-restored model's externals (MYF-03 S3 review).
-    yield* checkExternalShape(model);
-    // The managed-namespace shape guard runs before every managed collector below — the comment
-    // traversal first — so a JSON-restored namespace entry fails as an EncodeError, never a
-    // defect or the generic catch-defect (MYF-03 S3 review turn 10).
-    yield* checkNamespaceShape(model);
-    // The standing prework, inside the Effect error path: nothing here throws at call time, and
-    // the catchDefect below turns any residual defect into an EncodeError.
     const enums = enumObjects(model);
     if (enums.length) {
       return yield* Effect.fail(
@@ -426,12 +415,4 @@ export const canonicalSchemaOf = (
       .map(canonicalView)
       .toSorted((left, right) => byIdentity(left.identity, right.identity));
     return { namespaces, tables, ...(views.length ? { views } : {}) };
-  }).pipe(
-    Effect.catchDefect(() =>
-      Effect.fail(
-        new EncodeError({
-          message: "Database model contains malformed values the subset cannot read",
-        }),
-      ),
-    ),
-  );
+  });

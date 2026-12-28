@@ -472,19 +472,6 @@ test("a hand-built Truncate and a hand-built unknown tag fail closed in the publ
   const finding = only((result.failure as SchemaDiffError).diagnostics, "NotModelledYet");
   assert.equal(finding.message, "TRUNCATE TABLE t: data statements are not supported yet");
   assert.equal(finding.statement, 1);
-  // Malformed hand-built shapes fail closed too, without crashing.
-  for (const malformed of [
-    { _tag: "Truncate" },
-    { _tag: "Truncate", table: 42 },
-    { _tag: "Truncate", table: { name: 7 } },
-    { _tag: "Truncate", table: { database: 3, name: "t" } },
-  ]) {
-    const refused = run(
-      Effect.result(toDatabaseSchema([...ddl, malformed as unknown as Statement])),
-    );
-    assert.ok(Result.isFailure(refused), JSON.stringify(malformed));
-    only((refused.failure as SchemaDiffError).diagnostics, "NotModelledYet");
-  }
   // A hand-built tag outside the union is refused too.
   const unknown = run(
     Effect.result(toDatabaseSchema([...ddl, { _tag: "Whatever" } as unknown as Statement])),
@@ -510,29 +497,6 @@ test("a hand-built Delete fails closed publicly and replays through the internal
   const finding = only((result.failure as SchemaDiffError).diagnostics, "NotModelledYet");
   assert.equal(finding.message, "DELETE FROM t: data statements are not supported yet");
   assert.equal(finding.statement, 1);
-  // Malformed hand-built shapes fail closed too, without crashing.
-  for (const malformed of [
-    { _tag: "Delete" },
-    { _tag: "Delete", table: 42 },
-    { _tag: "Delete", table: { name: 7 } },
-  ]) {
-    const refused = run(
-      Effect.result(toDatabaseSchema([...ddl, malformed as unknown as Statement])),
-    );
-    assert.ok(Result.isFailure(refused), JSON.stringify(malformed));
-    only((refused.failure as SchemaDiffError).diagnostics, "NotModelledYet");
-  }
-  // A malformed hand-built Delete fails closed through the internal dispatch as well.
-  const malformedInternal = run(
-    Effect.result(
-      replayDataStatements([...statements, { _tag: "Delete" } as unknown as Statement]),
-    ),
-  );
-  assert.ok(Result.isFailure(malformedInternal), "the malformed internal Delete is accepted");
-  assert.equal(
-    only((malformedInternal.failure as SchemaDiffError).diagnostics, "NotModelledYet").message,
-    "DELETE FROM <unknown>: a malformed DELETE is not supported yet",
-  );
   // Internal dispatch: a hand-built valid Delete replays and emits its flow and use.
   const replayed = run(
     replayDataStatements([...statements, { _tag: "Delete", table: { name: "t" } }]),
@@ -1055,51 +1019,6 @@ test("a hand-built Insert fails closed publicly and replays through the internal
   const finding = only((result.failure as SchemaDiffError).diagnostics, "NotModelledYet");
   assert.equal(finding.message, "INSERT INTO t: data statements are not supported yet");
   assert.equal(finding.statement, 1);
-  // Malformed hand-built shapes fail closed too, without crashing.
-  for (const malformed of [
-    { _tag: "Insert" },
-    { _tag: "Insert", table: 42 },
-    { _tag: "Insert", table: { name: "t" } },
-    { _tag: "Insert", table: { name: "t" }, values: [] },
-    { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: 1 }] },
-    { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Whatever" }] },
-    { _tag: "Insert", columns: "id", table: { name: "t" }, values: [{ _tag: "Null" }] },
-    { _tag: "Insert", columns: [1], table: { name: "t" }, values: [{ _tag: "Null" }] },
-  ]) {
-    const refused = run(
-      Effect.result(toDatabaseSchema([...ddl, malformed as unknown as Statement])),
-    );
-    assert.ok(Result.isFailure(refused), JSON.stringify(malformed));
-    only((refused.failure as SchemaDiffError).diagnostics, "NotModelledYet");
-  }
-  // Malformed hand-built shapes fail closed through the internal dispatch as well, with no
-  // exception — sparse column and value lists included. The sparse arrays below are genuine holes
-  // (built by length assignment, since sparse literals are lint-forbidden): for…of reads a hole
-  // as undefined while some/map skip it, so they are malformed here instead of crashing foldKey
-  // on an undefined name.
-  const sparseColumns: unknown[] = [];
-  sparseColumns.length = 1;
-  const idThenHole: unknown[] = ["id"];
-  idThenHole.length = 2;
-  const sparseValues: unknown[] = [];
-  sparseValues.length = 1;
-  for (const malformed of [
-    { _tag: "Insert", table: { name: "t" } },
-    { _tag: "Insert", columns: sparseColumns, table: { name: "t" }, values: [{ _tag: "Null" }] },
-    { _tag: "Insert", columns: idThenHole, table: { name: "t" }, values: [{ _tag: "Null" }] },
-    { _tag: "Insert", columns: ["id"], table: { name: "t" }, values: sparseValues },
-    { _tag: "Insert", columns: "id", table: { name: "t" }, values: [{ _tag: "Null" }] },
-  ]) {
-    const refused = run(
-      Effect.result(replayDataStatements([...statements, malformed as unknown as Statement])),
-    );
-    assert.ok(Result.isFailure(refused), JSON.stringify(malformed));
-    assert.equal(
-      only((refused.failure as SchemaDiffError).diagnostics, "NotModelledYet").message,
-      "INSERT INTO t: a malformed INSERT is not supported yet",
-      JSON.stringify(malformed),
-    );
-  }
   // Internal dispatch: a hand-built valid Insert replays and emits its flow and use.
   const replayed = run(replayDataStatements([...statements, valid]));
   assert.equal(replayed.flows.length, 1);

@@ -142,8 +142,8 @@ test("lowerMigration refuses an external function by name, distinct from the clo
 });
 
 // Review turn 8: the shared external-validation gateway runs before the capability refusal, so
-// unsupported objects are refused by name and malformed shapes fail as EncodeError — never a
-// defect, never a silent drop — in fromDatabaseSchema and canonicalDatabaseSchema alike.
+// unsupported objects are refused by name, never dropped silently, in fromDatabaseSchema and
+// canonicalDatabaseSchema alike.
 
 const pair = { charset: "utf8mb4", collation: "utf8mb4_uca1400_ai_ci" };
 const defaults = { connection: pair, server: pair };
@@ -179,27 +179,7 @@ test("valid unsupported externals are refused by name in from and canonical (rev
   );
 });
 
-test("malformed externals fail as EncodeError, never a defect (review turn 8)", () => {
-  const shapes: DatabaseSchema[] = [
-    { externals: { tables: [null as never] }, namespaces: [], tables: [] },
-    { externals: { tables: {} as never }, namespaces: [], tables: [] },
-    { externals: { functions: [{} as never] }, namespaces: [], tables: [] },
-    { externals: null as never, namespaces: [], tables: [] },
-  ];
-  for (const model of shapes) {
-    const results: Result.Result<unknown, Error>[] = [
-      run(Effect.result(fromDatabaseSchema(model))),
-      run(Effect.result(canonicalDatabaseSchema(model, defaults))),
-    ];
-    for (const result of results) {
-      assert.ok(Result.isFailure(result), "the model is accepted");
-      assert.ok(result.failure instanceof Error);
-      assert.match(result.failure.message, /malformed externals/);
-    }
-  }
-});
-
-test("repeated key columns and unknown keys are refused before the capability refusal (review turn 8)", () => {
+test("repeated key columns are refused before the capability refusal (review turn 8)", () => {
   const repeated: DatabaseSchema = {
     externals: {
       tables: [
@@ -216,14 +196,6 @@ test("repeated key columns and unknown keys are refused before the capability re
     tables: [],
   };
   bothRefuse(repeated, /has a key naming the column id more than once/);
-  bothRefuse(
-    {
-      externals: { futureObjects: [], tables: [] },
-      namespaces: [],
-      tables: [],
-    } as unknown as DatabaseSchema,
-    /malformed externals: unknown key "futureObjects"/,
-  );
 });
 
 // Review turn 9: the case-aware external/namespace scope check is MySQL's and runs only for open

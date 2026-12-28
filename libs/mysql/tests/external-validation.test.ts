@@ -1,12 +1,7 @@
-// The shared external-validation gateway (MYF-03 S3, review turns 8-10): every reviewer
-// reproduction as a regression. Repeated folded columns within one key; unknown own keys at the
-// container, table, identity, column and constraint levels; malformed shapes that once defected
-// core traversals (and threw synchronously at canonical call time); unsupported or unprovable
-// externals that canonical once dropped silently; case-variant managed namespaces that canonical
-// once omitted (turn 9, canonical-only since turn 10); and malformed managed namespaces that
-// once defected collectors (turn 10). Every case runs through fromDatabaseSchema and
-// canonicalDatabaseSchema, over JSON-restored models, and must fail in the error channel — never
-// a defect, never a silent drop. Valid writer and canonical behavior is preserved.
+// The shared external-validation gateway, over fromDatabaseSchema and canonicalDatabaseSchema:
+// repeated key columns, unsupported or unprovable externals and case-variant managed namespaces
+// are refused in the error channel, never omitted silently. Valid writer and canonical behavior
+// is preserved, JSON-restored models included.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -21,7 +16,6 @@ import type {
   DatabaseTable,
 } from "@uncutsql/core";
 
-import { externalDeclarations } from "../src/database.ts";
 import type { MigrationPlan } from "../src/index.ts";
 import {
   canonicalDatabaseSchema,
@@ -33,7 +27,6 @@ import {
   toDatabaseSchema,
   trivia,
 } from "../src/index.ts";
-import { modelRules, mysqlModelProfile } from "../src/model/profile.ts";
 
 const schemaDocument = document(schema, trivia);
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
@@ -77,25 +70,13 @@ const modelWith = (tables: readonly DatabaseTable[]): DatabaseSchema => ({
 
 const json = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
-/**
- * Runs an effect builder that must not throw at call time (canonical once threw synchronously
- * before its Effect existed), then returns the result.
- */
-const callResult = (build: () => Effect.Effect<unknown, Error>) => {
-  const box: { effect?: Effect.Effect<unknown, Error> } = {};
-  assert.doesNotThrow(() => {
-    box.effect = build();
-  }, "the call threw synchronously instead of failing in the error channel");
-  return run(Effect.result(box.effect!));
-};
+/** Runs an effect builder, then returns the result. */
+const callResult = (build: () => Effect.Effect<unknown, Error>) => run(Effect.result(build()));
 
 const fromResult = (model: DatabaseSchema) => callResult(() => fromDatabaseSchema(model));
 
 const canonicalResult = (model: DatabaseSchema) =>
   callResult(() => canonicalDatabaseSchema(model, defaults));
-
-/** A copy of `value` with an extra own key, as a JSON-restored caller would hand over. */
-const withExtraKey = <T extends object>(value: T, key: string): T => ({ ...value, [key]: 1 });
 
 /** Both writers refuse the model, in the error channel, with a message matching `pattern`. */
 const refusedByBoth = (model: unknown, pattern: RegExp): void => {
@@ -133,65 +114,6 @@ test("repeated folded columns within one key are refused, both key kinds, writer
   assert.ok(Result.isSuccess(canonicalResult(modelWith([shared]))));
 });
 
-test("unknown own keys are refused at every level, over JSON-restored models", () => {
-  const column = base().columns[0]!;
-  const cases: readonly [string, unknown, RegExp][] = [
-    [
-      "container",
-      {
-        externals: { futureObjects: [], tables: [] },
-        namespaces: [],
-        tables: [],
-      } as unknown as DatabaseSchema,
-      /malformed externals: unknown key "futureObjects"/,
-    ],
-    ["table", modelWith([withExtraKey(base(), "futureField")]), /has an unknown key "futureField"/],
-    [
-      "identity",
-      modelWith([{ ...base(), identity: withExtraKey(base().identity, "future") }]),
-      /identity unsupported by the subset/,
-    ],
-    [
-      "column",
-      modelWith([{ ...base(), columns: [withExtraKey(column, "future"), base().columns[1]!] }]),
-      /has a column with an unknown key "future"/,
-    ],
-    [
-      "table constraint",
-      modelWith([
-        {
-          ...base(),
-          constraints: [
-            withExtraKey({ kind: "PrimaryKey", properties: { columns: ["id"] } }, "future"),
-          ],
-        },
-      ]),
-      /has a constraint with an unknown key "future"/,
-    ],
-    [
-      "column constraint",
-      modelWith([
-        {
-          ...base(),
-          columns: [
-            {
-              ...column,
-              constraints: [withExtraKey({ kind: "NotNull", properties: {} }, "future")],
-            },
-            base().columns[1]!,
-          ],
-        },
-      ]),
-      /column ID has a constraint with an unknown key "future"/,
-    ],
-  ];
-  for (const [what, model, pattern] of cases) {
-    refusedByBoth(model, pattern);
-    refusedByBoth(json(model), pattern);
-    assert.ok(true, what);
-  }
-});
-
 test("known optional fields keep their standing diagnostics", () => {
   refusedByBoth(
     modelWith([{ ...base(), comment: "hi" }]),
@@ -211,101 +133,6 @@ test("known optional fields keep their standing diagnostics", () => {
     modelWith([{ ...base(), identity: { catalog: "c", name: "t", schema: "app" } }]),
     /identity unsupported by the subset/,
   );
-});
-
-test("malformed shapes fail as EncodeError, never a defect, in fromSchema and canonical", () => {
-  const column = base().columns[0]!;
-  const shapes: readonly [string, unknown][] = [
-    ["externals null", { externals: null, namespaces: [], tables: [] }],
-    ["externals array", { externals: [], namespaces: [], tables: [] }],
-    ["tables not an array", { externals: { tables: {} }, namespaces: [], tables: [] }],
-    ["null table entry", { externals: { tables: [null] }, namespaces: [], tables: [] }],
-    ["empty function record", { externals: { functions: [{}] }, namespaces: [], tables: [] }],
-    [
-      "function without signature",
-      {
-        externals: {
-          functions: [{ definition: {}, identity: { name: "f", schema: "auth" }, name: "f" }],
-        },
-        namespaces: [],
-        tables: [],
-      },
-    ],
-    [
-      "function without definition",
-      {
-        externals: {
-          functions: [{ identity: { name: "f", schema: "auth" }, name: "f", signature: [] }],
-        },
-        namespaces: [],
-        tables: [],
-      },
-    ],
-    [
-      "function identity not a record",
-      {
-        externals: { functions: [{ definition: {}, identity: "x", name: "f", signature: [] }] },
-        namespaces: [],
-        tables: [],
-      },
-    ],
-    [
-      "function with unknown key",
-      {
-        externals: {
-          functions: [
-            withExtraKey(
-              { definition: {}, identity: { name: "f", schema: "auth" }, name: "f", signature: [] },
-              "future",
-            ),
-          ],
-        },
-        namespaces: [],
-        tables: [],
-      },
-    ],
-    [
-      "null column entry",
-      { externals: { tables: [{ ...base(), columns: [null] }] }, namespaces: [], tables: [] },
-    ],
-    [
-      "column constraints not an array",
-      {
-        externals: {
-          tables: [{ ...base(), columns: [{ ...column, constraints: {} }, base().columns[1]!] }],
-        },
-        namespaces: [],
-        tables: [],
-      },
-    ],
-    [
-      "commented table without identity",
-      {
-        externals: {
-          tables: [{ columns: [], comment: "x", constraints: [], name: "t", options: {} }],
-        },
-        namespaces: [],
-        tables: [],
-      },
-    ],
-    ["enum without identity", { externals: { enums: [{}] }, namespaces: [], tables: [] }],
-    ["extension without name", { externals: { extensions: [{}] }, namespaces: [], tables: [] }],
-  ];
-  for (const [what, model] of shapes) {
-    for (const result of [
-      fromResult(model as DatabaseSchema),
-      canonicalResult(model as DatabaseSchema),
-      fromResult(json(model) as DatabaseSchema),
-      canonicalResult(json(model) as DatabaseSchema),
-    ]) {
-      assert.ok(Result.isFailure(result), `${what} is accepted`);
-      assert.ok(
-        result.failure instanceof EncodeError,
-        `${what} failed as ${result.failure.constructor.name}: ${result.failure.message}`,
-      );
-      assert.match(result.failure.message, /malformed externals/, what);
-    }
-  }
 });
 
 test("unsupported external objects are refused by name in canonical too", () => {
@@ -334,6 +161,35 @@ test("unsupported external objects are refused by name in canonical too", () => 
   for (const [model, pattern] of cases) {
     refusedByBoth(model, pattern);
     refusedByBoth(json(model), pattern);
+  }
+});
+
+test("an external kind MySQL does not know is refused by name", () => {
+  const cases: readonly [DatabaseSchema, string][] = [
+    [
+      { externals: { publications: [{ name: "p" }] }, namespaces: [], tables: [] } as never,
+      "External publication p",
+    ],
+    [
+      {
+        externals: { foreignData: [{ kind: "server", name: "s" }] },
+        namespaces: [],
+        tables: [],
+      } as never,
+      "External server s",
+    ],
+  ];
+  for (const [model, label] of cases) {
+    refusedByBoth(
+      model,
+      new RegExp(`${label} cannot be written: the MySQL subset has no such external objects yet`),
+    );
+    const lowered = callResult(() => lowerMigration({ procedures: [] }, model, model));
+    assert.ok(Result.isFailure(lowered), `${label} lowers`);
+    assert.match(
+      lowered.failure.message,
+      new RegExp(`${label} cannot be written: the MySQL subset has no external objects yet`),
+    );
   }
 });
 
@@ -620,145 +476,11 @@ test("fromSchema keeps the full walk's structured case diagnostics, both directi
   }
 });
 
-test("malformed managed namespaces fail as EncodeError, never a defect, on every path (turn 10)", () => {
-  const rules = modelRules(mysqlModelProfile);
-  const gatewayResult = (model: unknown) =>
-    callResult(() => externalDeclarations(rules, model as DatabaseSchema));
-  const shapes: readonly [string, unknown, RegExp, RegExp][] = [
-    [
-      "null entry",
-      [null],
-      /malformed namespaces: a namespace entry is not a record/,
-      /malformed namespaces: a namespace entry is not a record/,
-    ],
-    [
-      "empty record",
-      [{}],
-      /malformed namespaces: a namespace identity is not a record/,
-      /malformed namespaces: a namespace identity is not a record/,
-    ],
-    [
-      "null identity",
-      [{ identity: null, name: "App", options: {} }],
-      /malformed namespaces: a namespace identity is not a record/,
-      /malformed namespaces: a namespace identity is not a record/,
-    ],
-    [
-      "primitive entry",
-      [5],
-      /malformed namespaces: a namespace entry is not a record/,
-      /malformed namespaces: a namespace entry is not a record/,
-    ],
-    [
-      "non-array",
-      {},
-      /declares its namespaces/,
-      /malformed namespaces: "namespaces" is not an array/,
-    ],
-  ];
-  for (const [what, namespaces, fromPattern, pattern] of shapes) {
-    for (const model of [
-      { namespaces, tables: [] },
-      { externals: { tables: [base()] }, namespaces, tables: [] },
-    ]) {
-      for (const value of [model, json(model)]) {
-        // Public from and canonical, and the direct gateway: all in the error channel, never a
-        // defect, never a silent success.
-        const from = fromResult(value as DatabaseSchema);
-        assert.ok(Result.isFailure(from), `${what} is accepted by fromSchema`);
-        assert.ok(from.failure instanceof EncodeError, `${what} defected in fromSchema`);
-        assert.match(from.failure.message, fromPattern, what);
-        for (const result of [canonicalResult(value as DatabaseSchema), gatewayResult(value)]) {
-          assert.ok(Result.isFailure(result), `${what} is accepted`);
-          assert.ok(
-            result.failure instanceof EncodeError,
-            `${what} failed as ${result.failure.constructor.name}: ${result.failure.message}`,
-          );
-          assert.match(result.failure.message, pattern, what);
-        }
-      }
-    }
-  }
-  // A malformed entry beside a valid namespace is refused cleanly, not skipped into a case
-  // report: [null, App] with external app.t refuses the namespaces, not the case variant.
-  const mixed = { externals: { tables: [base()] }, namespaces: [null, ns("App")], tables: [] };
-  for (const value of [mixed, json(mixed)]) {
-    for (const result of [
-      fromResult(value as DatabaseSchema),
-      canonicalResult(value as DatabaseSchema),
-      gatewayResult(value),
-    ]) {
-      assert.ok(Result.isFailure(result), "the model is accepted");
-      assert.ok(result.failure instanceof EncodeError);
-      assert.match(
-        result.failure.message,
-        /malformed namespaces: a namespace entry is not a record/,
-      );
-      assert.doesNotMatch(
-        result.failure.message,
-        /refers to database|spellings differ only by case/,
-      );
-    }
-  }
-  // Valid managed leniency passes the guard: case-colliding names and extra own keys are not
-  // restricted, and every path treats the model as before.
-  const lenient = { namespaces: [{ ...ns("App"), future: 1 }, ns("app")], tables: [] };
-  assert.ok(Result.isSuccess(canonicalResult(lenient as DatabaseSchema)));
-  assert.ok(Result.isSuccess(canonicalResult(json(lenient) as DatabaseSchema)));
-  assert.ok(Result.isSuccess(gatewayResult(lenient)));
-  const fromLenient = fromResult(lenient as DatabaseSchema);
-  assert.ok(Result.isFailure(fromLenient));
-  assert.doesNotMatch(fromLenient.failure.message, /malformed namespaces/);
-  assert.match(fromLenient.failure.message, /Databases App and app differ only by case/);
-});
-
-// MYF-03 G1: lowering runs the same defensive gate on both models before its collectors, pins
-// the shape error ahead of every plan diagnostic, and gates the external refusal by profile and
-// kind — the function refusal and the closed-profile refusal stay distinct.
+// Lowering refuses externals by profile and kind: the function refusal and the closed-profile
+// refusal stay distinct.
 
 const lowerResult = (before: DatabaseSchema, after: DatabaseSchema) =>
   callResult(() => lowerMigration({ procedures: [] }, before, after));
-
-test("lowering runs the defensive shape gate on both models before its collectors (MYF-03 G1)", () => {
-  const managed = modelOf("CREATE TABLE t (a INT)");
-  const shapes: readonly [string, unknown][] = [
-    ["externals null", null],
-    ["tables not an array", { tables: {} }],
-    ["null table entry", { tables: [null] }],
-    ["identity-less table", { tables: [{}] }],
-    ["empty function record", { functions: [{}] }],
-    ["enum without identity", { enums: [{}] }],
-    ["extension without name", { extensions: [{}] }],
-  ];
-  for (const [what, externals] of shapes) {
-    // The malformed model in the before position and in the after position alike.
-    for (const [before, after] of [
-      [{ ...managed, externals }, managed],
-      [managed, { ...managed, externals }],
-    ] as const) {
-      const result = lowerResult(before as DatabaseSchema, after as DatabaseSchema);
-      assert.ok(Result.isFailure(result), `${what} is accepted`);
-      assert.ok(
-        result.failure instanceof EncodeError,
-        `${what} failed as ${result.failure.constructor.name}: ${result.failure.message}`,
-      );
-      assert.match(result.failure.message, /malformed externals/, what);
-    }
-  }
-});
-
-test("lowering pins the shape error ahead of every plan diagnostic (MYF-03 G1)", () => {
-  // A reserved name would be a plan diagnostic; the malformed externals win as an EncodeError.
-  const reserved = modelOf("CREATE TABLE __uncutsql_x (a INT)");
-  const result = lowerResult(modelOf(""), {
-    ...reserved,
-    externals: { tables: [{}] },
-  } as unknown as DatabaseSchema);
-  assert.ok(Result.isFailure(result), "the model is accepted");
-  assert.ok(result.failure instanceof EncodeError, result.failure.constructor.name);
-  assert.match(result.failure.message, /malformed externals/);
-  assert.doesNotMatch(result.failure.message, /__uncutsql_/);
-});
 
 test("lowering gates the external refusal by profile and kind (MYF-03 G1)", () => {
   const managed = modelOf("CREATE TABLE t (a INT)");
@@ -814,85 +536,20 @@ test("lowering gates the external refusal by profile and kind (MYF-03 G1)", () =
   assert.deepEqual((valid.success as MigrationPlan).statements, []);
 });
 
-test("lowering's identity gate is total for every field the registries read (MYF-03 G1 review)", () => {
+test("lowering refuses an external identity with a catalog", () => {
   const managed = modelOf("CREATE TABLE t (a INT)");
-  const modelWithIdentity = (identity: unknown): DatabaseSchema =>
-    ({ ...managed, externals: { tables: [{ ...base(), identity }] } }) as unknown as DatabaseSchema;
-  const lowerWith = (migration: DatabaseMigration, model: DatabaseSchema) =>
-    callResult(() => lowerMigration(migration, model, model));
-  const procedureBearing: DatabaseMigration = {
-    procedures: [{ _tag: "DropTable", table: base() }],
+  const model: DatabaseSchema = {
+    ...managed,
+    externals: { tables: [{ ...base(), identity: { catalog: "c", name: "t", schema: "app" } }] },
   };
-  const migrations: readonly [string, DatabaseMigration][] = [
-    ["no procedures", { procedures: [] }],
-    ["procedure-bearing", procedureBearing],
-  ];
-  // Object, null and numeric schemas fail as typed EncodeErrors — never a TypeError from a
-  // registry fold — with and without procedures, the gate preceding every registry and every
-  // procedure refusal.
-  for (const [schemaLabel, schema] of [
-    ["object", { bad: true }],
-    ["null", null],
-    ["numeric", 7],
-  ] as const) {
-    for (const [procedureLabel, migration] of migrations) {
-      const model = modelWithIdentity({ name: "t", schema });
-      assert.doesNotThrow(() => lowerWith(migration, model), `${schemaLabel} schema threw`);
-      const result = lowerWith(migration, model);
-      assert.ok(Result.isFailure(result), `${schemaLabel} schema, ${procedureLabel}: accepted`);
-      assert.ok(
-        result.failure instanceof EncodeError,
-        `${schemaLabel} schema, ${procedureLabel}: ${result.failure.constructor.name}`,
-      );
-      assert.match(
-        result.failure.message,
-        /malformed externals: an external table identity has a schema that is not a string/,
-        `${schemaLabel} schema, ${procedureLabel}`,
-      );
-    }
-  }
-  // An ill-typed catalog fails in the same gate, before any procedure refusal.
-  for (const [procedureLabel, migration] of migrations) {
-    const badCatalog = lowerWith(
-      migration,
-      modelWithIdentity({ catalog: { bad: true }, name: "t", schema: "app" }),
-    );
-    assert.ok(Result.isFailure(badCatalog), `catalog object, ${procedureLabel}: accepted`);
-    assert.ok(badCatalog.failure instanceof EncodeError, badCatalog.failure.constructor.name);
-    assert.match(
-      badCatalog.failure.message,
-      /malformed externals: an external table identity has a catalog that is not a string/,
-    );
-  }
-  // A string catalog with no procedure reaches the writer's own typed refusal, so S3 writer
-  // behavior is unchanged through lowering. The procedure-bearing migration is doubly invalid —
-  // its DropTable targets the external table — and the procedure refusal precedes writer
-  // validation by design; that precedence is pinned here so later changes cannot alter it.
-  const stringCatalog = lowerWith(
-    { procedures: [] },
-    modelWithIdentity({ catalog: "c", name: "t", schema: "app" }),
-  );
-  assert.ok(Result.isFailure(stringCatalog), "catalog string, no procedures: accepted");
-  assert.ok(stringCatalog.failure instanceof EncodeError, stringCatalog.failure.constructor.name);
-  assert.match(
-    stringCatalog.failure.message,
-    /no catalog, a database and a name equal to the table name/,
-  );
-  const stringCatalogProcedure = lowerWith(
-    procedureBearing,
-    modelWithIdentity({ catalog: "c", name: "t", schema: "app" }),
-  );
-  assert.ok(
-    Result.isFailure(stringCatalogProcedure),
-    "catalog string, procedure-bearing: accepted",
-  );
-  assert.ok(
-    stringCatalogProcedure.failure instanceof MigrationPlanError,
-    stringCatalogProcedure.failure.constructor.name,
-  );
-  assert.match(stringCatalogProcedure.failure.message, /no procedure targets an external table/);
-  // An ill-typed name keeps the gate's existing message.
-  const badName = lowerWith({ procedures: [] }, modelWithIdentity({ name: 7, schema: "app" }));
-  assert.ok(Result.isFailure(badName) && badName.failure instanceof EncodeError);
-  assert.match(badName.failure.message, /no identity record with a name/);
+  const lowerWith = (migration: DatabaseMigration) =>
+    callResult(() => lowerMigration(migration, model, model));
+  // Without a procedure the writer refuses the identity.
+  const plain = lowerWith({ procedures: [] });
+  assert.ok(Result.isFailure(plain) && plain.failure instanceof EncodeError);
+  assert.match(plain.failure.message, /no catalog, a database and a name equal to the table name/);
+  // A procedure that targets the external table is refused first.
+  const targeted = lowerWith({ procedures: [{ _tag: "DropTable", table: base() }] });
+  assert.ok(Result.isFailure(targeted) && targeted.failure instanceof MigrationPlanError);
+  assert.match(targeted.failure.message, /no procedure targets an external table/);
 });

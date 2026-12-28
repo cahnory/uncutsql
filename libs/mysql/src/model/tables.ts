@@ -37,7 +37,13 @@ import {
   tableConstraintSyntax,
 } from "./constraints.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
-import { charsetOption, charsetOptions, collationOption, relationLabel } from "./identity.ts";
+import {
+  charsetOption,
+  charsetOptions,
+  collationOption,
+  modelIdentity,
+  relationLabel,
+} from "./identity.ts";
 import { tableIndexes } from "./indexes.ts";
 import type { DeclaredKey, GeneratedKey, LiveKey } from "./indexes.ts";
 import { foldKey } from "./names.ts";
@@ -394,14 +400,8 @@ export const tableSyntax = (
   indexTypes: readonly IndexType[] = [],
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
-    const identity = isRecord(table) && isRecord(table.identity) ? table.identity : undefined;
-    if (
-      identity === undefined ||
-      identity.catalog !== undefined ||
-      (identity.schema !== undefined && typeof identity.schema !== "string") ||
-      identity.name !== table.name ||
-      typeof table.name !== "string"
-    ) {
+    const identity = modelIdentity(table);
+    if (identity === undefined) {
       return yield* refuse(
         "Database model contains a table identity unsupported by the subset: no catalog, an optional database and a name equal to the table name",
       );

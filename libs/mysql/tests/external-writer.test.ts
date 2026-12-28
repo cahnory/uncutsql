@@ -182,32 +182,12 @@ test("the writer refuses every identity, option and index shape a declaration ca
       "External table app.t has options, which a declaration cannot carry",
     ],
     [
-      "malformed options",
-      { ...base(), options: "x" as never },
-      "External table app.t has options, which a declaration cannot carry",
-    ],
-    [
       "indexes",
       {
         ...base(),
         indexes: [{ key: "i", name: "i", terms: [], unique: false, where: null }],
       },
       "External table app.t has indexes, which a declaration cannot carry",
-    ],
-    [
-      "malformed indexes",
-      { ...base(), indexes: "x" as never },
-      'Database model contains malformed externals: an external table\'s "indexes" is not an array',
-    ],
-    [
-      "malformed columns",
-      { ...base(), columns: "x" as never },
-      'Database model contains malformed externals: an external table\'s "columns" is not an array',
-    ],
-    [
-      "malformed constraints",
-      { ...base(), constraints: "x" as never },
-      'Database model contains malformed externals: an external table\'s "constraints" is not an array',
     ],
   ];
   for (const [what, table, message] of cases) {
@@ -233,11 +213,6 @@ test("the writer refuses every column shape a declaration cannot carry", () => {
         columns: [base().columns[0]!, { ...base().columns[1]!, key: "id", name: "ID" }],
       },
       "External table app.t has two columns with the key id",
-    ],
-    [
-      "malformed column constraints",
-      column({ constraints: "x" }),
-      "Database model contains malformed externals: an external column's constraints are not an array",
     ],
     [
       "two NOT NULL constraints",
@@ -351,19 +326,7 @@ test("the writer refuses every key shape a declaration cannot carry", () => {
   }
 });
 
-test("the writer refuses malformed externals containers, comments, duplicates and managed databases", () => {
-  assert.equal(
-    refusalOf({ externals: "x" as never, namespaces: [], tables: [] }),
-    "Database model contains malformed externals",
-  );
-  assert.equal(
-    refusalOf({ externals: { tables: "x" as never }, namespaces: [], tables: [] }),
-    'Database model contains malformed externals: "tables" is not an array',
-  );
-  assert.equal(
-    refusalOf({ externals: { tables: [{} as never] }, namespaces: [], tables: [] }),
-    "Database model contains an external table identity unsupported by the subset: no catalog, a database and a name equal to the table name",
-  );
+test("the writer refuses comments, duplicates and managed databases", () => {
   // A comment is refused by the standing ADR 0029 check, externals included.
   assert.equal(
     refusalOf(modelWith([{ ...base(), comment: "hi" }])),
@@ -607,19 +570,6 @@ test("the canonical model omits external tables only after validating them", () 
   );
   assert.ok(Result.isFailure(badKey));
   assert.equal(badKey.failure.message, "External table app.t has a key on undeclared column nope");
-  const malformed = run(
-    Effect.result(
-      canonicalDatabaseSchema(
-        { externals: { tables: "x" as never }, namespaces: [], tables: [] },
-        defaults,
-      ),
-    ),
-  );
-  assert.ok(Result.isFailure(malformed));
-  assert.equal(
-    malformed.failure.message,
-    'Database model contains malformed externals: "tables" is not an array',
-  );
   // The canonical form is stable under JSON restoration, externals included.
   assert.deepEqual(
     run(canonicalDatabaseSchema(JSON.parse(JSON.stringify(value)) as DatabaseSchema, defaults)),

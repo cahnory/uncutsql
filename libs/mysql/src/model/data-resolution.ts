@@ -11,7 +11,6 @@ import type {
   TableIdentity,
   ValueExpression,
 } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
 
 import type { TableName } from "../codecs/create-table/clauses.ts";
 import { canonicalIntegerText } from "../codecs/data-statements.ts";
@@ -71,65 +70,27 @@ export interface DataStatementFacts {
 }
 
 /** The per-tag metadata of the internal data statements, exhaustive over `DataStatement`. */
-export const dataStatementMeta: Readonly<
+const dataStatementMeta: Readonly<
   Record<
     DataStatement["_tag"],
     {
-      readonly kind: string;
       readonly noun: string;
-      readonly placeholder: string;
       readonly verb: string;
     }
   >
 > = {
-  Delete: { kind: "DELETE", noun: "deleted", placeholder: "<delete>", verb: "DELETE FROM" },
-  Insert: { kind: "INSERT", noun: "inserted", placeholder: "<insert>", verb: "INSERT INTO" },
-  Truncate: {
-    kind: "TRUNCATE",
-    noun: "truncated",
-    placeholder: "<truncate>",
-    verb: "TRUNCATE TABLE",
-  },
+  Delete: { noun: "deleted", verb: "DELETE FROM" },
+  Insert: { noun: "inserted", verb: "INSERT INTO" },
+  Truncate: { noun: "truncated", verb: "TRUNCATE TABLE" },
 };
 
-/**
- * The target name of a hand-built data statement, validated before it is read: a plain record
- * with a string `name` and an absent or string `database`. Anything else is malformed.
- */
-export const dataStatementTable = (statement: DataStatement): TableName | undefined => {
-  const table: unknown = (statement as { readonly table?: unknown }).table;
-  if (typeof table !== "object" || table === null || Array.isArray(table)) {
-    return undefined;
-  }
-  const { database, name } = table as { readonly database?: unknown; readonly name?: unknown };
-  if (typeof name !== "string" || (database !== undefined && typeof database !== "string")) {
-    return undefined;
-  }
-  return { ...(database === undefined ? {} : { database }), name };
-};
-
-/** The bare target label of a hand-built data statement for messages, shape-validated. */
-const dataStatementName = (statement: DataStatement): string => {
-  const table = dataStatementTable(statement);
-  return table === undefined
-    ? "<unknown>"
-    : relationLabel(relationIdentity(table.database, table.name));
-};
-
-/** The verb of a hand-built data statement, as the walk's target check and messages read it. */
-const dataStatementVerb = (statement: DataStatement): string =>
-  dataStatementMeta[statement._tag].verb;
-
-/**
- * The message prefix of a hand-built data statement — `TRUNCATE TABLE name`, `DELETE FROM name`
- * or `INSERT INTO name`, with `<unknown>` for a malformed target.
- */
-export const dataStatementLabel = (statement: DataStatement): string =>
-  `${dataStatementVerb(statement)} ${dataStatementName(statement)}`;
+/** The message prefix of a data statement: `TRUNCATE TABLE name`, `DELETE FROM name` or `INSERT INTO name`. */
+export const dataStatementLabel = ({ _tag, table }: DataStatement): string =>
+  `${dataStatementMeta[_tag].verb} ${relationLabel(relationIdentity(table.database, table.name))}`;
 
 /**
  * The shared guards of one managed data statement (MYF-05 restricted internal slice), in the
- * ratified order: the shape validated by `dataStatementTable`, the walk's own target check —
+ * ratified order: the walk's own target check —
  * unknown, view, case-mismatch and qualified-database targets keep their original diagnostics —
  * then the temporary boundary: no foreign keys of the target, no managed foreign key referencing
  * it, and no external table present, each NotModelledYet with no flow or use. This is a
@@ -142,16 +103,7 @@ const managedDataTarget = (
 ): TableIdentity | undefined => {
   const meta = dataStatementMeta[statement._tag];
   const what = dataStatementLabel(statement);
-  const table = dataStatementTable(statement);
-  if (table === undefined) {
-    context.report(
-      { name: dataStatementName(statement) },
-      NotModelledYet,
-      `${what}: a malformed ${meta.kind} is not supported yet`,
-    );
-    return undefined;
-  }
-  const identity = context.identityOf(table);
+  const identity = context.identityOf(statement.table);
   if (!context.existing(identity, "table", meta.verb)) {
     return undefined;
   }
@@ -241,57 +193,6 @@ export const resolveDelete = (
   };
 };
 
-/** The shape of a hand-built Insert, validated before anything else is read. */
-interface InsertShape {
-  readonly columns: readonly string[] | undefined;
-  readonly table: TableName;
-  readonly values: readonly InsertValue[];
-}
-
-/**
- * The shape of a hand-built Insert: the shared table shape, an absent or string-array column
- * list, and one nonempty row of Null/Integer cells. Anything else is malformed.
- */
-const insertShape = (statement: Insert): InsertShape | undefined => {
-  const table = dataStatementTable(statement);
-  if (table === undefined) {
-    return undefined;
-  }
-  const columns: unknown = (statement as { readonly columns?: unknown }).columns;
-  if (columns !== undefined) {
-    if (!Array.isArray(columns)) {
-      return undefined;
-    }
-    // for…of observes array holes as undefined, unlike some/map, so a sparse hand-built list is
-    // malformed here instead of crashing foldKey on an undefined name later.
-    for (const item of columns) {
-      if (typeof item !== "string") {
-        return undefined;
-      }
-    }
-  }
-  const values: unknown = (statement as { readonly values?: unknown }).values;
-  if (!Array.isArray(values) || values.length === 0) {
-    return undefined;
-  }
-  for (const value of values) {
-    if (!isRecord(value)) {
-      return undefined;
-    }
-    if (value["_tag"] === "Null") {
-      continue;
-    }
-    if (value["_tag"] !== "Integer" || typeof value["text"] !== "string") {
-      return undefined;
-    }
-  }
-  return {
-    columns: columns as readonly string[] | undefined,
-    table,
-    values: values as readonly InsertValue[],
-  };
-};
-
 /**
  * The canonical model type of a column `dataType`, or undefined when it does not round-trip.
  * Local to this slice: the exported `fromDataType`/`toDataType` round-trip, the same proof the
@@ -360,21 +261,14 @@ const provenValue = (
     }
     return { _tag: "Null" };
   }
-  // Integer cell: re-validate the canonical text (hand-built statements included), then prove the
-  // exact BigInt against the domain bounds and the JS-safe bounds before converting to number.
+  // Integer cell: re-validate the canonical text, then prove the exact BigInt against the domain
+  // bounds and the JS-safe bounds before converting to number.
   if (!canonicalIntegerText(cell.text)) {
     return refuse(`value ${cell.text} for column ${column.name} is not supported yet`);
   }
-  let exact: bigint;
-  let minimum: bigint | undefined;
-  let maximum: bigint | undefined;
-  try {
-    exact = BigInt(cell.text);
-    minimum = domain.minimum === undefined ? undefined : BigInt(domain.minimum);
-    maximum = domain.maximum === undefined ? undefined : BigInt(domain.maximum);
-  } catch {
-    return refuse(`value ${cell.text} for column ${column.name} is not supported yet`);
-  }
+  const exact = BigInt(cell.text);
+  const minimum = domain.minimum === undefined ? undefined : BigInt(domain.minimum);
+  const maximum = domain.maximum === undefined ? undefined : BigInt(domain.maximum);
   if ((minimum !== undefined && exact < minimum) || (maximum !== undefined && exact > maximum)) {
     return refuse(
       `value ${cell.text} for column ${column.name} is out of range, which is not supported yet`,
@@ -390,8 +284,8 @@ const provenValue = (
 };
 
 /**
- * Resolves one Insert of the internal replay (MYF-05 restricted slice): the shape of a hand-built
- * statement, the shared managed-statement guards, then the unknown-name pass — after the
+ * Resolves one Insert of the internal replay (MYF-05 restricted slice): the shared
+ * managed-statement guards, then the unknown-name pass — after the
  * target/FK/external guards and before duplicate, arity and coverage checks, so a genuine unknown
  * column is never masked by a NotModelledYet — then the wholesale boundary on tables with a
  * default, AUTO_INCREMENT, generated column or CHECK, folded
@@ -406,22 +300,13 @@ export const resolveInsert = (
   context: DataResolutionContext,
 ): DataStatementFacts | undefined => {
   const what = dataStatementLabel(statement);
-  const shape = insertShape(statement);
-  if (shape === undefined) {
-    context.report(
-      { name: dataStatementName(statement) },
-      NotModelledYet,
-      `${what}: a malformed INSERT is not supported yet`,
-    );
-    return undefined;
-  }
   const identity = managedDataTarget(statement, context);
   if (identity === undefined) {
     return undefined;
   }
   const target = context.relations.get(tableKey(identity))!;
   const label = relationLabel(identity);
-  const listed = shape.columns;
+  const listed = statement.columns;
   const names = listed ?? target.columns.map((column) => column.name);
   const byKey = new Map(target.columns.map((column) => [column.key, column]));
   const pairs: { readonly column: DatabaseColumn; readonly written: string }[] = [];
@@ -473,11 +358,11 @@ export const resolveInsert = (
     seen.add(column.key);
   }
   if (listed !== undefined) {
-    if (pairs.length !== shape.values.length) {
+    if (pairs.length !== statement.values.length) {
       context.report(
         identity,
         NotModelledYet,
-        `${what}: ${shape.values.length} values for ${pairs.length} listed columns, which is not supported yet`,
+        `${what}: ${statement.values.length} values for ${pairs.length} listed columns, which is not supported yet`,
       );
       return undefined;
     }
@@ -489,11 +374,11 @@ export const resolveInsert = (
       );
       return undefined;
     }
-  } else if (shape.values.length !== target.columns.length) {
+  } else if (statement.values.length !== target.columns.length) {
     context.report(
       identity,
       NotModelledYet,
-      `${what}: ${shape.values.length} values for the ${target.columns.length} columns of ${label}, which is not supported yet`,
+      `${what}: ${statement.values.length} values for the ${target.columns.length} columns of ${label}, which is not supported yet`,
     );
     return undefined;
   }
@@ -513,7 +398,7 @@ export const resolveInsert = (
   const assignments: { readonly column: string; readonly value: ValueExpression }[] = [];
   for (const [index, { column }] of pairs.entries()) {
     const value = provenValue(
-      shape.values[index]!,
+      statement.values[index]!,
       column,
       semantic.get(column.key),
       what,
