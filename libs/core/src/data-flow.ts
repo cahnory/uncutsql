@@ -23,76 +23,11 @@ export interface ColumnRef {
   readonly table: TableIdentity;
 }
 
-/**
- * A column read, with the statement-local version of the content it reads (ADR 0065 Decision 3.5).
- * Read positions only: identities, targets, tracing and reporting stay plain `ColumnRef`s.
- */
-export type VersionedColumnRef = ColumnRef & {
-  /**
-   * Absent or 0: the content the statement starts from. A positive safe integer: the content after
-   * the Nth latest prior assignment to the column in the same statement, when the flow backs it.
-   * Any other number is malformed.
-   */
-  readonly version?: number;
-};
-
-/** The class of a read's `version`: the statement input, a positive ordinal, or malformed. */
-export type VersionClass = "input" | "malformed" | "positive";
-
-/** The class of `ref`'s `version`: absent or 0 is the input; a positive safe integer is positive. */
-export const versionClass = (ref: { readonly version?: number }): VersionClass => {
-  const { version } = ref;
-  if (version === undefined || version === 0) {
-    return "input";
-  }
-  return Number.isSafeInteger(version) && version > 0 ? "positive" : "malformed";
-};
-
-/** Whether `value` reads any column at a positive or malformed version, conditions included. */
-export const hasNonInputRead = (value: ValueExpression): boolean =>
-  columnsRead(value).some((ref) => versionClass(ref) !== "input");
-
-/** Whether `condition` reads any column at a positive or malformed version. */
-export const conditionHasNonInputRead = (condition: Condition): boolean =>
-  conditionValues(condition).some(hasNonInputRead);
-
-/**
- * Whether a flow reads any column at a positive or malformed version in the positions composition
- * and the checks read: assignment values, the row condition, the declared reads and structure-step
- * contents. Absent/0-only flows take the pre-version paths unchanged.
- */
-export const flowHasNonInputRead = (flow: StatementFlow): boolean => {
-  if (flow._tag === "StructureFlow") {
-    return flow.steps.some((step) =>
-      step._tag === "TableCreated"
-        ? step.columns.some(({ content }) => hasNonInputRead(content))
-        : step._tag === "ColumnAdded"
-          ? hasNonInputRead(step.content)
-          : step._tag === "ColumnConverted"
-            ? hasNonInputRead(step.value)
-            : false,
-    );
-  }
-  return (
-    flow.assignments.some(({ value }) => hasNonInputRead(value)) ||
-    (flow.rows.shape._tag === "Filtered" && conditionHasNonInputRead(flow.rows.shape.condition)) ||
-    (flow.reads !== "every table" && flow.reads.some((ref) => versionClass(ref) !== "input"))
-  );
-};
-
-/**
- * The shape a flow composes and the checks read: a Filtered condition holding a positive or
- * malformed read version selects statement-local content, so the row shape is exactly Opaque for
- * every consumer (ADR 0065 Decision 3.5). Anything else is the same object.
- */
-export const normalizedShape = (shape: RowShape): RowShape =>
-  shape._tag === "Filtered" && conditionHasNonInputRead(shape.condition)
-    ? { _tag: "Opaque" }
-    : shape;
-
 export type ValueExpression =
-  | (VersionedColumnRef & {
+  | (ColumnRef & {
       readonly _tag: "Column";
+      /** The state of the column the statement reads (ADR 0048 Decision 4). */
+      readonly version?: number;
     })
   | {
       readonly _tag: "Literal";
@@ -132,7 +67,7 @@ export type ValueExpression =
       readonly else: ValueExpression;
     }
   /** Anything not modeled: reads the listed columns and may produce any value. */
-  | { readonly _tag: "Opaque"; readonly reads: readonly VersionedColumnRef[] };
+  | { readonly _tag: "Opaque"; readonly reads: readonly ColumnRef[] };
 
 export type Condition =
   | { readonly _tag: "IsNull"; readonly negated: boolean; readonly value: ValueExpression }
@@ -144,7 +79,7 @@ export type Condition =
     }
   | { readonly _tag: "And" | "Or"; readonly conditions: readonly Condition[] }
   | { readonly _tag: "Not"; readonly condition: Condition }
-  | { readonly _tag: "OpaqueCondition"; readonly reads: readonly VersionedColumnRef[] };
+  | { readonly _tag: "OpaqueCondition"; readonly reads: readonly ColumnRef[] };
 
 export type RowShape =
   | { readonly _tag: "Total" }
@@ -212,7 +147,7 @@ export interface DataFlow extends FlowBase {
   /** What the fit verdicts compare, at the statement. Absent: no verdict for the flow. */
   readonly domains?: {
     /** The values each column the flow reads may hold. */
-    readonly reads: readonly { readonly column: VersionedColumnRef; readonly holds: ValueDomain }[];
+    readonly reads: readonly { readonly column: ColumnRef; readonly holds: ValueDomain }[];
     /** The target as at the statement, for the fit guard hook. */
     readonly table?: DatabaseTable;
     /** The valid values of the target columns; a column without an entry is not checked. */
@@ -231,7 +166,7 @@ export interface DataFlow extends FlowBase {
     | { readonly kind: "integrity"; readonly table?: TableIdentity };
   readonly mayAbort: boolean;
   /** Every column read, conditions included. */
-  readonly reads: "every table" | readonly VersionedColumnRef[];
+  readonly reads: "every table" | readonly ColumnRef[];
   readonly rows: { readonly shape: RowShape; readonly sources: readonly TableIdentity[] };
   /** Tables written by the triggers and foreign-key actions the statement fires. */
   readonly sideWrites: "every table" | readonly TableIdentity[];
@@ -606,8 +541,8 @@ export const conditionValues = (condition: Condition): readonly ValueExpression[
 /** The columns `value` reads; `whenReads` says what a `Case` condition contributes. */
 const readsOf = (
   value: ValueExpression,
-  whenReads: (condition: Condition) => readonly VersionedColumnRef[],
-): readonly VersionedColumnRef[] => {
+  whenReads: (condition: Condition) => readonly ColumnRef[],
+): readonly ColumnRef[] => {
   const of = (item: ValueExpression) => readsOf(item, whenReads);
   switch (value._tag) {
     case "Column": {
@@ -634,12 +569,12 @@ const readsOf = (
   }
 };
 
-/** Every column read, `Case` conditions included, at the versions the dialect stated. */
-export const columnsRead = (value: ValueExpression): readonly VersionedColumnRef[] =>
+/** Every column read, `Case` conditions included. */
+export const columnsRead = (value: ValueExpression): readonly ColumnRef[] =>
   readsOf(value, (condition) => conditionValues(condition).flatMap(columnsRead));
 
 /** The columns whose values may end up in `value`: `Case` conditions excluded. */
-export const valueReads = (value: ValueExpression): readonly VersionedColumnRef[] =>
+export const valueReads = (value: ValueExpression): readonly ColumnRef[] =>
   readsOf(value, () => []);
 
 const conditionHasOpaque = (condition: Condition): boolean =>
@@ -669,15 +604,8 @@ const hasOpaque = (value: ValueExpression): boolean => {
   }
 };
 
-/**
- * Whether `value` is the input read of `source`. Input-only proof: a positive or malformed version
- * reads statement-local content, never the input column, so it proves nothing about the input.
- */
 const isColumn = (value: ValueExpression, source: ColumnRef) =>
-  value._tag === "Column" &&
-  versionClass(value) === "input" &&
-  value.column === source.column &&
-  sameTable(value.table, source.table);
+  value._tag === "Column" && value.column === source.column && sameTable(value.table, source.table);
 
 const isConversion = (
   value: ValueExpression,
@@ -728,12 +656,7 @@ const isFallback = (
     isConversion(branch!.then, source, types, kind) &&
     conditionValues(branch!.when)
       .flatMap(columnsRead)
-      .every(
-        (read) =>
-          versionClass(read) === "input" &&
-          read.column === source.column &&
-          sameTable(read.table, source.table),
-      )
+      .every((read) => read.column === source.column && sameTable(read.table, source.table))
   );
 };
 
@@ -817,10 +740,6 @@ const isPlumbingAssignment = (
   from: TableIdentity,
   value: ValueExpression,
 ): boolean => {
-  // Input-only proof: a positive or malformed read version proves nothing about the input.
-  if (hasNonInputRead(value)) {
-    return false;
-  }
   const survivor = traceForward(later, written);
   const target = survivor && findTable(input.after, survivor.table);
   const virtual = target !== undefined && isVirtualRelation(target);
@@ -855,7 +774,6 @@ const isPlumbingAssignment = (
       "content" in created &&
       created.content !== undefined &&
       !hasOpaque(created.content) &&
-      !hasNonInputRead(created.content) &&
       schemaValueEqual(withoutDomains(value), withoutDomains(created.content))
     );
   }
@@ -899,8 +817,6 @@ const isPlumbingFlow = (
     others.length > 0 ||
     rows.shape._tag !== "Total" ||
     reads === "every table" ||
-    // Input-only proof: a positive or malformed read version proves nothing about the input.
-    reads.some((ref) => versionClass(ref) !== "input") ||
     sideWrites === "every table" ||
     sideWrites.length > 0 ||
     assignments.length === 0 ||
@@ -925,22 +841,14 @@ const mayCollide = (a: DataFlow, b: DataFlow) =>
   (!a.target || !b.target || sameTable(a.target, b.target)) &&
   (a.disjointGroup === undefined || a.disjointGroup !== b.disjointGroup);
 
-/**
- * `flow` when which rows it writes, and with what, cannot be known. Read versions are preserved:
- * erasing a positive or malformed version here would read it as the input, which is unproven.
- * Absent and explicit 0 read the input and reconstruct as at HEAD, without the version key.
- */
+/** `flow` when which rows it writes, and with what, cannot be known. */
 const unpredictable = (flow: DataFlow): DataFlow => ({
   ...flow,
   assignments: flow.assignments.map(({ column, value }) => ({
     column,
     value: {
       _tag: "Opaque",
-      reads: columnsRead(value).map(({ column, table, version }) => ({
-        column,
-        table,
-        ...(version === undefined || version === 0 ? {} : { version }),
-      })),
+      reads: columnsRead(value).map(({ column, table }) => ({ column, table })),
     },
   })),
   rows: { ...flow.rows, shape: { _tag: "Opaque" } },
@@ -971,72 +879,6 @@ export const statementGroups = (
         : flow,
     ),
   );
-};
-
-/** Whether a flow side-writes at all: any side write, to its own target, another table or every table. */
-const hasSideWrites = (flow: DataFlow): boolean =>
-  flow.sideWrites === "every table" || flow.sideWrites.length > 0;
-
-/**
- * The single flow of `group` whose positive read versions may be backed (ADR 0065 Decision 3.5),
- * evaluated on `statementGroups` output after the collision transformation: exactly one content-
- * writing data flow and no structure step, that flow a non-guard Total own-table single-source
- * update with distinct assignment targets and no side writes of its own. Ordinary writers must be
- * non-guard, but any side-writing flow counts regardless of guard: a read-only or guarded flow
- * that side-writes disqualifies the backing, and any side write on the candidate itself — own
- * target, other table or every table — leaves its statement-local history unmodeled, so its
- * positive reads are unbacked as well. Guard, read-only and empty-structure flows without side
- * writes do not disqualify it.
- */
-export const backedUpdateOf = (group: readonly StatementFlow[]): DataFlow | undefined => {
-  const writers = group.filter(
-    (flow): flow is DataFlow =>
-      flow._tag === "DataFlow" && ((!flow.guard && flow.write !== "none") || hasSideWrites(flow)),
-  );
-  if (
-    writers.length !== 1 ||
-    group.some((flow) => flow._tag === "StructureFlow" && flow.steps.length > 0)
-  ) {
-    return undefined;
-  }
-  const flow = writers[0]!;
-  if (
-    flow.guard ||
-    flow.write !== "update" ||
-    flow.target === undefined ||
-    hasSideWrites(flow) ||
-    flow.rows.shape._tag !== "Total" ||
-    flow.rows.sources.length !== 1 ||
-    !sameTable(flow.rows.sources[0]!, flow.target)
-  ) {
-    return undefined;
-  }
-  const targets = new Set(flow.assignments.map(({ column }) => column));
-  return targets.size === flow.assignments.length ? flow : undefined;
-};
-
-/**
- * The latest prior assignment ordinal of `column` before the assignment at `index` in `flow`: the
- * only positive read version the flow backs at that read point. 0 when the column was not assigned
- * earlier; `undefined` when the flow has duplicate assignment targets (deferred).
- */
-export const latestPriorOrdinal = (
-  flow: DataFlow,
-  column: string,
-  index: number,
-): number | undefined => {
-  const seen = new Set<string>();
-  let ordinal = 0;
-  for (const [at, { column: target }] of flow.assignments.entries()) {
-    if (seen.has(target)) {
-      return undefined;
-    }
-    seen.add(target);
-    if (at < index && target === column) {
-      ordinal += 1;
-    }
-  }
-  return ordinal;
 };
 
 /**
@@ -1076,7 +918,7 @@ export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =
     });
 
 /** Anything not modeled: reads the listed columns and may produce any value. */
-export const opaque = (reads: readonly VersionedColumnRef[] = []): ValueExpression => ({
+export const opaque = (reads: readonly ColumnRef[] = []): ValueExpression => ({
   _tag: "Opaque",
   reads,
 });
@@ -1184,85 +1026,26 @@ const hasUnmodeled = (flow: DataFlow): boolean =>
   (flow.rows.shape._tag === "Filtered" && conditionHasOpaque(flow.rows.shape.condition)) ||
   flow.assignments.some(({ value }) => hasOpaque(value));
 
-/**
- * The version state of a flow's reads for equality: "absent" when every read is at the input
- * version, "positive" when positive versions appear, all backed by the flow itself, and "invalid"
- * when a version is malformed or positive without the flow's backing (ADR 0065 Decision 3.5).
- */
-const flowVersionState = (flow: DataFlow): "absent" | "invalid" | "positive" => {
-  const backing = backedUpdateOf([flow]);
-  let state: "absent" | "invalid" | "positive" = "absent";
-  const check = (ref: VersionedColumnRef, at: number) => {
-    const klass = versionClass(ref);
-    if (klass === "malformed") {
-      state = "invalid";
-    } else if (klass === "positive") {
-      if (
-        backing === undefined ||
-        flow.target === undefined ||
-        !sameTable(ref.table, flow.target) ||
-        latestPriorOrdinal(flow, ref.column, at) !== ref.version
-      ) {
-        state = "invalid";
-      } else if (state === "absent") {
-        state = "positive";
-      }
-    }
-  };
-  flow.assignments.forEach(({ value }, at) => {
-    columnsRead(value).forEach((ref) => check(ref, at));
+/** What the statement does: not where it is, its costs, nor the domains of what it touches. */
+const comparable = ({
+  costs: _costs,
+  document: _document,
+  domains: _domains,
+  statement: _statement,
+  ...flow
+}: DataFlow) =>
+  withoutDomains({
+    ...flow,
+    assignments: flow.assignments.toSorted((a, b) => (a.column < b.column ? -1 : 1)),
   });
-  if (flow.rows.shape._tag === "Filtered") {
-    conditionValues(flow.rows.shape.condition).forEach((value) => {
-      columnsRead(value).forEach((ref) => check(ref, 0));
-    });
-  }
-  if (flow.reads !== "every table") {
-    flow.reads.forEach((ref) => check(ref, flow.assignments.length));
-  }
-  return state;
-};
-
-/**
- * What the statement does: not where it is, its costs, nor the domains of what it touches. Backed
- * positive read versions make the assignment order significant, so `orderSignificant` keeps it.
- */
-const comparable = (flow: DataFlow, orderSignificant: boolean) => {
-  const {
-    costs: _costs,
-    document: _document,
-    domains: _domains,
-    statement: _statement,
-    ...rest
-  } = flow;
-  return withoutDomains({
-    ...rest,
-    assignments: orderSignificant
-      ? flow.assignments
-      : flow.assignments.toSorted((a, b) => (a.column < b.column ? -1 : 1)),
-  });
-};
 
 /**
  * Structural equality of two data flows, whatever their location and assignment order. False
  * whenever either flow holds an unmodeled part, even when they are the same object: an
- * equivalence that cannot be proven is a difference (ADR 0048, Decision 6). Backed positive read
- * versions make the assignment order significant (ADR 0065 Decision 3.5); a malformed or unbacked
- * version proves no equality. Domain metadata stays excluded.
+ * equivalence that cannot be proven is a difference (ADR 0048, Decision 6).
  */
-export const superficiallyEqual = (a: DataFlow, b: DataFlow): boolean => {
-  const stateA = flowVersionState(a);
-  const stateB = flowVersionState(b);
-  if (stateA === "invalid" || stateB === "invalid") {
-    return false;
-  }
-  const orderSignificant = stateA === "positive" || stateB === "positive";
-  return (
-    !hasUnmodeled(a) &&
-    !hasUnmodeled(b) &&
-    schemaValueEqual(comparable(a, orderSignificant), comparable(b, orderSignificant))
-  );
-};
+export const superficiallyEqual = (a: DataFlow, b: DataFlow): boolean =>
+  !hasUnmodeled(a) && !hasUnmodeled(b) && schemaValueEqual(comparable(a), comparable(b));
 
 const writesEveryTable = (flow: DataFlow) =>
   flow.sideWrites === "every table" || (flow.write !== "none" && !flow.target);
@@ -1303,8 +1086,7 @@ export const overlappingWrites = (a: DataFlow, b: DataFlow): boolean => {
 
 /**
  * Whether `later` may read what `earlier` wrote: a column it writes or side-writes, or every table
- * when it writes anything. Statement-local read versions are ignored: a versioned read still reads
- * its column, a documented conservative over-approximation.
+ * when it writes anything.
  */
 export const readsAfterWrite = (earlier: DataFlow, later: DataFlow): boolean => {
   const everything = writesEveryTable(earlier);

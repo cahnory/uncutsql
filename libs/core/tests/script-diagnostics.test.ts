@@ -29,8 +29,8 @@ const failed = (diagnostics: readonly DiffDiagnostic[]) =>
 
 /** An adapter that suppresses `External` codes and records the rest like PostgreSQL does. */
 const adapter = (log: string[]): ScriptDiagnosticsAdapter<string, Result> => ({
-  record: (accumulator, item, index, statement) => {
-    log.push(`record:${item.code}:${String(index)}:${String(statement)}`);
+  record: (accumulator, item, index) => {
+    log.push(`record:${item.code}:${String(index)}`);
     accumulator.localFailure = true;
     if (index === undefined) {
       return;
@@ -57,24 +57,13 @@ test("a successful replay gives the empty result without building a visitor", ()
   assert.equal(result.localFailure, false);
 });
 
-test("a failure that is not a SchemaDiffError is empty by default", () => {
+test("a failure that is not a SchemaDiffError is empty", () => {
   const log: string[] = [];
   const result = scriptDiagnosticsFrame(
     ["one"],
     () => Effect.fail(new ReplayError({ message: "boom" })),
     adapter(log),
   );
-  assert.deepEqual(log, []);
-  assert.deepEqual([...result.failed], []);
-  assert.equal(result.localFailure, false);
-});
-
-test("the adapter's own empty answer overrides the default", () => {
-  const log: string[] = [];
-  const result = scriptDiagnosticsFrame(["one"], () => failed([diagnostic("Local", 0)]), {
-    ...adapter(log),
-    empty: () => true,
-  });
   assert.deepEqual(log, []);
   assert.deepEqual([...result.failed], []);
   assert.equal(result.localFailure, false);
@@ -90,10 +79,10 @@ test("one visitor is built per failed script and answers for each diagnostic", (
   assert.deepEqual(log, [
     "visitor:one,two",
     "visit:Local:0:one",
-    "record:Local:0:one",
+    "record:Local:0",
     "visit:External:1:two",
     "visit:Local:1:two",
-    "record:Local:1:two",
+    "record:Local:1",
   ]);
   assert.deepEqual([...result.failed], [0, 1]);
   assert.equal(result.localFailure, true);
@@ -111,7 +100,7 @@ test("diagnostics keep their order, per statement and overall", () => {
   );
   assert.deepEqual(
     log.filter((entry) => entry.startsWith("record:")),
-    ["record:First:1:two", "record:Second:0:one", "record:Third:1:two"],
+    ["record:First:1", "record:Second:0", "record:Third:1"],
   );
   assert.deepEqual(result.shown.get(1), [first, third]);
   assert.deepEqual(result.shown.get(0), [second]);
@@ -128,7 +117,7 @@ test("a diagnostic without a statement reaches the visitor and the record as und
   assert.deepEqual(log, [
     "visitor:one",
     "visit:Indexless:undefined:undefined",
-    "record:Indexless:undefined:undefined",
+    "record:Indexless:undefined",
   ]);
   // The adapter counts the local failure but has no statement to fail or show.
   assert.equal(result.localFailure, true);

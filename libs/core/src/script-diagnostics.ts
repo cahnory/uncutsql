@@ -23,17 +23,11 @@ export interface ScriptDiagnosticAccumulator {
  * diagnostic moves `failed`, `shown` and the local-failure flag, and the result shape.
  */
 export interface ScriptDiagnosticsAdapter<S, R> {
-  /**
-   * Whether a replay failure carries no diagnostics to show. Defaults to failures that are not a
-   * `SchemaDiffError`.
-   */
-  readonly empty?: (failure: unknown) => boolean;
   /** Records one diagnostic the visitor did not suppress, in diagnostic order. */
   readonly record: (
     accumulator: ScriptDiagnosticAccumulator,
     diagnostic: DiffDiagnostic,
     index: number | undefined,
-    statement: S | undefined,
   ) => void;
   /** The result shape, read from the accumulators. */
   readonly result: (accumulator: ScriptDiagnosticAccumulator) => R;
@@ -49,9 +43,9 @@ export interface ScriptDiagnosticsAdapter<S, R> {
 
 /**
  * The script diagnostics frame: replays one document through the injected `replay`, run with
- * `Effect.runSync(Effect.result(...))`. A success, or a failure the adapter calls empty, gives
- * the adapter's result of untouched accumulators without building a visitor. Any other failure
- * builds the adapter's visitor once, then lets it suppress external diagnostics and record the
+ * `Effect.runSync(Effect.result(...))`. A success, or a failure that is not a `SchemaDiffError`,
+ * gives the adapter's result of untouched accumulators without building a visitor. A
+ * `SchemaDiffError` builds the adapter's visitor once, then lets it suppress external diagnostics and record the
  * rest, in diagnostic order.
  */
 export const scriptDiagnosticsFrame = <S, R>(
@@ -69,17 +63,17 @@ export const scriptDiagnosticsFrame = <S, R>(
     return adapter.result(accumulator);
   }
   const failure: unknown = result.failure;
-  if (adapter.empty?.(failure) ?? !(failure instanceof SchemaDiffError)) {
+  if (!(failure instanceof SchemaDiffError)) {
     return adapter.result(accumulator);
   }
   const visit = adapter.visitor(statements);
-  for (const diagnostic of (failure as SchemaDiffError).diagnostics) {
+  for (const diagnostic of failure.diagnostics) {
     const index = diagnostic.statement;
     const statement = index === undefined ? undefined : statements[index];
     if (visit(statement, diagnostic, index)) {
       continue;
     }
-    adapter.record(accumulator, diagnostic, index, statement);
+    adapter.record(accumulator, diagnostic, index);
   }
   return adapter.result(accumulator);
 };
