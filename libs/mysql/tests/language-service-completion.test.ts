@@ -777,6 +777,47 @@ test("packages declarations like the sanitized control when keywords sit in comm
   }
 });
 
+test("parses no other statement at an ALTER TABLE site without another scope-changing statement", () => {
+  for (const text of [
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE ▮",
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t ALTER COLUMN ▮",
+    "CREATE TABLE t (a INT, PRIMARY KEY (a)); ALTER TABLE t ADD PRIMARY KEY (▮",
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t ADD FOREIGN KEY (▮",
+  ]) {
+    const texts = parsedTexts(() => completeAt(text));
+    assert.ok(completeAt(text), text);
+    assert.ok(
+      texts.every((parsed) => !parsed.includes("CREATE TABLE")),
+      `${text}\n${texts.join("\n")}`,
+    );
+  }
+});
+
+test("parses the document at an ALTER TABLE site with another scope-changing statement", () => {
+  // A statement that starts with ALTER, DROP or RENAME, before or after, in any case, an earlier
+  // action of the same ALTER, and a context each make the whole document parse.
+  for (const text of [
+    "CREATE TABLE t (a INT, b INT); alter table t drop column b; ALTER TABLE t ALTER COLUMN ▮",
+    "CREATE TABLE t (a INT, b INT); drop table u; ALTER TABLE t ALTER COLUMN ▮",
+    "CREATE TABLE t (a INT, b INT); RENAME TABLE u TO v; ALTER TABLE t ALTER COLUMN ▮",
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t ALTER COLUMN ▮; Rename Table u to v;",
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t ADD COLUMN c INT, ALTER COLUMN ▮",
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t ADD PRIMARY KEY (a), ADD FOREIGN KEY (▮",
+  ]) {
+    const texts = parsedTexts(() => completeAt(text));
+    assert.ok(completeAt(text), text);
+    assert.ok(
+      texts.some((parsed) => parsed.includes("CREATE TABLE t")),
+      `${text}\n${texts.join("\n")}`,
+    );
+  }
+  const contextual = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  const texts = parsedTexts(() =>
+    complete!(contextual.source, contextual.offset, { documents: ["CREATE TABLE c (z INT);"] }),
+  );
+  assert.ok(texts.includes("CREATE TABLE c (z INT);"), texts.join("\n"));
+});
+
 test("reads a backticked typed prefix with start before offset", () => {
   const text = "CREATE TABLE t (a INT, `select` INT, PRIMARY KEY (`sel▮));";
   const { offset, source } = marked(text);
@@ -1045,11 +1086,11 @@ test("a graph-open context document parses once and keeps its source maps and in
 });
 
 test("a repeated identical end-of-input Failure probe parses once", () => {
-  // The cursor sits at end of input after a scope-changing statement, so the full-document probe
-  // tries two identical `after` variants; the earlier statement does not parse, so both variants
+  // The cursor sits at end of input after a DROP statement, so the full-document probe tries two
+  // identical `after` variants; the earlier CREATE TABLE does not parse, so both variants
   // fail, and the text parses once. The completion
   // itself still falls back to the repaired statement alone.
-  const source = "CREATE TABLE t (a INT,,); ALTER TABLE t ADD PRIMARY KEY (";
+  const source = "DROP TABLE x; CREATE TABLE t (a INT,,); ALTER TABLE t ADD PRIMARY KEY (";
   let result: SchemaCompletion | undefined;
   const texts = parsedTexts(() => {
     result = complete!(source, source.length);
@@ -1079,10 +1120,11 @@ test("pins the order of the probe texts one call parses", () => {
       "CREATE TABLE u (b INT, PRIMARY KEY (uncutsql_completion));",
     ],
   );
+  // No other ALTER, DROP or RENAME statement: the repaired statement alone is parsed.
   const eof = "CREATE TABLE t (a INT,,); ALTER TABLE t ADD PRIMARY KEY (";
   assert.deepEqual(
     parsedTexts(() => complete!(eof, eof.length)),
-    [" ALTER TABLE t ADD PRIMARY KEY (uncutsql_completion)", `${eof}uncutsql_completion);`],
+    [" ALTER TABLE t ADD PRIMARY KEY (uncutsql_completion)"],
   );
 });
 

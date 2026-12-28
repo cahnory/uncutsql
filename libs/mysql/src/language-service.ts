@@ -1524,9 +1524,14 @@ const statementEnd = (source: string, offset: number): number => {
 
 /**
  * Whether a statement starts with ALTER, DROP or RENAME, so completion needs the full-document
- * probe. It reads leading words, which also works on sources that do not parse.
+ * probe. It reads leading words, which also works on sources that do not parse. A text without
+ * any of the three words, in any case, has none and is not scanned; a word in a comment, string or
+ * quoted name is not a statement start.
  */
 const hasScopeChangingStatement = (source: string): boolean => {
+  if (!/ALTER|DROP|RENAME/i.test(source)) {
+    return false;
+  }
   let position = 0;
   while (position < source.length) {
     position = skipMysqlTrivia(source, position);
@@ -1650,11 +1655,18 @@ const complete = (
       if (alone === undefined) {
         continue;
       }
-      // Without a context, and without a statement that can change lifetimes or final names around
-      // the probed one, the repaired statement alone holds all that resolves here; text after the
-      // cursor is not read. The decision is syntax-aware (hasScopeChangingStatement), not a raw
-      // keyword regex, so keywords in strings and comments do not select the full-document probe.
-      if (!preceding && !hasScopeChangingStatement(source)) {
+      // The document probe runs with a context, with an ALTER TABLE that already holds an action
+      // before the completed one, or with another statement that starts with ALTER, DROP or RENAME.
+      // That statement is searched in the text around the completed one, which is cut out of the
+      // search; the scan itself is syntax-aware, so keywords in strings and comments select nothing.
+      // Otherwise the repaired statement alone holds all that resolves here.
+      const parsedProbe = run.parse(text);
+      const probedStatement =
+        parsedProbe._tag === "Success" ? parsedProbe.success.value.at(-1) : undefined;
+      const earlierAction =
+        probedStatement?._tag === "AlterTable" && probedStatement.actions.length > 1;
+      const around = source.slice(0, boundary) + source.slice(statementEnd(source, offset));
+      if (!preceding && !earlierAction && !hasScopeChangingStatement(around)) {
         return { ...alone, span: { end: offset, start } };
       }
       const found = inDocument(

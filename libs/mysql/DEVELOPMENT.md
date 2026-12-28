@@ -557,10 +557,11 @@ The budget compares two commits on one machine, never two machines:
   change what resolves there: a context is given; another statement of the document starts with
   `ALTER`, `DROP` or `RENAME`; or the completed `ALTER TABLE` already holds an action before the one
   being completed. The completed statement does not count as another statement.
-- The search for such a statement first tests the text around the completed statement for the three
-  words, without regard to case. Only when one is present does the syntax-aware scan run, which
-  ignores words in comments, strings and quoted names. The word test can only give false positives,
-  so the two steps give the scan's own answer. PostgreSQL and SQLite use a word test alone.
+- The search for such a statement first tests the text around the completed statement (the text
+  before it and after it) for the three words, without regard to case. Only when one is present
+  does the syntax-aware scan run, which ignores words in comments, strings and quoted names. The
+  word test can only give false positives, so the two steps give the scan's own answer. PostgreSQL
+  and SQLite use a word test alone.
 - Reason: on 2026-12-28 every `ALTER TABLE` site parsed the document because of its own `ALTER`
   (synthetic medians of 30 to 38 ms, ratios of 56 to 186), and the scan alone cost about 0.65 ms on
   the 8 KB completion schema, which put the `CREATE INDEX` sites (0.08 to 0.25 ms alone) at ratios of
