@@ -363,10 +363,8 @@ Identity-matrix activation totals:
 
 **Progress (2026-12-26): external-aware DDL rebase coverage and identity-matched retargets land; MYF-04 acceptance remains open.**
 
-- `07b22799` (test-only) extends `libs/cli/tests/rebase-mysql.test.ts` with external-aware rebase coverage: skip and retarget on renamed tables and columns with external references, ambiguous-retarget refusal writing nothing, regenerate, compacted-target rebase, up/down external-reliance derivation from the lock, confirmation flows for changed external shapes, and malformed declaration/lock refusal before any write. The runs use the test-only `{ ...mysqlDialect, supportsExternals: true }` wrapper; the production dialect is unchanged.
-- `b1cfb1bf` carries the missing object's identity in core's `MissingObject` (folded index name, folded constraint name and `check`/`foreignKey` kind); MySQL's retarget rewriters compare that identity against the action's own name and kind and refuse on any absence or mismatch, so a missing foreign key never retargets a `DROP CHECK` of the same folded name, and the inverse (2026-12-21 review item 8).
-
-Rebase remains DDL-only: no data statement is carried or regenerated, authored-DML acceptance stays open (MYF-09), and the final end-to-end `rebase` checkbox is unchecked. The external paths in this slice used the test-only capability wrapper; activation `7740c10c` later removed it and reran the external rebase coverage on the production dialect as part of the pure CLI 533/533 proof.
+- `07b22799` extends `libs/cli/tests/rebase-mysql.test.ts` with external-aware rebase coverage; since activation `7740c10c` it runs on the production dialect.
+- `b1cfb1bf` carries the missing object's name and kind in core's `MissingObject`; MySQL's retarget rewriters refuse on any absence or mismatch.
 
 **Acceptance:** the rebase tests that PostgreSQL runs for skip and retarget pass on MySQL fixtures; PostgreSQL and SQLite outputs unchanged.
 **Depends on:** MYF-01
