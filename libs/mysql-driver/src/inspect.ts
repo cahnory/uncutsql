@@ -38,7 +38,7 @@ export const text = (value: unknown): string => {
   return value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value);
 };
 
-const nullableText = (value: unknown): string | undefined =>
+export const nullableText = (value: unknown): string | undefined =>
   value === null || value === undefined ? undefined : text(value);
 
 /** The order of `canonicalDatabaseSchema`: the connection's database first, then database, name. */

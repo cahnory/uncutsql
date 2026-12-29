@@ -18,6 +18,7 @@ import type { Refusal } from "./inspect.ts";
 import { omitUnits } from "./omissions.ts";
 import type { ViewReading } from "./omissions.ts";
 import type { MysqlDriverProfile } from "./profile.ts";
+import { externalReferences } from "./references.ts";
 
 const fail = (message: string) => Effect.fail(new MysqlExecutionError({ message }));
 
@@ -165,7 +166,7 @@ const entriesOf = (
   database: string,
 ): ReadonlyMap<string, { readonly label: string; readonly object: unknown }> => {
   const relations = (
-    kind: "table" | "view",
+    kind: "external table" | "table" | "view",
     items: readonly { readonly identity: TableIdentity }[] = [],
   ) =>
     items.map((object) => {
@@ -176,6 +177,7 @@ const entriesOf = (
       ] as const;
     });
   return new Map<string, { readonly label: string; readonly object: unknown }>([
+    ...relations("external table", model.externals?.tables),
     ...(model.namespaces ?? []).map(
       (object) =>
         [
@@ -203,7 +205,13 @@ const checkReadBack = (
     `Extracted schema does not read back as the database: ${entries}`;
   return dialect.parse(parts.map((part) => part.sql).join("\n")).pipe(
     Effect.flatMap((statements) => toDatabaseSchema(statements)),
-    Effect.flatMap((model) => canonicalDatabaseSchema(model, defaults)),
+    // The canonical form leaves the externals out.
+    Effect.flatMap((replayed) =>
+      Effect.map(canonicalDatabaseSchema(replayed, defaults), (model) => ({
+        ...model,
+        ...(replayed.externals === undefined ? {} : { externals: replayed.externals }),
+      })),
+    ),
     Effect.mapError((error) => new MysqlExecutionError({ message: differs(error.message) })),
     Effect.flatMap((model) => {
       const actual = entriesOf(model, database);
@@ -317,13 +325,29 @@ export const extractSchema = (
     const readings = yield* viewReadings(session, queries.viewReadings(names));
     const restore = (model: DatabaseSchema) =>
       restoreDefinitions(model, definitions, { connectionDatabase: database });
-    const { omitted, units } = omitUnits(
-      database,
-      schema,
-      [...inspection.refusals, ...definitionRefusals(database, yield* restore(schema))],
-      readings,
-    );
-    const kept = keptModel(database, schema, units);
+    const restored = yield* restore(schema);
+    const refusals = [...inspection.refusals, ...definitionRefusals(database, restored)];
+    const managed = new Set([database, ...(schema.namespaces ?? []).map(({ name }) => name)]);
+    const references = (units: ReadonlySet<string>) =>
+      externalReferences(
+        session,
+        profile,
+        database,
+        managed,
+        keptModel(database, restored.model, units),
+      );
+    let omissions = omitUnits(database, schema, refusals, readings);
+    let external = yield* references(omissions.units);
+    if (external.refusals.length) {
+      // The units that read a refused external object are omitted, and with them their reads.
+      omissions = omitUnits(database, schema, [...refusals, ...external.refusals], readings);
+      external = yield* references(omissions.units);
+    }
+    const { omitted, units } = omissions;
+    const kept: DatabaseSchema = {
+      ...keptModel(database, schema, units),
+      ...(external.tables.length ? { externals: { tables: external.tables } } : {}),
+    };
     // What depended on an omitted object is gone; only refused indexes are refused again.
     const { model } = yield* restore(kept);
     const expected = withRestoredIndexes(kept, model);

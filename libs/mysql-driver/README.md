@@ -75,7 +75,9 @@ Applied migrations are recorded in `__uncutsql_migrations`, and a migration in p
 UNCUTSQL_MYSQL_PASSWORD=… npx uncutsql extract "mysql://app@db.example.com/app?ssl=true" schema/
 ```
 
-`extract` writes one file per table and view, from one read-only snapshot. By default it reads
+`extract` writes one file per table and view, from one read-only snapshot. A table of another
+database that a foreign key or a view reads is written as `DECLARE EXTERNAL TABLE`, with the
+columns and keys that are read; the first `generate` then needs `--confirm-externals`. By default it reads
 the database of the URL alone; [`managedSchemas`](../cli/README.md#managed-schemas) adds others,
 which must exist. The other databases are named in a note.
 
@@ -92,7 +94,9 @@ What it cannot write is reported, and nothing is written unless you pass `--allo
   or a view with a join;
 - comments and table options (the table is kept without them);
 - foreign keys between tables that reference each other, with their tables;
-- tables and views of other databases that yours read;
+- views and functions of other databases that yours read, and tables of other databases that
+  cannot be declared: system databases, other engines than InnoDB, partitioned tables,
+  unsupported column types, or no primary or unique key on exactly the referenced columns;
 - everything that depends on an omitted object.
 
 `DEFINER`, `AUTO_INCREMENT` counters, data and the history tables are ignored. A foreign key from a

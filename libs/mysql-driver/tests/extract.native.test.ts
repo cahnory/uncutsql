@@ -9,9 +9,14 @@ import type { Connection } from "mysql2/promise";
 
 import { formatExtractOmissions } from "@uncutsql/core";
 import type { ExtractResult } from "@uncutsql/core";
+import { dialect, toDatabaseSchema } from "@uncutsql/mysql";
 import { nativeServer, quoteName } from "@uncutsql/mysql/native-testing";
 
+import { readConnectionIdentity } from "../src/connection.ts";
+import type { MysqlSession } from "../src/connection.ts";
+import { externalMismatches } from "../src/externals.ts";
 import { executor } from "../src/index.ts";
+import { externalCheckOptions, mysqlProfile } from "../src/profile.ts";
 import { interceptStatements } from "./fake-server.ts";
 import { runDatabases } from "./run-databases.ts";
 
@@ -123,16 +128,127 @@ test("extract: each object the model does not hold is an omission", { skip: serv
       "unsupported trigger app.stamp",
       "unsupported function app.twice",
       "unsupported NOT ENFORCED check app.unchecked.loose",
-      "unsupported external table outside.users",
       "dependent table app.child (depends on foreign key app.left_one.l_fk)",
       "dependent view app.doubled (depends on function app.twice)",
-      "dependent table app.follows (depends on external table outside.users)",
       "dependent view app.over_engine (depends on MyISAM table app.myisam)",
       "dependent view app.over_view (depends on view app.over_engine)",
     ]);
     // The table with a comment is kept, as the tables whose refused indexes no key needs are.
-    assert.deepEqual(names(result).toSorted(), ["noted", "packed", "searched", "supported"]);
+    assert.deepEqual(names(result).toSorted(), [
+      "follows",
+      "noted",
+      "outside.users",
+      "packed",
+      "searched",
+      "supported",
+    ]);
   }),
+);
+
+/** The external mismatches of the declarations of `result` against the server of `client`. */
+const mismatches = (client: Connection, result: ExtractResult) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const session: MysqlSession = {
+        query: async (sql) => (await client.query(sql))[0] as Record<string, unknown>[],
+      };
+      const { externals } = yield* toDatabaseSchema(
+        yield* dialect.parse(result.parts.map((part) => part.sql).join("\n")),
+      );
+      const options = externalCheckOptions(mysqlProfile, yield* readConnectionIdentity(session))!;
+      return yield* externalMismatches(session, externals, options);
+    }),
+  );
+
+/** The declaration of each external table, by its name without the run's prefix. */
+const declarations = (result: ExtractResult): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    result.parts
+      .filter((part) => part.sql.startsWith("DECLARE EXTERNAL TABLE"))
+      .map((part) => [
+        part.name.replaceAll(run.named(""), ""),
+        part.sql
+          .replaceAll(run.named(""), "")
+          .replaceAll("`", "")
+          .replace(/;?\s+/g, " ")
+          .trim()
+          .replace(/;$/, ""),
+      ]),
+  );
+
+test(
+  "extract: the tables that foreign keys and views read are declared external",
+  { skip: server.skip },
+  () =>
+    withDatabases(async ({ client, extract }) => {
+      const there = quoteName(outside);
+      await statements(client, [
+        `CREATE TABLE ${there}.users (id INT NOT NULL, email VARCHAR(20), secret INT, PRIMARY KEY (id), UNIQUE (email))`,
+        `CREATE TABLE ${there}.pairs (a INT NOT NULL, b INT NOT NULL, note TEXT, PRIMARY KEY (b, a))`,
+        `CREATE TABLE ${there}.wide (x INT, Label ENUM('a','b') NOT NULL, g GEOMETRY, z INT)`,
+        `CREATE TABLE ${there}.counted (n INT)`,
+        `CREATE TABLE by_id (u INT, FOREIGN KEY (u) REFERENCES ${there}.users (id))`,
+        `CREATE TABLE by_email (e VARCHAR(20), FOREIGN KEY (e) REFERENCES ${there}.users (email))`,
+        `CREATE TABLE by_pair (b INT, a INT, FOREIGN KEY (b, a) REFERENCES ${there}.pairs (b, a))`,
+        `CREATE VIEW labels AS SELECT w.Label FROM ${there}.wide AS w WHERE w.x > 0`,
+        `CREATE VIEW emails AS SELECT email FROM ${there}.users`,
+        `CREATE VIEW ones AS SELECT 1 AS one FROM ${there}.counted`,
+      ]);
+      const result = await extract();
+      assert.deepEqual(result.omitted, []);
+      assert.deepEqual(declarations(result), {
+        "outside.counted": "DECLARE EXTERNAL TABLE outside.counted ()",
+        "outside.pairs":
+          "DECLARE EXTERNAL TABLE outside.pairs ( a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (b, a) )",
+        "outside.users":
+          "DECLARE EXTERNAL TABLE outside.users ( id INT NOT NULL, email VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci, PRIMARY KEY (id), UNIQUE (email) )",
+        "outside.wide":
+          "DECLARE EXTERNAL TABLE outside.wide ( x INT, Label ENUM('a', 'b') CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL )",
+      });
+      assert.deepEqual(await mismatches(client, result), []);
+    }),
+);
+
+test(
+  "extract: an external table or view that cannot be declared is omitted with its readers",
+  { skip: server.skip },
+  () =>
+    withDatabases(async ({ client, extract }) => {
+      const there = quoteName(outside);
+      await statements(client, [
+        "SET SESSION restrict_fk_on_non_standard_key = 0",
+        `CREATE TABLE ${there}.base (a INT, KEY (a))`,
+        `CREATE TABLE ${there}.myisam (a INT) ENGINE = MyISAM`,
+        `CREATE TABLE ${there}.parted (a INT) PARTITION BY HASH (a) PARTITIONS 2`,
+        `CREATE TABLE ${there}.shaped (g GEOMETRY)`,
+        `CREATE VIEW ${there}.seen AS SELECT a FROM ${there}.base`,
+        `CREATE TABLE loose (a INT, FOREIGN KEY (a) REFERENCES ${there}.base (a))`,
+        "CREATE VIEW over_loose AS SELECT a FROM loose",
+        `CREATE VIEW over_myisam AS SELECT a FROM ${there}.myisam`,
+        `CREATE VIEW over_parted AS SELECT a FROM ${there}.parted`,
+        `CREATE VIEW over_shaped AS SELECT g FROM ${there}.shaped`,
+        `CREATE VIEW over_view AS SELECT a FROM ${there}.seen`,
+        "CREATE VIEW over_system AS SELECT TABLE_NAME FROM information_schema.TABLES",
+        "CREATE TABLE kept (a INT)",
+      ]);
+      const result = await extract();
+      assert.deepEqual(omissions(result), [
+        "unsupported external table information_schema.TABLES (a table of a system database)",
+        "unsupported external table outside.base (has no unique key on (a))",
+        "unsupported external table outside.myisam (is a MyISAM table, not InnoDB)",
+        "unsupported external table outside.parted (is a partitioned table)",
+        "unsupported external view outside.seen",
+        "unsupported external table outside.shaped (column g has the unsupported type geometry)",
+        "dependent table app.loose (depends on external table outside.base)",
+        "dependent view app.over_loose (depends on table app.loose)",
+        "dependent view app.over_myisam (depends on external table outside.myisam)",
+        "dependent view app.over_parted (depends on external table outside.parted)",
+        "dependent view app.over_shaped (depends on external table outside.shaped)",
+        "dependent view app.over_system (depends on external table information_schema.TABLES)",
+        "dependent view app.over_view (depends on external view outside.seen)",
+      ]);
+      assert.deepEqual(names(result), ["kept"]);
+    }),
 );
 
 test(

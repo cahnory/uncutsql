@@ -69,7 +69,7 @@ const loops = (edges: ReadonlyMap<string, readonly string[]>): readonly Readonly
 
 /**
  * Omits the units that `refusals` drop, the views that read a relation the server no longer has,
- * the tables of other databases that a table or view reads, the tables that reference each other
+ * the functions of other databases that a view reads, the tables that reference each other
  * in a loop (a self-reference is none), and every unit that depends on an omitted one. `database`
  * is the connection database and `schema` the inspected model, whose namespaces are the other
  * managed databases.
@@ -95,14 +95,6 @@ export const omitUnits = (
     }
     return unit;
   };
-  /** A table, view or function of a database that is not managed, refused once. */
-  const external = (kind: string, unit: string, owner: string, name: string): void => {
-    if (!dropped.has(unit)) {
-      dropped.add(unit);
-      all.push({ kind: `external ${kind}`, name: `${owner}.${name}`, unit });
-    }
-  };
-
   const tables = new Map(schema.tables.map((table) => [add("table", table.identity), table]));
   for (const view of schema.views ?? []) {
     add("view", view.identity);
@@ -119,9 +111,6 @@ export const omitUnits = (
       const referencedName = String(properties["table"]);
       const target = unitKey("relation", referencedDatabase, referencedName);
       dependencies.push({ dependent: unit, referenced: target });
-      if (!managed.has(referencedDatabase) && !dropped.has(unit)) {
-        external("table", target, referencedDatabase, referencedName);
-      }
       foreignKeys.set(unit, [
         ...(foreignKeys.get(unit) ?? []),
         { name: `${owner}.${table.name}.${String(properties["name"])}`, target },
@@ -148,8 +137,17 @@ export const omitUnits = (
         name: units.get(unit)!.name,
         unit,
       });
-    } else if (!managed.has(reading.readsDatabase)) {
-      external(reading.kind, target, reading.readsDatabase, reading.readsName);
+    } else if (
+      reading.kind === "function" &&
+      !managed.has(reading.readsDatabase) &&
+      !dropped.has(target)
+    ) {
+      dropped.add(target);
+      all.push({
+        kind: "external function",
+        name: `${reading.readsDatabase}.${reading.readsName}`,
+        unit: target,
+      });
     }
   }
 

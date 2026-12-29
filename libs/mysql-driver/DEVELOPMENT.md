@@ -270,12 +270,19 @@ migration lock. History tables are never extracted.
 - **Definitions** come from the profile's fingerprint statements; `restoreDefinitions` reads them.
 - **Omissions** (`src/omissions.ts`). Besides the refusals: table, column and index comments and
   table options (their table is kept); a view that reads a relation the server no longer has;
-  the tables, views and functions of unmanaged databases that are read; the foreign keys of a
-  loop of tables, whose tables are dropped; and every unit that depends on an omitted one
+  the functions of unmanaged databases that are read; the foreign keys of a loop of tables, whose tables are dropped; and every unit that depends on an omitted one
   (`dependentUnits` of `@uncutsql/core`, over foreign keys, `VIEW_TABLE_USAGE` and
   `VIEW_ROUTINE_USAGE`). `DEFINER` and `AUTO_INCREMENT` counters are ignored.
+- **External tables** (`src/references.ts`). A table of an unmanaged database that a kept
+  foreign key or view reads is declared with the columns they read and the referenced keys,
+  without names. A read that cannot be attributed to a column takes every column of its table;
+  a table read without any column is declared as `()`. The declaration must pass
+  `compareExternalTable` on the same catalog rows. A view, a table of a system database and a
+  table the check refuses, with an unsupported column type or without the exact referenced key
+  are omissions, and their readers are dependents.
 - **Self-check.** The joined parts are parsed and replayed, and their canonical form under the
-  live defaults must equal the inspected model without the omitted objects. The data dictionary
+  live defaults must equal the inspected model without the omitted objects, with the declared
+  externals. The data dictionary
   is not versioned, so a concurrent DDL can fail it.
 
 Limits:
@@ -283,7 +290,8 @@ Limits:
 - A foreign key from a listed database to a table of the connection database cannot be written:
   an unqualified target reads back as the referencing table's database. Extract then fails with
   "Cannot write the extracted schema: …" (or names the table in the self-check) and writes nothing.
-- External tables are omissions, not yet `DECLARE EXTERNAL TABLE`.
+- The declarations are not run through the ownership rules of the apply-time check for
+  non-ASCII database names under `lower_case_table_names` 1 or 2.
 
 ## Targets
 

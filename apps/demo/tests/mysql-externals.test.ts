@@ -641,3 +641,65 @@ test(
     });
   },
 );
+
+test(
+  "extract declares the external table, generate confirms it and apply accepts it",
+  { skip: server.skip },
+  async () => {
+    await server.withDatabase(async (client) => {
+      const [current] = (await client.query("SELECT DATABASE() AS db"))[0] as unknown as Record<
+        string,
+        unknown
+      >[];
+      const database = String(current!["db"]);
+      const rebuilt = database + "_rebuilt";
+      const vendor = database + "_vendor";
+      const cwd = mkdtempSync(join(tmpdir(), "uncutsql-mysql-extract-"));
+      writeFileSync(
+        join(cwd, "uncutsql.config.json"),
+        JSON.stringify({
+          dialect: mysqlUrl,
+          driver: import.meta.resolve("@uncutsql/mysql-driver"),
+          experimentalDialect: "mysql",
+          experimentalDriver: "mysql",
+          schema: "schema",
+        }),
+      );
+      const ok = (args: string[]) => {
+        const result = run(cwd, args);
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      };
+      try {
+        await client.query("CREATE DATABASE " + vendor);
+        await client.query("CREATE TABLE " + vendor + ".users (id INT NOT NULL, PRIMARY KEY (id))");
+        await client.query(
+          "CREATE TABLE orders (user_id INT, CONSTRAINT orders_user_fk FOREIGN KEY (user_id) REFERENCES " +
+            vendor +
+            ".users (id))",
+        );
+
+        const extracted = ok(["extract", await server.target(database), "schema"]);
+        assert.match(extracted, /first generate from it needs --confirm-externals/);
+        const written = readdirSync(join(cwd, "schema"), { recursive: true, withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"));
+        assert.ok(written.some((sql) => sql.startsWith("DECLARE EXTERNAL TABLE ")));
+        assert.match(
+          ok(["generate", "--confirm-externals"]),
+          /Generated migrations\/000001\.up\.sql/,
+        );
+
+        await client.query("CREATE DATABASE " + rebuilt);
+        ok(["apply", await server.target(rebuilt)]);
+        const [tables] = await client.query("SHOW TABLES FROM " + rebuilt + " LIKE 'orders'");
+        assert.equal((tables as unknown[]).length, 1);
+      } finally {
+        await client.query("DROP DATABASE IF EXISTS " + rebuilt);
+        await client.query("DROP TABLE IF EXISTS orders");
+        await client.query("DROP DATABASE IF EXISTS " + vendor);
+        rmSync(cwd, { force: true, recursive: true });
+      }
+    });
+  },
+);

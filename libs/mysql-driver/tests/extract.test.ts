@@ -74,7 +74,7 @@ test("extract omissions: dependents of a refused table and an omitted database",
   );
 });
 
-test("extract omissions: a foreign-key loop, a self-reference, missing and external relations", () => {
+test("extract omissions: a foreign-key loop, a self-reference, a missing relation and an external function", () => {
   const { omitted, units } = omitUnits(
     "shop",
     {
@@ -101,15 +101,15 @@ test("extract omissions: a foreign-key loop, a self-reference, missing and exter
   );
   assert.deepEqual(formatExtractOmissions(omitted), [
     "unsupported external function auth.f",
-    "unsupported external table auth.users",
     "unsupported foreign key shop.a.a_b (loop of shop.a, shop.b)",
     "unsupported foreign key shop.b.b_a (loop of shop.a, shop.b)",
     "unsupported view shop.lost (shop.dropped)",
     "dependent table shop.after (depends on foreign key shop.a.a_b)",
     "dependent view shop.outside (depends on external function auth.f)",
-    "dependent table shop.reader (depends on external table auth.users)",
   ]);
   assert.ok(!units.has(unitKey("relation", "shop", "self")));
+  // The reader of an external table is kept: the table is declared.
+  assert.ok(!units.has(unitKey("relation", "shop", "reader")));
 });
 
 const target = "mysql://app@localhost/shop";
