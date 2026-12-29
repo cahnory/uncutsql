@@ -119,6 +119,36 @@ test("mysql: ALTER TABLE adds, drops and renames columns, also under swapped nam
   ]);
 });
 
+test("mysql: an added NOT NULL column without default holds the implicit default", () => {
+  const added = (definition: string) => {
+    const [step] = steps(`CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN ${definition};`);
+    return step?._tag === "ColumnAdded" ? step.content : undefined;
+  };
+  for (const [type, content] of [
+    ["INT", literal(0)],
+    ["DECIMAL(5, 2)", literal(0)],
+    ["DOUBLE", literal(0)],
+    ["BOOLEAN", literal(0)],
+    ["CHAR(3)", literal("")],
+    ["VARCHAR(3)", literal("")],
+    ["TEXT", literal("")],
+    ["ENUM('one', 'two')", literal("one")],
+    ["DATE", opaque()],
+    ["JSON", opaque()],
+    ["VARBINARY(3)", opaque()],
+    ["YEAR", opaque()],
+  ] as const) {
+    assert.deepEqual(added(`n ${type} NOT NULL`), content, type);
+  }
+  assert.deepEqual(added("n INT"), { _tag: "Null" });
+  assert.deepEqual(added("n INT NOT NULL DEFAULT 3"), literal(3));
+  assert.deepEqual(added("n INT NOT NULL AUTO_INCREMENT UNIQUE"), identity);
+  const [created] = steps("CREATE TABLE t (a INT NOT NULL);");
+  assert.deepEqual(created?._tag === "TableCreated" && created.columns, [
+    { column: "a", content: { _tag: "Null" } },
+  ]);
+});
+
 test("mysql: MODIFY and CHANGE convert a column whose data type changes", () => {
   const base = "CREATE TABLE t (a INT, b VARCHAR(10), c BOOLEAN);";
   const read = (name: string) => ({ _tag: "Column", ...column(name) });
@@ -344,6 +374,8 @@ test("mysql: a literal the column would store differently is altered", () => {
     m: "DECIMAL(5, 2)",
     q: "SET('a', 'b')",
     s: "VARCHAR(3)",
+    t: "TIME",
+    u: "TIME(2)",
     w: "DATE",
     y: "YEAR",
     z: "BINARY(3)",
@@ -369,6 +401,12 @@ test("mysql: a literal the column would store differently is altered", () => {
       "y = 5",
       "q = 'b,a'",
       "z = 'a'",
+      "y = '0'",
+      "y = '00'",
+      "t = '10:00:00.6'",
+      "t = '10:59:59.5'",
+      "t = '-10:00:00.6'",
+      "u = '10:00:00.285'",
     ].map(stored),
     [
       "2",
@@ -383,10 +421,33 @@ test("mysql: a literal the column would store differently is altered", () => {
       "2005",
       "'a,b'",
       "'a\\0\\0'",
+      "2000",
+      "2000",
+      "'10:00:01'",
+      "'11:00:00'",
+      "'-10:00:01'",
+      "'10:00:00.29'",
     ],
   );
   for (const assignment of ["a = 7", "m = 1.50", "s = 'abc'", "e = 'one'", "y = 2020"]) {
     assert.equal(stored(assignment), undefined, assignment);
+  }
+  const literalOf = (assignment: string) =>
+    Object.values(values(`${create} UPDATE t SET ${assignment};`))[0] as {
+      readonly altered?: unknown;
+      readonly domain?: unknown;
+    };
+  for (const assignment of ["y = 0", "y = '0000'", "t = '10:00:00'"]) {
+    const { altered, domain } = literalOf(assignment);
+    assert.ok(altered === undefined && domain !== undefined, assignment);
+  }
+  for (const assignment of [
+    "d = '2020-01-01 00:00:75'",
+    "d = '2020-01-01 00:75:00'",
+    "t = '838:59:59.5'",
+  ]) {
+    const { altered, domain } = literalOf(assignment);
+    assert.ok(altered === undefined && domain === undefined, assignment);
   }
 });
 

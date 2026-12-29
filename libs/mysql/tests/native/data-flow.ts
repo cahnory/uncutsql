@@ -144,6 +144,12 @@ export const registerDataFlowProbes = (server: NativeServer, driverSqlMode: stri
       ["YEAR", "5", "2005"],
       ["SET('a', 'b')", "'b,a'", "a,b"],
       ["BINARY(3)", "'a'", "a\0\0"],
+      ["YEAR", "'0'", "2000"],
+      ["YEAR", "'00'", "2000"],
+      ["TIME", "'10:00:00.6'", "10:00:01"],
+      ["TIME", "'10:59:59.5'", "11:00:00"],
+      ["TIME", "'-10:00:00.6'", "-10:00:01"],
+      ["TIME(2)", "'10:00:00.285'", "10:00:00.29"],
     ];
     for (const [type, written, stored] of cases) {
       await client.query("DROP TABLE IF EXISTS t");
@@ -151,6 +157,18 @@ export const registerDataFlowProbes = (server: NativeServer, driverSqlMode: stri
       await client.query("INSERT INTO t VALUES (NULL)");
       await client.query(`UPDATE t SET v = ${written}`);
       assert.deepEqual(await rows(client, "CAST(v AS CHAR)"), [[stored]], `${type} ${written}`);
+    }
+  });
+
+  native("a time past the end of its range is refused", async (client) => {
+    for (const [type, written] of [
+      ["DATETIME", "'2020-01-01 00:00:75'"],
+      ["TIME", "'838:59:59.5'"],
+    ] as const) {
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(`CREATE TABLE t (v ${type})`);
+      await client.query("INSERT INTO t VALUES (NULL)");
+      await assert.rejects(client.query(`UPDATE t SET v = ${written}`), `${type} ${written}`);
     }
   });
 

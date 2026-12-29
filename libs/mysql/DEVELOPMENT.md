@@ -764,6 +764,8 @@ target, column, condition or version changes them (ADR 0048 Decision 9).
   `COLLATE`, other functions); an `INSERT` value that names a column (it reads the new row); a non-constant value of an
   `AUTO_INCREMENT` column; an expression default; every column of an `INSERT` without a column
   list into an external table.
+- An added `NOT NULL` column without a default holds the type's implicit default in existing rows:
+  number 0, text `''`, first `ENUM` member, otherwise opaque.
 - Conditions: `IS [NOT] NULL`, comparisons, `AND`, `OR`, `NOT`; the rest is `OpaqueCondition`.
 - Left to right (ADR 0065 Decision 3.5): a `SET` value reads a column assigned before it with that
   read's `version`, every assignment listed, repeated columns included. An `Opaque` part lists the

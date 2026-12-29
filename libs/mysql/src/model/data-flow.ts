@@ -128,6 +128,40 @@ const content = (column: DatabaseColumn, table: DatabaseTable): ValueExpression 
   return "now" in found ? now : opaqueOver(found["expression"], column, table);
 };
 
+/** Existing rows of an added NOT NULL column without a default hold its type's implicit default. */
+const addedContent = (column: DatabaseColumn, table: DatabaseTable): ValueExpression => {
+  if (
+    !find(column, "NotNull") ||
+    ["Default", "Generated", "AutoIncrement"].some((kind) => find(column, kind))
+  ) {
+    return content(column, table);
+  }
+  const type = typeOf(column);
+  switch (type.name) {
+    case "bigint":
+    case "boolean":
+    case "decimal":
+    case "double":
+    case "float":
+    case "int":
+    case "mediumint":
+    case "smallint":
+    case "tinyint":
+      return { _tag: "Literal", value: 0 };
+    case "char":
+    case "varchar":
+    case "tinytext":
+    case "text":
+    case "mediumtext":
+    case "longtext":
+      return { _tag: "Literal", value: "" };
+    case "enum":
+      return { _tag: "Literal", value: type.values[0]! };
+    default:
+      return opaque();
+  }
+};
+
 const generationMark = (column: DatabaseColumn, table: DatabaseTable) => {
   const generated = find(column, "Generated");
   return generated
@@ -247,7 +281,7 @@ const alterSteps = (
         adds.push({
           _tag: "ColumnAdded",
           column: column.key,
-          content: content(column, after),
+          content: addedContent(column, after),
           table,
           ...generationMark(column, after),
         });

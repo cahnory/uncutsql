@@ -243,6 +243,24 @@ const cases: readonly Case[] = [
     tables: table,
   },
   {
+    name: "UPDATE after an added NOT NULL number column",
+    rows,
+    script: "ALTER TABLE t ADD COLUMN n INT NOT NULL; UPDATE t SET b = n;",
+    tables: table,
+  },
+  {
+    name: "UPDATE after an added NOT NULL ENUM column",
+    rows,
+    script: "ALTER TABLE t ADD COLUMN n ENUM('one', 'two') NOT NULL; UPDATE t SET s = n;",
+    tables: table,
+  },
+  {
+    name: "UPDATE after an added NOT NULL text column",
+    rows,
+    script: "ALTER TABLE t ADD COLUMN n VARCHAR(5) NOT NULL; UPDATE t SET s = n;",
+    tables: table,
+  },
+  {
     name: "UPDATE after a dropped column",
     rows,
     script: "ALTER TABLE t DROP COLUMN a; UPDATE t SET b = id;",

@@ -259,10 +259,18 @@ const numberStored = (type: DataType, text: string, written: string): Stored => 
   return found.exact ? only(found.value) : { altered: { stored: found.value, written } };
 };
 
-const yearStored = (type: DataType, text: string, written: string): Stored => {
+const yearStored = (
+  type: DataType,
+  { kind, text }: Extract<Constant, { readonly text: string }>,
+  written: string,
+): Stored => {
   const year = Number(text);
   if (!/^\d+$/.test(text)) {
     return unproven;
+  }
+  // A string of zeros is the year 0000 only when written with four digits.
+  if (year === 0 && kind === "string" && text.length !== 4) {
+    return { altered: { stored: "2000", written } };
   }
   if (year === 0 || (year >= 1901 && year <= 2155)) {
     const domain = domainOfType(type)!;
@@ -271,6 +279,12 @@ const yearStored = (type: DataType, text: string, written: string): Stored => {
   return year >= 1 && year <= 99
     ? { altered: { stored: String(year + (year < 70 ? 2000 : 1900)), written } }
     : unproven;
+};
+
+/** A fraction of a second rounded to `fsp` digits, and whether it carries into the seconds. */
+const roundedFraction = (digits: string, fsp: number) => {
+  const [whole, decimals = ""] = rounded(`0.${digits}`, fsp)!.value.split(".");
+  return { carried: whole === "1", decimals: decimals.padEnd(fsp, "0") };
 };
 
 const dateTime = /^(\d{4})-(\d\d)-(\d\d)(?: (\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?)?$/;
@@ -285,7 +299,8 @@ const temporalStored = (type: DataType, text: string, written: string): Stored =
     Date.UTC(Number(year), Number(month) - 1, Number(day), +hour, +minute, +second),
   );
   const valid =
-    Number(year) >= 1000 && at.toISOString().startsWith(`${match[1]}-${month}-${day}T${hour}:`);
+    Number(year) >= 1000 &&
+    at.toISOString().startsWith(`${year}-${month}-${day}T${hour}:${minute}:${second}`);
   // A TIMESTAMP outside its range is refused.
   if (!valid || (type.name === "timestamp" && (Number(year) < 1971 || Number(year) > 2037))) {
     return unproven;
@@ -300,31 +315,43 @@ const temporalStored = (type: DataType, text: string, written: string): Stored =
   if (digits.length <= fsp) {
     return { domain: { ...domain, fractionalDigits: digits.length } as SemanticValueDomain };
   }
-  const units = Math.round(Number(`0.${digits}`) * 10 ** fsp);
-  const carried = units === 10 ** fsp;
+  const { carried, decimals } = roundedFraction(digits, fsp);
   const stored = new Date(at.getTime() + (carried ? 1000 : 0))
     .toISOString()
     .slice(0, 19)
     .replace("T", " ");
-  const rest = carried || fsp === 0 ? "" : `.${String(units).padStart(fsp, "0")}`;
+  const rest = carried || fsp === 0 ? "" : `.${decimals}`;
   return { altered: { stored: quoted(`${stored}${rest}`), written } };
 };
 
+/** The largest magnitude of a TIME, 838:59:59, in seconds. */
+const timeLimit = 838 * 3600 + 59 * 60 + 59;
+
 const timeStored = (type: DataType, text: string, written: string): Stored => {
-  const match = /^(-?\d{1,3}:[0-5]\d:[0-5]\d)(?:\.(\d+))?$/.exec(text);
-  if (!match || Math.abs(Number(match[1]!.split(":")[0])) > 838) {
+  const match = /^(-?)(\d{1,3}):([0-5]\d):([0-5]\d)(?:\.(\d+))?$/.exec(text);
+  if (!match) {
+    return unproven;
+  }
+  const [, sign, hours, minutes, seconds, fraction = ""] = match;
+  const digits = fraction.replace(/0+$/, "");
+  const exact = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+  // Past six digits the server may round in two steps.
+  if (digits.length > 6 || exact > timeLimit || (exact === timeLimit && digits !== "")) {
     return unproven;
   }
   const fsp = "fsp" in type ? type.fsp : 0;
-  const [, whole, fraction = ""] = match;
-  return fraction.replace(/0+$/, "").length <= fsp
-    ? { domain: domainOfType(type)! }
-    : {
-        altered: {
-          stored: quoted(fsp === 0 ? whole! : `${whole}.${fraction.slice(0, fsp)}`),
-          written,
-        },
-      };
+  if (digits.length <= fsp) {
+    return { domain: domainOfType(type)! };
+  }
+  const { carried, decimals } = roundedFraction(digits, fsp);
+  const total = exact + (carried ? 1 : 0);
+  const two = (part: number) => String(part).padStart(2, "0");
+  const clock = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+    .map(two)
+    .join(":");
+  const negative = total === 0 && !/[1-9]/.test(decimals) ? "" : sign;
+  const stored = `${negative}${clock}${fsp === 0 ? "" : `.${decimals}`}`;
+  return { altered: { stored: quoted(stored), written } };
 };
 
 const textStored = (type: DataType, text: string, written: string): Stored => {
@@ -431,7 +458,7 @@ export const storedConstant = (
     case "tinyint":
       return numberStored(type, text, written);
     case "year":
-      return yearStored(type, text, written);
+      return yearStored(type, constant, written);
     case "date":
     case "datetime":
     case "timestamp":
