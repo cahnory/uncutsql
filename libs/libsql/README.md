@@ -89,8 +89,8 @@ As with SQLite, `generate` and `finalize` print a [cost preview](../cli/README.m
 refuse a write that its column cannot hold or would store altered (see SQLite's
 [limits](../sqlite/README.md#how-migrations-are-generated)).
 
-Data statements in migrations are not supported yet: `finalize` refuses a draft that holds one,
-`generate --draft` needs a schema change, and `generate` refuses a `migrate` answer.
+Migrations may hold data statements as SQLite's do: `INSERT`, `UPDATE` and `DELETE` in a draft, and
+the `migrate` answer. See [Drafts and data migrations](../cli/README.md#drafts-and-data-migrations).
 
 ## Generated types
 

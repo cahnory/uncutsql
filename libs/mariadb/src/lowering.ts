@@ -57,6 +57,8 @@ const incompatibleTypes: IncompatibleTypes = (left, right) => {
  * 0012 revision (DIA-11-12): `DROP CHECK` is a parse error, `DROP CONSTRAINT` drops a check.
  */
 const mariadbLoweringProfile: LoweringProfile = Object.freeze({
+  // MariaDB's migrations hold no data statement (ADR 0065 Decision 4.6).
+  dataStatements: false,
   derivedNames: mariadbDerivedNames,
   dropCheck: "dropConstraint",
   dropTables: "perTable",

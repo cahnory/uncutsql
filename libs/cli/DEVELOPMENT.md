@@ -83,12 +83,13 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   the three draft files. An interruption in that last step leaves a finalized migration, no stage
   and a stale draft: finalize refuses it, `discard` removes it. An interruption before the lock
   rename rolls back like `generate` and keeps the draft.
-- For an experimental dialect (`dialect.experimental`), `finalizeDraft` refuses a draft holding any
+- For a dialect without `supportsDataStatements`
+  ([ADR 0065](../../docs/adr/0065-mysql-foundations.md) Decision 5), `finalizeDraft` refuses a draft holding any
   data statement of up or down: `validateMigrationPair` tells each one by file and statement
   (`onDataStatement`, through `replayChain`), and finalize fails with "data statements are not
   supported yet for <dialect>" ([ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md)
-  Decision 2.3). DuckDB reports each `INSERT` as a write to every table; MySQL and MariaDB parse
-  none, so strict replay refuses one as unparsed. The direct `generate` path is not refused.
+  Decision 2.3). DuckDB reports each `INSERT` as a write to every table; MariaDB parses no
+  `INSERT … VALUES`, so strict replay refuses it first. The direct `generate` path is not refused.
 - `discardDraft(directory)` removes whichever draft files exist and returns their paths; the command
   prints "No draft." when there were none.
 - `--ignore-draft` is a flag on `apply`, `up` and `verify`, never a config key. Without it,

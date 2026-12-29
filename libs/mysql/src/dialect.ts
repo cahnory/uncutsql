@@ -44,6 +44,7 @@ export const dialect: Dialect<
   parse: schemaDocument.decode,
   resolveSemanticSchema,
   schemaDependencies,
+  supportsDataStatements: true,
   supportsDropGuards: true,
   // The dialect reports the external tables its migrations rely on, so the
   // CLI derives each migration's reliance, verify seeds the replay from the schema declarations,

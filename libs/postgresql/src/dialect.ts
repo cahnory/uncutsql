@@ -57,6 +57,7 @@ export const dialect: Dialect<
   replayAfter,
   resolveSemanticSchema,
   schemaDependencies,
+  supportsDataStatements: true,
   supportsDropGuards: true,
   supportsExternals: true,
   toDatabaseSchema,

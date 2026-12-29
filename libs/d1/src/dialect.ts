@@ -34,5 +34,8 @@ export const dialect: Dialect<
   experimental: true,
   lowerMigration,
   name: "d1",
+  // Not inherited from SQLite: D1's driver is not proven with data statements (ADR 0065
+  // Decision 5).
+  supportsDataStatements: false,
   supportsDropGuards: true,
 };

@@ -136,6 +136,59 @@ test(
   },
 );
 
+test("CLI finalizes and applies a libSQL data migration", { skip }, async () => {
+  const cwd = project();
+  const app = join(cwd, "app.db");
+  const ok = (args: string[], input = "") => {
+    const result = run(cwd, args, input);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const path = (name: string) => join(cwd, "migrations", name);
+  const people = () =>
+    withDatabase(app, (database) =>
+      database
+        .prepare("SELECT * FROM t ORDER BY id")
+        .all()
+        .map((row) => ({ ...(row as object) })),
+    );
+  try {
+    ok(["generate", "-"], "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);");
+    ok(["apply", app]);
+    await withDatabase(app, (database) => database.exec("INSERT INTO t VALUES (1, 'Ada')"));
+    ok(
+      ["generate", "--draft", "-"],
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, email TEXT);",
+    );
+    const draft = readFileSync(path("draft.up.sql"), "utf8");
+    const authored = [
+      "UPDATE t SET name = 'Grace' WHERE id = 1;",
+      "INSERT INTO t (id, name) VALUES (2, 'Cy');",
+    ].join("\n");
+    assert.match(draft, /^COMMIT;$/m);
+    writeFileSync(
+      path("draft.up.sql"),
+      draft.replace(/^COMMIT;$/m, () => `${authored}\nCOMMIT;`),
+    );
+    ok(["finalize", "--write-decisions"]);
+    const decisions = readFileSync(path("draft.decisions.json"), "utf8");
+    const pending = '"resolution":{"action":"pending"}';
+    assert.ok(decisions.includes(pending), decisions);
+    writeFileSync(
+      path("draft.decisions.json"),
+      decisions.replaceAll(pending, '"resolution":{"action":"accept"}'),
+    );
+    ok(["finalize"]);
+    assert.equal(ok(["apply", app]), "Applied 000002.up.sql.\n");
+    assert.deepEqual(await people(), [
+      { email: null, id: 1, name: "Grace" },
+      { email: null, id: 2, name: "Cy" },
+    ]);
+  } finally {
+    rmSync(cwd, { force: true, recursive: true });
+  }
+});
+
 test("the CLI package has no libSQL dependency", () => {
   const cli = JSON.parse(
     readFileSync(fileURLToPath(import.meta.resolve("@uncutsql/cli/package.json")), "utf8"),

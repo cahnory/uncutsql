@@ -157,8 +157,9 @@ const encodeStatement = (
   });
 
 /**
- * Writes a plan as a script: `""` for an empty plan, otherwise the fixed first comment line, its
- * `-- WARNING:` lines, then one statement per line, each ending with `;`.
+ * Writes a plan as a script: the fixed first comment line, its `-- WARNING:` lines, then one
+ * statement per line, each ending with `;`. An empty plan is the first line alone, the empty draft
+ * of a data-only migration (ADR 0045 Decision 2); `""` under a profile without data statements.
  */
 export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
   encodeMigrationOf(mysqlLoweringRules, plan);
@@ -170,7 +171,7 @@ export const encodeMigrationOf = (
 ): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     if (!plan.statements.length) {
-      return "";
+      return rules.dataStatements ? rules.scriptHeader : "";
     }
     const statements = yield* Effect.forEach(plan.statements, (statement) =>
       encodeStatement(rules, statement),

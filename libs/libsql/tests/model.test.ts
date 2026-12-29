@@ -82,6 +82,7 @@ replayConformance(
 test("libSQL: the dialect record", () => {
   const { dialect } = libsql;
   assert.equal(dialect.name, "libsql");
+  assert.equal(dialect.supportsDataStatements, true);
   assert.equal(dialect.supportsDropGuards, true);
   assert.equal(dialect.parse, libsql.schema.decode);
   assert.equal(dialect.format, libsql.schema.encode);

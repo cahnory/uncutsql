@@ -499,16 +499,16 @@ export const validatePairWithQuestions = <Ast, Plan, E extends Error, R>(
       },
       checkLoss,
     );
-    // An experimental dialect resolves no data statement: finalize refuses its drafts' data
-    // statements (ADR 0046 Decision 2.3), and the ones its generator writes are not asked about.
+    // Without data statements (ADR 0046 Decision 2.3, ADR 0065 Decision 5), finalize refuses a
+    // draft's, and the ones the generator writes are not asked about.
     const asked = (file: StatementFile, path: string) =>
-      dialect.experimental === true
-        ? { risks: [], uses: [] }
-        : {
+      dialect.supportsDataStatements
+        ? {
             harmlessWrites: harmlessWrites[file],
             risks: risks[file],
             uses: found.filter((item) => item.path === path).map((item) => item.use),
-          };
+          }
+        : { risks: [], uses: [] };
     // Fails on a risk at a statement that is not a data statement.
     const questions = yield* prepareStatementDecisions([
       { ...asked("up", pair.upPath), file: "up" },

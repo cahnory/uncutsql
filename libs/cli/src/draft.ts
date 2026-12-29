@@ -132,14 +132,15 @@ export const finalizeDraft = <
       if (!Number.isSafeInteger(id)) {
         return yield* fail("Migration ID range exhausted");
       }
-      // ADR 0046 Decision 2.3: an experimental dialect refuses a draft holding any data statement.
+      // ADR 0046 Decision 2.3, ADR 0065 Decision 5: a dialect without data statements refuses a
+      // draft holding any.
       const { found, preview, questions, target } = yield* validatePairWithQuestions(
         dialect,
         directory,
         parent,
         pair,
       );
-      const [dataStatement] = dialect.experimental === true ? found : [];
+      const [dataStatement] = dialect.supportsDataStatements ? [] : found;
       if (dataStatement !== undefined) {
         return yield* fail(
           `${dataStatement.path}: statement ${dataStatement.statement + 1}: data statements are not supported yet for ${dialect.name}`,

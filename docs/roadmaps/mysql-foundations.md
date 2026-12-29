@@ -49,7 +49,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ✅ Done                     |
 | MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | 🟨 Active                   |
 | MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ✅ Done                     |
-| MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | 🟨 Active                   |
+| MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ✅ Done                     |
 | MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                     |
 | MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ⬜ Todo                     |
 | MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ⬜ Todo                     |
@@ -79,8 +79,8 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F2,F3,F5,F10 done
-    class F0,F4,F6 active
+    class F1,F2,F3,F5,F6,F10 done
+    class F0,F4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -403,11 +403,13 @@ These are core halves only: the milestone table marks MYF-05 Active on these lan
 - [x] Allowlist: the MYF-05 subset and the guard forms of Decision 4.5; reserved temporary names (4.7); the profile states whether data statements are allowed: `mysqlProfile` yes, `mariadbProfile` no (4.6).
 - [x] Group failure messages (4.8).
 - [x] Group safety: check `ENGINE = InnoDB` for every target before `START TRANSACTION`; treat warning 1196 after `ROLLBACK` as an unknown outcome; refuse group writes to `__uncutsql_*` tables; inject test hooks without a seam in `src`.
-- [ ] CLI: the four `experimental` gates become explicit `supportsDataStatements` capability gates for MySQL and libSQL (Decision 5 and the MYF-R2 user decision); D1 stays refused until its driver and end-to-end behavior are proven and the capability is deliberately enabled. A libSQL native test confirms a finalized data migration applies.
+- [x] CLI: the four `experimental` gates become explicit `supportsDataStatements` capability gates for MySQL and libSQL (Decision 5 and the MYF-R2 user decision); D1 stays refused until its driver and end-to-end behavior are proven and the capability is deliberately enabled. A libSQL native test confirms a finalized data migration applies.
 
 **Progress (2026-12-26): the internal transaction-group runner (Slice B) lands at `2b920402`; every MYF-06 checkbox stays open and the milestone is marked Active.** The exact ten-file mysql-driver slice (+2791/−30) adds the NEW relative-internal `steps.ts` and `group-hook.ts` with their tests; production `checkScript`, profiles, CLI, capabilities, package exports, signatures and the `ScriptStatement` shape are unchanged — exactly 22 root keys and `./testing` retaining only `StatementHook`. The internal order is START → statements → ONE full inspection → UPDATE progress → ROW_COUNT exactly-one → beforeCommit → COMMIT; known failures get a confirmed ROLLBACK before best-effort `last_error`, including at START, while unknown outcomes destroy the connection with no `last_error`, no additional ROLLBACK and no RELEASE_LOCK; step-boundary resumption with done=total verification is proven against an independent pending/committed stateful fake. Reviewer turn 12 is a fresh APPROVE after the START-rollback, explicit/malformed-close and codegen-boundary fixes: 47 tests in the two new files plus the package-boundary test (48 added test calls), driver 178/178, 40/40 mutants killed and restored, zero forbidden derivative names and boundary exit 0. No mixed/TRUNCATE/temporary execution, no public activation, no native proof and no MYF-06 closure; PD-MYF06-A/B/C/D remain pending, and the milestone table marks MYF-06 Active on this internal slice with every checkbox still unchecked. Combined parent proof on the exact combined four-slice working tree before these four commits — pure/static gates only; no native tests, formal benchmark or GUI proof ran: full pure MySQL 1129/1129 (59 files), MariaDB 257/257 (13), mysql-driver 178/178 (10), MariaDB-driver 15/15 (3), CLI 533/533 (35), core 484/484 (37), PostgreSQL 2797/2797 (147), SQLite 1663/1663 (93), libSQL 254/254 (10) and D1 67/67 (6); root types across all 29 projects, format over 2044 files, lint 0/0, plus codegen-boundaries, test-groups and release-publishable all green. The runner was removed by MYF-00 (2026-12-28), to land with the classifier and the DDL/group mix.
 
 **Driver (2026-12-29):** done ([record](../../libs/mysql-driver/DEVELOPMENT.md#statement-groups)); Decision 4.5's guard forms land with MYF-08 and 4.7's `__uncutsql_old_<name>` names with MYF-09, since nothing writes them before.
+
+**CLI (2026-12-29):** done; data migrations are gated on `Dialect.supportsDataStatements`, and MySQL refuses a `migrate` answer until MYF-09.
 
 **Acceptance:** a MySQL draft with an authored `UPDATE` finalizes and applies natively, and a rerun after a failure inside its group applies each row once; MariaDB still refuses data statements, in the CLI and in its driver.
 **Depends on:** MYF-05

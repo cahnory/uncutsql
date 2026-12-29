@@ -421,15 +421,16 @@ encodeMigration, canonicalDatabaseSchema }` under a `LoweringProfile`
 `lowerMigration`, `encodeMigration` and `canonicalDatabaseSchema` are `mysqlLowering()`'s, with
 unchanged signatures and behavior. Instances share no state.
 
-| Field           | Type                                                      | MySQL's value                                                       |
-| --------------- | --------------------------------------------------------- | ------------------------------------------------------------------- |
-| `derivedNames`  | `DerivedNames`: `{ check(context), foreignKey(context) }` | `<table>_chk_<n>` and `<table>_ibfk_<n>`, `n` the context's ordinal |
-| `renameRule`    | `RenameRule`: `(name, from, to) => string`                | `renamedConstraintName`: rewrites `<from>_chk_` and `<from>_ibfk_`  |
-| `dropCheck`     | `"dropCheck" \| "dropConstraint"`                         | `"dropCheck"`: `DROP CHECK name`                                    |
-| `dropTables`    | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                               |
-| `omittedAction` | `"NO ACTION" \| "RESTRICT"`                               | `"NO ACTION"`: an omitted foreign-key action reads as `NO ACTION`   |
-| `scriptHeader`  | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                    |
-| `model`         | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                 |
+| Field            | Type                                                      | MySQL's value                                                           |
+| ---------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `derivedNames`   | `DerivedNames`: `{ check(context), foreignKey(context) }` | `<table>_chk_<n>` and `<table>_ibfk_<n>`, `n` the context's ordinal     |
+| `renameRule`     | `RenameRule`: `(name, from, to) => string`                | `renamedConstraintName`: rewrites `<from>_chk_` and `<from>_ibfk_`      |
+| `dropCheck`      | `"dropCheck" \| "dropConstraint"`                         | `"dropCheck"`: `DROP CHECK name`                                        |
+| `dropTables`     | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                                   |
+| `omittedAction`  | `"NO ACTION" \| "RESTRICT"`                               | `"NO ACTION"`: an omitted foreign-key action reads as `NO ACTION`       |
+| `dataStatements` | `boolean`                                                 | `true`: an empty plan is the header line; a `migrate` answer is refused |
+| `scriptHeader`   | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                        |
+| `model`          | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                     |
 
 - **`derivedNames`.** Called in model order (column checks, then table constraints) for each
   `CHECK` or foreign key that declares no name. A `DerivedNameContext` holds `table`, the model
@@ -480,7 +481,8 @@ server. The script header is the profile's and keeps MySQL's wording by default.
 
 `dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema
 document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, `lowerMigration`,
-`encodeMigration`, `normalizeSchema`, `resolveSemanticSchema` and `supportsDropGuards: true`. It has no
+`encodeMigration`, `normalizeSchema`, `resolveSemanticSchema`, `supportsDropGuards: true` and
+`supportsDataStatements: true` (ADR 0065 Decision 5). It has no
 `emptyDatabaseSchema`, so the CLI's default empty baseline applies.
 
 ### Parser baseline (MSC-01)
@@ -772,9 +774,15 @@ column's type instead of writing an unguarded `MODIFY`. It is never silent (road
 it is what ADR 0065 "Consequences" announces for type changes, and nothing is released before
 MYF-07. The message is core's `UncarriedConversion`, which `generate` reports as a generator bug.
 
+**Refused `migrate` answers.** Under a profile with `dataStatements`, a migration holding
+`migrations`, `down.recreated` or a type change answered `migrate` fails with `SchemaDiffError`
+(`NotModelledYet`, `<table>[.<column>]: the "migrate" answer is not supported yet: answer the
+question another way`): there is no expand, fill and contract lowering.
+
 ## Migration script format
 
-An empty plan is `""`. Otherwise the script is:
+An empty plan is the first line alone, the empty draft of a data-only migration (ADR 0045
+Decision 2); under a profile without `dataStatements` it is `""`. Otherwise the script is:
 
 1. the line `-- MySQL commits each statement: a failed apply keeps the statements before it and
    resumes at the failed one.` (a lowering profile's `scriptHeader` replaces it);

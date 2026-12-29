@@ -358,6 +358,13 @@ export interface Dialect<
    */
   readonly schemaDependencies?: (document: Ast) => DocumentDependencies;
   /**
+   * When `true`, the dialect resolves data statements (`INSERT`, `UPDATE`, `DELETE`) in
+   * migrations, and its driver and end-to-end behavior with them are proven. When absent or
+   * `false`, data migrations are refused, whether or not the record has `toDataFlow`
+   * (ADR 0065 Decision 5).
+   */
+  readonly supportsDataStatements?: boolean;
+  /**
    * When `true`, `lowerMigration` turns every `DatabaseMigration.dropGuards` entry into a check
    * that runs before any other statement of the migration. If the table has a row, or the column
    * has a non-NULL value, the check fails and the migration is not applied. When absent or

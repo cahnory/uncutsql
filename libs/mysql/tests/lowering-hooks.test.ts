@@ -238,14 +238,17 @@ test("omittedAction fills an omitted foreign-key action in the canonical form an
   assert.notDeepEqual(alters(exports, omitted, explicit), []);
 });
 
-test("scriptHeader is the first line of every nonempty script", () => {
+test("scriptHeader is the first line of every script", () => {
   const header = "-- The server commits each statement.";
   const target = mysqlLowering({ scriptHeader: header });
   assert.deepEqual(scriptOf(target, "", "CREATE TABLE t (a INT)"), [
     header,
     "CREATE TABLE t (a INT);",
   ]);
-  assert.equal(run(target.encodeMigration({ statements: [], warnings: [] })), "");
+  const empty = { statements: [], warnings: [] };
+  assert.equal(run(target.encodeMigration(empty)), header);
+  // A profile without data statements has no empty draft to write.
+  assert.equal(run(mysqlLowering({ dataStatements: false }).encodeMigration(empty)), "");
   assert.notEqual(scriptOf(exports, "", "CREATE TABLE t (a INT)")[0], header);
 });
 

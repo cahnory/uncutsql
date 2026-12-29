@@ -75,6 +75,11 @@ const mysqlIncompatibleTypes: IncompatibleTypes = (left, right) => {
 
 /** The fields of `mysqlLowering(profile)`; each is optional and defaults to MySQL's. */
 export interface LoweringProfile {
+  /**
+   * Whether the server's migrations may hold data statements (ADR 0065 Decision 5): an empty plan is
+   * then written as the header line, and a `migrate` answer is refused.
+   */
+  readonly dataStatements: boolean;
   /** `CHECK` and foreign-key names for constraints that declare none. */
   readonly derivedNames: DerivedNames;
   /** How the server drops a `CHECK`. */
@@ -95,7 +100,7 @@ export interface LoweringProfile {
   readonly omittedAction: OmittedActionForm;
   /** The name a `CHECK` or foreign key has after `RENAME TABLE`. */
   readonly renameRule: RenameRule;
-  /** The first line of every nonempty script: a `--` comment on one line. */
+  /** The first line of every script: a `--` comment on one line. */
   readonly scriptHeader: string;
 }
 
@@ -105,6 +110,7 @@ const mysqlScriptHeader =
 
 /** MySQL's lowering profile, the default of `mysqlLowering`. */
 export const mysqlLoweringProfile: LoweringProfile = Object.freeze({
+  dataStatements: true,
   derivedNames: mysqlDerivedNames,
   dropCheck: "dropCheck",
   dropTables: "multiTable",
@@ -117,6 +123,7 @@ export const mysqlLoweringProfile: LoweringProfile = Object.freeze({
 
 /** A profile with its model rules built once, as the lowering functions take it. */
 export interface LoweringRules {
+  readonly dataStatements: boolean;
   readonly derivedNames: DerivedNames;
   readonly dropCheck: DropCheckForm;
   readonly dropTables: DropTablesForm;
@@ -129,6 +136,7 @@ export interface LoweringRules {
 }
 
 export const loweringRules = (profile: LoweringProfile): LoweringRules => ({
+  dataStatements: profile.dataStatements,
   derivedNames: profile.derivedNames,
   dropCheck: profile.dropCheck,
   dropTables: profile.dropTables,

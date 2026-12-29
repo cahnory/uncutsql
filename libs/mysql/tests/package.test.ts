@@ -113,6 +113,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "parse",
     "resolveSemanticSchema",
     "schemaDependencies",
+    "supportsDataStatements",
     "supportsDropGuards",
     "supportsExternals",
     "toDataFlow",
@@ -122,6 +123,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
   assert.equal(dialect.resolveSemanticSchema, root.resolveSemanticSchema);
   assert.equal(dialect.name, "mysql");
   assert.equal(dialect.experimental, true);
+  assert.equal(dialect.supportsDataStatements, true);
   assert.equal(dialect.supportsDropGuards, true);
   assert.equal(dialect.supportsExternals, true);
   assert.deepEqual(dialect.managedSchemaRules, { noun: "Database", predefined: [] });

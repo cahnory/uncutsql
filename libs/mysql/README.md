@@ -163,9 +163,14 @@ Warnings at the top of the generated file flag data loss, rows that may fail a n
 and `AUTO_INCREMENT` effects. Removing or renaming a table or
 column needs your [explicit decision](../cli/README.md#review-removals-and-renames).
 
-Data statements in migrations are not supported yet: `finalize` refuses a draft that holds one,
-`generate --draft` needs a schema change, and `generate` refuses a `migrate` answer. See
-[Drafts and data migrations](../cli/README.md#drafts-and-data-migrations).
+Migrations may hold the data statements above: write them in a draft, then `finalize`
+([Drafts and data migrations](../cli/README.md#drafts-and-data-migrations)). Not supported yet:
+
+- the `migrate` answer: `generate` refuses it and writes nothing;
+- a write whose value its column may not hold or would store altered, such as `n = n + 1`:
+  `finalize` refuses it, as MySQL writes no fit guards;
+- a stale draft holding data statements, and a `rebase` that has to regenerate a migration
+  holding them.
 
 ## Good to know
 

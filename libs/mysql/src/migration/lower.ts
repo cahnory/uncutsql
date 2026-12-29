@@ -15,6 +15,7 @@ import {
   foreignDataObjects,
   functionLabel,
   languageObjects,
+  NotModelledYet,
   operatorFamilyLabel,
   operatorFamilyObjects,
   operatorLabel,
@@ -26,6 +27,7 @@ import {
   publicationMemberObjects,
   publicationObjects,
   ruleObjects,
+  SchemaDiffError,
   schemaValueEqual,
   securityLabelObjects,
   statisticsObjects,
@@ -43,8 +45,8 @@ import type {
   DatabaseSchema,
   DatabaseTable,
   DatabaseView,
+  DiffDiagnostic,
   MigrationProcedure,
-  SchemaDiffError,
   TableIdentity,
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
@@ -725,6 +727,8 @@ const externalProcedureDiagnostics = (
  * Lowers caller-approved logical procedures to a physical plan in the execution order of
  * ADR 0010 Decision 2. Unsupported changes fail with `MigrationPlanError` before any SQL is
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
+ * Under a profile with data statements, a migration answered `migrate` fails with
+ * `NotModelledYet`: there is no expand, fill and contract lowering.
  */
 export const lowerMigration = (
   migration: DatabaseMigration,
@@ -732,6 +736,29 @@ export const lowerMigration = (
   after: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   lowerMigrationOf(mysqlLoweringRules, migration, before, after);
+
+/** The refusal of each subject whose data a `migrate` answer leaves to the author, up or down. */
+const migrateRefusals = ({
+  down,
+  migrations,
+  typeChanges,
+}: DatabaseMigration): readonly DiffDiagnostic[] =>
+  [
+    ...(migrations ?? []),
+    ...(down?.recreated ?? []),
+    ...(typeChanges ?? []).filter((answer) => answer.migrate),
+  ].map((subject) => {
+    const table = "enum" in subject ? subject.enum : subject.table;
+    const column = "column" in subject ? subject.column : undefined;
+    const name = relationLabel(table) + (column === undefined ? "" : `.${column}`);
+    return {
+      code: NotModelledYet,
+      ...(column === undefined ? {} : { column }),
+      message: `${name}: the "migrate" answer is not supported yet: answer the question another way`,
+      side: "after",
+      table,
+    };
+  });
 
 /** `lowerMigration` under a lowering profile. */
 export const lowerMigrationOf = (
@@ -747,6 +774,10 @@ export const lowerMigrationOf = (
     const externalProcedures = externalProcedureDiagnostics(rules, migration, before, after);
     if (externalProcedures.length) {
       return yield* fail(externalProcedures);
+    }
+    const migrated = rules.dataStatements ? migrateRefusals(migration) : [];
+    if (migrated.length) {
+      return yield* Effect.fail(new SchemaDiffError({ diagnostics: migrated }));
     }
     const procedures = migration.procedures;
     const virtualTables = virtualTableObjects(before, after);

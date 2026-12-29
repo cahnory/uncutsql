@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
+import { SchemaDiffError } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import {
@@ -388,9 +389,10 @@ test("each table gets one statement per phase", () => {
 // ---------------------------------------------------------------------------
 // Script format (Decision 3).
 
-test("an empty plan encodes to an empty script", () => {
-  assert.equal(Effect.runSync(encodeMigration({ statements: [], warnings: [] })), "");
-  assert.equal(sqlOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT)"), "");
+test("an empty plan encodes to the first line alone", () => {
+  const empty = Effect.runSync(encodeMigration({ statements: [], warnings: [] }));
+  assert.equal(empty, header);
+  assert.equal(sqlOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT)"), empty);
 });
 
 test("a script is the fixed first line, the warnings, then one statement per line", () => {
@@ -1817,4 +1819,25 @@ test("a foreign key or view read that may alias an external declaration is refus
     Result.isSuccess(viewExactResult),
     Result.isFailure(viewExactResult) ? viewExactResult.failure.message : "",
   );
+});
+
+test("a migrate answer is refused in up and in down, naming each subject", () => {
+  const table = { name: "t" };
+  const migrations: DatabaseMigration[] = [
+    { migrations: [{ table }, { column: "a", table }], procedures: [] },
+    { procedures: [], typeChanges: [{ column: "b", migrate: true, table }] },
+    { down: { recreated: [{ column: "c", table }] }, procedures: [] },
+  ];
+  const empty: DatabaseSchema = { tables: [] };
+  const subjects = migrations.flatMap((migration) => {
+    const error = Effect.runSync(Effect.flip(lowerMigration(migration, empty, empty)));
+    assert.ok(error instanceof SchemaDiffError);
+    return error.diagnostics.map(({ code, message }) => [code, message.split(":")[0]]);
+  });
+  assert.deepEqual(subjects, [
+    ["NotModelledYet", "t"],
+    ["NotModelledYet", "t.a"],
+    ["NotModelledYet", "t.b"],
+    ["NotModelledYet", "t.c"],
+  ]);
 });

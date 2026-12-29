@@ -37,6 +37,7 @@ export const dialect: LibsqlDialect & {
   name: "libsql",
   parse: schema.decode,
   resolveSemanticSchema,
+  supportsDataStatements: true,
   supportsDropGuards: true,
   toDatabaseSchema,
   toDataFlow,

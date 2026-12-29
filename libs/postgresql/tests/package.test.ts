@@ -72,6 +72,7 @@ test("the dialect record exposes migration hooks and the semantic resolver", asy
     "replayAfter",
     "resolveSemanticSchema",
     "schemaDependencies",
+    "supportsDataStatements",
     "supportsDropGuards",
     "supportsExternals",
     "toDataFlow",
@@ -79,6 +80,7 @@ test("the dialect record exposes migration hooks and the semantic resolver", asy
     "typeChange",
   ]);
   assert.equal(dialect.name, "postgresql");
+  assert.equal(dialect.supportsDataStatements, true);
   assert.equal(dialect.supportsDropGuards, true);
   assert.deepEqual(dialect.managedSchemaRules, { noun: "Schema", predefined: ["public"] });
   assert.equal(dialect.resolveSemanticSchema, resolveSemanticSchema);

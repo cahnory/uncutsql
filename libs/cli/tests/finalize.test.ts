@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
-import {
-  appendFileSync,
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -762,20 +754,27 @@ for (const name of ["sqlite", "postgresql"] as const) {
   });
 }
 
-// ADR 0046 Decision 2.3: finalize refuses a draft holding a data statement in an experimental
-// dialect. The draft is generated, then an authored INSERT is appended to draft.up.sql.
-const experimentalDialects = {
-  duckdb: new URL("../../duckdb/src/index.ts", import.meta.url).href,
-  mysql: new URL("../../mysql/src/index.ts", import.meta.url).href,
+// ADR 0046 Decision 2.3, ADR 0065 Decision 5: only a dialect with `supportsDataStatements`
+// finalizes a data statement. The draft is generated, then an authored INSERT is added to it. D1
+// has SQLite's `toDataFlow` and is refused all the same.
+const dataDialects = {
+  d1: false,
+  duckdb: false,
+  libsql: true,
+  mariadb: false,
+  mysql: true,
+  postgresql: true,
+  sqlite: true,
 };
 
-for (const [name, dialect] of Object.entries(experimentalDialects)) {
-  test(`${name}: finalize refuses a draft holding an authored INSERT`, () => {
-    const cwd = mkdtempSync(join(tmpdir(), `uncutsql-experimental-${name}-`));
+for (const [name, accepted] of Object.entries(dataDialects)) {
+  test(`${name}: finalize ${accepted ? "accepts" : "refuses"} a draft holding an authored INSERT`, () => {
+    const cwd = mkdtempSync(join(tmpdir(), `uncutsql-data-${name}-`));
     try {
       const cmd = (...args: string[]) =>
         spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
       const path = (file: string) => join(cwd, file);
+      const dialect = new URL(`../../${name}/src/index.ts`, import.meta.url).href;
       writeFileSync(
         path("uncutsql.config.json"),
         JSON.stringify({ dialect, experimentalDialect: name, schema: "schema.sql" }),
@@ -783,34 +782,44 @@ for (const [name, dialect] of Object.entries(experimentalDialects)) {
       writeFileSync(path("schema.sql"), schema);
       let result = cmd("generate");
       assert.equal(result.status, 0, result.stderr);
-      // Without a structural change, an experimental dialect has no draft to write.
+      // Without a structural change, a draft holds data statements or nothing.
       result = cmd("generate", "--draft");
-      assert.equal(result.status, 1, result.stdout);
-      assert.ok(
-        result.stderr.includes(
-          `data statements are not supported yet for ${name}: a draft without a structural change has nothing to hold.`,
-        ),
-        result.stderr,
-      );
-      assert.equal(existsSync(path("migrations/draft.up.sql")), false);
-      assert.equal(existsSync(path("migrations/draft.down.sql")), false);
+      assert.equal(result.status, accepted ? 0 : 1, result.stderr);
+      assert.equal(existsSync(path("migrations/draft.up.sql")), accepted);
+      if (accepted) {
+        assert.equal(cmd("discard").status, 0);
+      } else {
+        assert.ok(
+          result.stderr.includes(
+            `data statements are not supported yet for ${name}: a draft without a structural change has nothing to hold.`,
+          ),
+          result.stderr,
+        );
+      }
       writeFileSync(path("schema.sql"), `${schema}\nCREATE TABLE b (id integer NOT NULL);`);
       result = cmd("generate", "--draft");
       assert.equal(result.status, 0, result.stderr);
-      appendFileSync(path("migrations/draft.up.sql"), "INSERT INTO a (id) SELECT id FROM b;\n");
+      // DuckDB reads no `INSERT … VALUES`.
+      addStatement(
+        path("migrations/draft.up.sql"),
+        name === "duckdb"
+          ? "INSERT INTO a (id) SELECT id FROM b;"
+          : "INSERT INTO a (id) VALUES (1);",
+      );
       result = cmd("finalize");
-      assert.equal(result.status, 1, result.stdout);
-      assert.equal(existsSync(path("migrations/000002.up.sql")), false);
-      assert.equal(existsSync(path("migrations/draft.up.sql")), true);
-      if (name === "duckdb") {
+      assert.equal(result.status, accepted ? 0 : 1, result.stderr);
+      assert.equal(existsSync(path("migrations/000002.up.sql")), accepted);
+      assert.equal(existsSync(path("migrations/draft.up.sql")), !accepted);
+      if (!accepted) {
+        // MariaDB parses no data statement: strict replay refuses it as unparsed.
         assert.match(
           result.stderr,
-          /draft\.up\.sql: statement \d+: data statements are not supported yet for duckdb/,
+          name === "mariadb"
+            ? /draft\.up\.sql:\d+: .*not supported yet by MariaDB/
+            : new RegExp(
+                `draft\\.up\\.sql: statement \\d+: data statements are not supported yet for ${name}`,
+              ),
         );
-      } else {
-        // MySQL parses no data statement: strict replay refuses it as unparsed.
-        assert.match(result.stderr, /draft\.up\.sql:\d+: /);
-        assert.doesNotMatch(result.stderr, /data statements are not supported yet/);
       }
     } finally {
       rmSync(cwd, { force: true, recursive: true });

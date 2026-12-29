@@ -483,15 +483,16 @@ without `--draft` first.
 
 ### Data statements
 
-SQLite and PostgreSQL accept `INSERT`, `UPDATE` and `DELETE`, and PostgreSQL also `TRUNCATE`. The
-accepted forms are listed in the [SQLite](../sqlite/README.md) and
-[PostgreSQL](../postgresql/README.md) dialect READMEs; `RETURNING`, `WITH`, `MERGE` and
+SQLite, libSQL, PostgreSQL and MySQL accept `INSERT`, `UPDATE` and `DELETE`, and PostgreSQL and
+MySQL also `TRUNCATE`. The accepted forms are listed in the [SQLite](../sqlite/README.md),
+[PostgreSQL](../postgresql/README.md) and [MySQL](../mysql/README.md) dialect READMEs; `RETURNING`, `WITH`, `MERGE` and
 PostgreSQL `DO` blocks are not supported yet. Statements go between `BEGIN` and `COMMIT`, and every
 table and column they name must exist at that point.
 
-The experimental dialects do not support data statements yet: `finalize` refuses a draft that holds
+D1, DuckDB and MariaDB do not support data statements yet: `finalize` refuses a draft that holds
 one, generated ones included, `generate --draft` needs a schema change, and `generate` refuses a
-`migrate` answer.
+`migrate` answer. MySQL refuses a `migrate` answer too: it has no expand, fill and contract
+layout yet.
 
 ### Migrate: expand, fill and contract
 

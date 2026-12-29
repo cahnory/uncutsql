@@ -698,7 +698,7 @@ test("postgresql drafts the type rebuild for a removed enum value answered migra
   });
 });
 
-test("an experimental dialect refuses a migrate answer", async () => {
+test("a dialect without supportsDataStatements refuses a migrate answer", async () => {
   await withDirectory(async (directory) => {
     const model = (columns: string[]): DatabaseSchema => ({
       tables: [
@@ -715,7 +715,6 @@ test("an experimental dialect refuses a migrate answer", async () => {
     const dialect: Dialect<DatabaseSchema, DatabaseMigration, never> = {
       ...fixture(model(["a", "b"])),
       encodeMigration: () => Effect.succeed("SELECT 1;\n"),
-      experimental: true,
     };
     const pending = await Effect.runPromise(
       prepareGeneratedDecisions(dialect, model(["a"]), directory),
@@ -986,4 +985,46 @@ for (const [name, cases] of Object.entries(matrix)) {
       await generatePair(name, from, to, answer);
     });
   }
+}
+
+// ADR 0065 Decision 5: a removed column answered `migrate`, through each dialect's own lowering.
+const migrateAnswers: Record<string, RegExp | undefined> = {
+  d1: /data statements are not supported yet for d1: answer the question another way/,
+  duckdb: /data statements are not supported yet for duckdb: answer the question another way/,
+  libsql: undefined,
+  mariadb: /data statements are not supported yet for mariadb: answer the question another way/,
+  // MySQL has data statements but no expand, fill and contract lowering.
+  mysql: /t\.b: the "migrate" answer is not supported yet: answer the question another way/,
+  postgresql: undefined,
+  sqlite: undefined,
+};
+
+for (const [name, refusal] of Object.entries(migrateAnswers)) {
+  test(`${name}: a migrate answer ${refusal ? "is refused and writes nothing" : "writes a draft"}`, async () => {
+    await withDirectory(async (directory) => {
+      const dialect = await loadDialect(name);
+      const parse = (source: string) => Effect.runPromise(dialect.parse(source));
+      await Effect.runPromise(
+        generateMigration(dialect, await parse("CREATE TABLE t (a int, b int);"), directory),
+      );
+      const files = readdirSync(directory).toSorted();
+      const next = await parse("CREATE TABLE t (a int);");
+      const pending = await Effect.runPromise(prepareGeneratedDecisions(dialect, next, directory));
+      const reviewed = {
+        ...pending,
+        decisions: pending.decisions.map((item) => ({
+          ...item,
+          resolution: { action: "migrate" },
+        })),
+      };
+      const generated = Effect.runPromise(generateMigration(dialect, next, directory, reviewed));
+      if (refusal) {
+        await assert.rejects(generated, refusal);
+        assert.deepEqual(readdirSync(directory).toSorted(), files);
+      } else {
+        await generated;
+        assert.ok(readdirSync(directory).includes("draft.up.sql"));
+      }
+    });
+  });
 }

@@ -4,7 +4,7 @@
 // `UNCUTSQL_MYSQL_URL` selects an external server and `UNCUTSQL_MYSQL=off` skips the file.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -116,6 +116,104 @@ test(
           assert.match(result.stderr, message);
         }
         assert.deepEqual(await history(), [1, 2, 3, 4]);
+      } finally {
+        rmSync(cwd, { recursive: true });
+      }
+    });
+  },
+);
+
+test(
+  "CLI finalizes and applies MySQL data migrations, and resumes a failed group",
+  { skip: server.skip },
+  async () => {
+    await server.withDatabase(async (client) => {
+      const rows = async (sql: string) =>
+        (await client.query(sql))[0] as unknown as Record<string, unknown>[];
+      const [current] = await rows("SELECT DATABASE() AS db");
+      const target = await server.target(String(current!["db"]));
+      const cwd = project();
+      const ok = (args: string[], input = "") => {
+        const result = run(cwd, args, input);
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      };
+      const path = (name: string) => join(cwd, "migrations", name);
+      const author = (...statements: string[]) =>
+        appendFileSync(path("draft.up.sql"), `${statements.join("\n")}\n`);
+      /** `finalize` with every question it lists accepted. */
+      const finalize = () => {
+        ok(["finalize", "--write-decisions"]);
+        const decisions = readFileSync(path("draft.decisions.json"), "utf8");
+        const pending = '"resolution":{"action":"pending"}';
+        assert.ok(decisions.includes(pending), decisions);
+        writeFileSync(
+          path("draft.decisions.json"),
+          decisions.replaceAll(pending, '"resolution":{"action":"accept"}'),
+        );
+        ok(["finalize"]);
+      };
+      const people = () => rows("SELECT * FROM t ORDER BY id");
+      const schema = (columns: string) =>
+        `CREATE TABLE t (id INT PRIMARY KEY, name VARCHAR(100), visits INT${columns});
+CREATE TABLE log (note VARCHAR(10));`;
+      try {
+        ok(["generate", "-"], schema(""));
+        ok(["apply", target]);
+        await client.query("INSERT INTO t VALUES (1, 'Ada', 0), (2, 'Alan', 5)");
+
+        ok(["generate", "--draft", "-"], schema(", email VARCHAR(100)"));
+        author(
+          "UPDATE t SET name = 'Grace' WHERE id = 2;",
+          "INSERT INTO t (id, name, visits) VALUES (3, 'Cy', 0);",
+        );
+        finalize();
+        assert.equal(ok(["apply", target]), "Applied 000002.up.sql.\n");
+        assert.deepEqual(await people(), [
+          { email: null, id: 1, name: "Ada", visits: 0 },
+          { email: null, id: 2, name: "Grace", visits: 5 },
+          { email: null, id: 3, name: "Cy", visits: 0 },
+        ]);
+        assert.match(ok(["down", target]), /Rolled back 000002.down.sql/);
+        // Down drops the column; the authored writes have no inverse.
+        assert.deepEqual(await people(), [
+          { id: 1, name: "Ada", visits: 0 },
+          { id: 2, name: "Grace", visits: 5 },
+          { id: 3, name: "Cy", visits: 0 },
+        ]);
+        await client.query("DELETE FROM t WHERE id = 3");
+        assert.equal(ok(["apply", target]), "Applied 000002.up.sql.\n");
+
+        // A data-only migration: the last INSERT of its group fails on a row the database holds,
+        // and the statements before it roll back with it. `log` has no key, so a statement that ran
+        // twice would leave two rows.
+        ok(["generate", "--draft", "-"], schema(", email VARCHAR(100)"));
+        author(
+          "UPDATE t SET visits = 7 WHERE id = 1;",
+          "INSERT INTO log VALUES ('run');",
+          "INSERT INTO t (id, name, visits) VALUES (9, 'Zed', 0);",
+        );
+        finalize();
+        await client.query("INSERT INTO t (id) VALUES (9)");
+        const before = await people();
+        const stopped = run(cwd, ["apply", target]);
+        assert.equal(stopped.status, 1, stopped.stdout);
+        assert.match(stopped.stderr, /Duplicate entry '9'/);
+        assert.match(stopped.stderr, /were rolled back with their group/);
+        assert.deepEqual(await people(), before);
+        await client.query("DELETE FROM t WHERE id = 9");
+        assert.equal(ok(["apply", target]), "Applied 000003.up.sql.\n");
+        assert.equal(ok(["apply", target]), "Database is up to date.\n");
+        assert.deepEqual(await rows("SELECT * FROM log"), [{ note: "run" }]);
+        assert.deepEqual(
+          (await people()).map(({ id, visits }) => [id, visits]),
+          [
+            [1, 7],
+            [2, 5],
+            [3, 0],
+            [9, 0],
+          ],
+        );
       } finally {
         rmSync(cwd, { recursive: true });
       }
