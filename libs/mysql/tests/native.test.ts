@@ -47,6 +47,7 @@ import {
   otherDatabase,
   readExternalCatalog,
 } from "./native/externals.ts";
+import { registerExtractProbes } from "./native/extract.ts";
 import { registerFoundationProbes } from "./native/foundations.ts";
 import { registerInsertGate0Probes } from "./native/insert-gate0.ts";
 import {
@@ -1849,6 +1850,7 @@ native("a replayed key and constraint script is the live structure (S6-4)", asyn
 
 // Keep the version and settings check first and share this file's one native server.
 registerFoundationProbes(server, defaultSqlMode);
+registerExtractProbes(server);
 registerDataFlowProbes(server, defaultSqlMode);
 registerDataFlowDifferential(server, defaultSqlMode);
 if (

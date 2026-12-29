@@ -844,6 +844,31 @@ Another catalog row matching a declaration never proves it distinct from the con
 the server is proven to refuse fold-duplicate schema names for ASCII pairs only. A declaration that
 matches more than one catalog table is refused.
 
+## Extract
+
+`restoreDefinitions` turns the canonical live model and the catalog texts into a model that
+`schemaParts` writes; the reasons are in [ADR 0065](../../docs/adr/0065-mysql-foundations.md)
+Decision 11.
+
+- Restored: checks, generated columns, expression, `NOW` and literal defaults, functional index
+  parts and view queries (the `connectionDatabase` qualifier removed on the AST). The primary key
+  loses its name and comes first; `NO ACTION` is left out.
+- Refused: a text the grammar cannot read or that is missing; a `binary`, `varbinary` or literal
+  `TIMESTAMP` default; `?` in an `enum` or `set` member or a string literal; a charset pair outside
+  MySQL's table; a `NULL` expression default.
+- A refusal drops its database, view or table. A refused index goes alone unless
+  `foreignKeyNeedsIndex`, which the driver also applies to the indexes it refuses.
+
+MySQL 8.4.13.1:
+
+- `CHECK_CLAUSE`, `GENERATION_EXPRESSION` and `STATISTICS.EXPRESSION` write every string with an
+  introducer (`_utf8mb4\'q\'`), so an expression holding a string is refused.
+- `COLUMN_DEFAULT` is the bare value; binary columns give hexadecimal (`0x6162`), `YEAR` zero is
+  `0000`.
+- `VIEW_DEFINITION` qualifies every name and parenthesizes joins, so joined views are refused.
+- `VIEW_DEFINITION` drops a literal's introducer (`_latin1'z'` reads `'z'`). Extract cannot tell,
+  and the rebuilt view reads the literal in the session's charset.
+
 ## Breaking changes
 
 - MYF-05-2: the dialect record gains `toDataFlow`. `generate` refuses a column type change, and

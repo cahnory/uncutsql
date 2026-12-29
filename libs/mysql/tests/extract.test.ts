@@ -1,5 +1,5 @@
-// `restoreDefinitions` puts catalog texts of checks, generated columns and column defaults back
-// into a model: exact identity, whole-table refusal and untouched inputs.
+// `restoreDefinitions` turns a canonical model and the catalog texts into a model that can be
+// written: exact identity, refusals by unit and untouched inputs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -8,7 +8,7 @@ import { Effect } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
-import { restoreDefinitions } from "../src/extract.ts";
+import { foreignKeyNeedsIndex, restoreDefinitions } from "../src/extract.ts";
 import type { ExtractDefinitions } from "../src/extract.ts";
 import {
   canonicalDatabaseSchema,
@@ -121,8 +121,7 @@ test("restored qualified and unqualified tables are written as schema parts", ()
 const matrix = `
   CREATE DATABASE app;
   CREATE TABLE app.bad (a INT DEFAULT (1 + 1), b INT AS (a * 2) STORED, CONSTRAINT bad_positive CHECK (a > 0));
-  CREATE TABLE app.good (a INT, b INT, FOREIGN KEY (b) REFERENCES app.bad(a));
-  CREATE VIEW app.v AS SELECT a FROM app.good`;
+  CREATE TABLE app.good (a INT, b INT, FOREIGN KEY (b) REFERENCES app.bad(a))`;
 
 const bad = { name: "bad", schema: "app" };
 
@@ -135,9 +134,12 @@ test("a table without definitions is refused, checks first, then columns in orde
     ["generated column expression", "app.bad.b", "no definition was read", undefined],
   ]);
   assert.ok(result.refusals.every((item) => !("unit" in item)));
+  const good = reduced.tables.find((table) => table.name === "good")!;
+  const [foreignKey] = good.constraints;
+  const { onDelete: _onDelete, onUpdate: _onUpdate, ...properties } = foreignKey!.properties;
   assert.deepEqual(result.model, {
     ...reduced,
-    tables: reduced.tables.filter((table) => table.name === "good"),
+    tables: [{ ...good, constraints: [{ ...foreignKey!, properties }] }],
   });
 });
 
@@ -239,13 +241,7 @@ test("a NOW default accepts synonyms of the same precision only", () => {
   }
 });
 
-test("literal defaults and NULL default expressions are refused", () => {
-  const literal = restore(reducedOf("CREATE TABLE t (a INT DEFAULT 5)"), {
-    columns: [{ column: "a", table: t, text: "5", unit: "U" }],
-  });
-  assert.deepEqual(summary(literal), [
-    ["column default", "t.a", "literal default restoration is not supported", "U"],
-  ]);
+test("NULL default expressions are refused", () => {
   const reduced = reducedOf("CREATE TABLE t (a INT DEFAULT (1 + 1))");
   for (const text of ["NULL", "null", "(NULL)"]) {
     const result = restore(reduced, { columns: [{ column: "a", table: t, text }] });
@@ -262,4 +258,283 @@ test("literal defaults and NULL default expressions are refused", () => {
       text,
     );
   }
+});
+
+const names = (result: ReturnType<typeof restore>) => ({
+  tables: result.model.tables.map((table) => table.name),
+  views: (result.model.views ?? []).map((view) => view.name),
+});
+
+/** The catalog model of `a <type> DEFAULT …`, which holds `{ literal: null }`. */
+const literalDefault = (type: string, value: string) =>
+  reducedOf(`CREATE TABLE t (a ${type} DEFAULT ${value})`);
+
+test("literal defaults are restored by the column's type", () => {
+  for (const [type, value, text, literal] of [
+    ["INT", "-5", "-5", { _tag: "NumericLiteral", value: "-5" }],
+    ["DECIMAL(10,3)", "2.5", "2.500", { _tag: "NumericLiteral", value: "2.500" }],
+    ["DOUBLE", "1e20", "1e20", { _tag: "NumericLiteral", value: "1e20" }],
+    ["BOOLEAN", "TRUE", "1", { _tag: "NumericLiteral", value: "1" }],
+    ["YEAR", "0", "0000", { _tag: "NumericLiteral", value: "0000" }],
+    ["CHAR(4)", "'ab'", "ab", { _tag: "StringLiteral", value: "ab" }],
+    ["VARCHAR(20)", "'x'", "it's \\ 1", { _tag: "StringLiteral", value: "it's \\ 1" }],
+    ["VARCHAR(4)", "''", "", { _tag: "StringLiteral", value: "" }],
+    ["ENUM('a','b')", "'b'", "b", { _tag: "StringLiteral", value: "b" }],
+    ["SET('a','b')", "'a,b'", "a,b", { _tag: "StringLiteral", value: "a,b" }],
+    ["DATE", "'2020-01-02'", "2020-01-02", { _tag: "StringLiteral", value: "2020-01-02" }],
+    ["TIME(3)", "'1:2:3'", "01:02:03.000", { _tag: "StringLiteral", value: "01:02:03.000" }],
+    [
+      "DATETIME",
+      "'2020-01-02 03:04:05'",
+      "2020-01-02 03:04:05",
+      { _tag: "StringLiteral", value: "2020-01-02 03:04:05" },
+    ],
+  ] as const) {
+    const result = restore(literalDefault(type, value), {
+      columns: [{ column: "a", table: t, text }],
+    });
+    assert.deepEqual(result.refusals, [], type);
+    assert.deepEqual(
+      result.model.tables[0]!.columns[0]!.constraints,
+      [{ kind: "Default", properties: { literal } }],
+      type,
+    );
+    sqlOf(result.model);
+  }
+});
+
+test("literal defaults the catalog cannot state exactly are refused", () => {
+  const binary =
+    "the catalog writes a binary default in hexadecimal, which the grammar does not read yet";
+  for (const [type, value, text, detail] of [
+    ["BINARY(3)", "'ab'", "0x6162", binary],
+    ["VARBINARY(3)", "'ab'", "0x6162", binary],
+    [
+      "TIMESTAMP",
+      "'2020-01-02 03:04:05'",
+      "2020-01-02 03:04:05",
+      "a literal TIMESTAMP default is read in the session's time_zone",
+    ],
+    ["INT", "1", "abc", "default text is not a signed number"],
+    ["INT", "1", "'1'", "default text is not a signed number"],
+    [
+      "VARCHAR(4)",
+      "'a'",
+      "?",
+      'the default holds "?", which may stand for a character outside the Basic Multilingual Plane',
+    ],
+  ] as const) {
+    const result = restore(literalDefault(type, value), {
+      columns: [{ column: "a", table: t, text, unit: "U" }],
+    });
+    assert.deepEqual(summary(result), [["column default", "t.a", detail, "U"]], text);
+    assert.deepEqual(result.model.tables, []);
+  }
+});
+
+test('a "?" in an enum or set member or in a string literal is refused', () => {
+  const lost = 'holds "?", which may stand for a character outside the Basic Multilingual Plane';
+  const members = restore(reducedOf("CREATE TABLE t (a ENUM('a','?'), b SET('x?'))"), {});
+  assert.deepEqual(summary(members), [
+    ["column type", "t.a", `a member of the enum ${lost}`, undefined],
+    ["column type", "t.b", `a member of the set ${lost}`, undefined],
+  ]);
+  assert.deepEqual(members.model.tables, []);
+
+  const check = restore(reducedOf("CREATE TABLE t (a INT CHECK (a > 0))"), {
+    checks: [{ name: "t_chk_1", table: t, text: "a <> '?'" }],
+  });
+  assert.deepEqual(summary(check), [
+    ["check constraint", "t.t_chk_1", `a string literal ${lost}`, undefined],
+  ]);
+
+  const view = restore(reducedOf("CREATE TABLE t (a INT); CREATE VIEW v AS SELECT a FROM t"), {
+    views: [{ text: "select 'a?' AS `x` from t", view: { name: "v" } }],
+  });
+  assert.deepEqual(summary(view), [
+    ["view definition", "v", `a string literal ${lost}`, undefined],
+  ]);
+});
+
+const indexed = `
+  CREATE TABLE t (a INT, b INT, INDEX f ((a + 1), b DESC), INDEX g (b))`;
+
+test("functional index parts are restored by position", () => {
+  const result = restore(reducedOf(indexed), {
+    indexes: [{ name: "f", position: 1, table: t, text: "(`a` + 1)" }],
+  });
+  assert.deepEqual(result.refusals, []);
+  assert.deepEqual(result.model.tables[0]!.indexes![0]!.terms, [
+    { expression: astOf("a + 1") },
+    { column: "b", order: "DESC" },
+  ]);
+  assert.deepEqual(reducedOf(sqlOf(result.model)), reducedOf(indexed));
+});
+
+test("a refused functional index is dropped alone", () => {
+  for (const [definitions, detail, unit] of [
+    [{}, /^no definition was read$/, undefined],
+    [
+      {
+        indexes: [{ name: "f", position: 1, table: t, text: "_utf8mb4\\'a\\'", unit: "U" }],
+      },
+      /^definition text is not one complete expression: /,
+      "U",
+    ],
+    [{ indexes: [{ name: "f", position: 2, table: t, text: "a" }] }, /^no definition/, undefined],
+  ] as const) {
+    const result = restore(reducedOf(indexed), definitions);
+    assert.equal(result.refusals.length, 1);
+    const [item] = result.refusals;
+    assert.deepEqual([item!.kind, item!.name, item!.unit], ["index expression", "t.f", unit]);
+    assert.match(item!.detail, detail);
+    assert.deepEqual(
+      result.model.tables[0]!.indexes!.map((index) => index.name),
+      ["g"],
+    );
+  }
+});
+
+const index = (name: string, unique: boolean, ...columns: string[]) => ({
+  key: name,
+  name,
+  terms: columns.map((column) => ({ column })),
+  unique,
+  where: null,
+});
+
+test("a refused index takes its table when a foreign key needs it", () => {
+  const model = reducedOf(`
+    CREATE TABLE p (a INT, b INT, UNIQUE KEY u (a));
+    CREATE TABLE c (x INT, KEY k (x), FOREIGN KEY (x) REFERENCES p (a));
+    CREATE TABLE free (x INT, KEY k (x))`);
+  const [c, free, p] = model.tables;
+  // The table's own foreign key is left without an index.
+  assert.equal(foreignKeyNeedsIndex(c!, c!.indexes!, model.tables), true);
+  // A foreign key of another table references exactly the dropped unique index.
+  assert.equal(foreignKeyNeedsIndex(p!, p!.indexes!, model.tables), true);
+  assert.equal(foreignKeyNeedsIndex(p!, [index("u2", false, "a")], model.tables), false);
+  assert.equal(foreignKeyNeedsIndex(p!, [index("u2", true, "a", "b")], model.tables), false);
+  // No foreign key needs it.
+  assert.equal(foreignKeyNeedsIndex(free!, free!.indexes!, model.tables), false);
+});
+
+test("an unreadable functional index part takes its table when a foreign key needs the index", () => {
+  const model = reducedOf(`
+    CREATE TABLE p (a INT PRIMARY KEY);
+    CREATE TABLE c (x INT, INDEX f (x, (x + 1)), FOREIGN KEY (x) REFERENCES p (a));
+    CREATE TABLE d (x INT, INDEX f (x, (x + 1)))`);
+  const result = restore(model, {});
+  assert.deepEqual(names(result).tables, ["d", "p"]);
+  assert.deepEqual(
+    result.refusals.map((item) => [item.name, item.detail]),
+    [
+      ["c.f", "no definition was read; a foreign key needs the index, so its table is left out"],
+      ["d.f", "no definition was read"],
+    ],
+  );
+  assert.equal(result.model.tables[0]!.indexes, undefined);
+});
+
+test("view queries are restored without the connection database's qualifier", () => {
+  const reduced = reducedOf(`
+    CREATE DATABASE conn2;
+    CREATE TABLE conn2.u (a INT);
+    CREATE TABLE t (a INT);
+    CREATE VIEW v AS SELECT a FROM t;
+    CREATE VIEW conn2.w AS SELECT a FROM conn2.u`);
+  const definitions: ExtractDefinitions = {
+    views: [
+      {
+        text: "select `conn`.`t`.`a` AS `a`,'conn' AS `conn` from `conn`.`t` where (`conn`.`t`.`a` > 0) union select `conn2`.`u`.`a` AS `a`,'x' AS `conn` from `conn2`.`u`",
+        view: { name: "v" },
+      },
+      {
+        text: "select `conn2`.`u`.`a` AS `a` from `conn2`.`u`",
+        view: { name: "w", schema: "conn2" },
+      },
+    ],
+  };
+  const result = Effect.runSync(
+    restoreDefinitions(reduced, definitions, { connectionDatabase: "conn" }),
+  );
+  assert.deepEqual(result.refusals, []);
+  const sql = sqlOf(result.model);
+  assert.ok(!/conn\.|`conn`\./.test(sql), sql);
+  assert.ok(sql.includes("FROM conn2.u"), sql);
+  assert.ok(sql.includes("'conn'"), sql);
+  // Without the option the text is kept as written.
+  assert.ok(JSON.stringify(restore(reduced, definitions).model.views).includes('"conn"'));
+});
+
+test("a view whose query is missing or unreadable is dropped", () => {
+  const reduced = reducedOf("CREATE TABLE t (a INT); CREATE VIEW v AS SELECT a FROM t");
+  for (const text of [
+    "select 1 from (`conn`.`t` join `conn`.`t` `u` on((1 = 1)))",
+    "select _utf8mb4'a' AS `a`",
+  ]) {
+    const result = restore(reduced, { views: [{ text, unit: "U", view: { name: "v" } }] });
+    assert.deepEqual(
+      result.refusals.map((item) => [item.kind, item.name, item.unit]),
+      [["view definition", "v", "U"]],
+      text,
+    );
+    assert.match(result.refusals[0]!.detail, /^definition text is not one complete query: /);
+    assert.equal(result.model.views, undefined);
+  }
+  assert.equal(restore(reduced, {}).refusals[0]!.detail, "no definition was read");
+});
+
+test("the primary key and referential actions take their declared form", () => {
+  const reduced = reducedOf(`
+    CREATE TABLE p (a INT PRIMARY KEY);
+    CREATE TABLE c (x INT, y INT, PRIMARY KEY (y), CONSTRAINT a_fk FOREIGN KEY (x) REFERENCES p (a) ON DELETE CASCADE)`);
+  const [c, p] = restore(reduced, {}).model.tables;
+  assert.deepEqual(
+    c!.constraints.map((item) => [item.kind, Object.keys(item.properties).sort()]),
+    [
+      ["PrimaryKey", ["parts"]],
+      ["ForeignKey", ["columns", "name", "onDelete", "referencedColumns", "table"]],
+    ],
+  );
+  assert.equal(c!.constraints[1]!.properties["onDelete"], "CASCADE");
+  assert.deepEqual(Object.keys(p!.constraints[0]!.properties), ["parts"]);
+  assert.deepEqual(
+    c!.indexes!.map((item) => item.name),
+    ["a_fk"],
+  );
+});
+
+test("a charset pair outside MySQL's table is refused", () => {
+  const reduced = reducedOf("CREATE DATABASE app; CREATE TABLE t (a VARCHAR(4))");
+  const odd = { "mysql:charset": "sjis", "mysql:collation": "sjis_japanese_ci" };
+  const [table] = reduced.tables;
+  const model: DatabaseSchema = {
+    namespaces: [{ ...reduced.namespaces![0]!, options: odd }],
+    tables: [
+      {
+        ...table!,
+        columns: [
+          {
+            ...table!.columns[0]!,
+            dataType: { charset: "sjis", collation: "sjis_bin", length: 4, name: "varchar" },
+          },
+        ],
+        options: odd,
+      },
+    ],
+  };
+  const result = restore(model, {});
+  const pair = "character set sjis with collation sjis_japanese_ci is not supported";
+  assert.deepEqual(summary(result), [
+    ["character set", "app", pair, undefined],
+    ["character set", "t", pair, undefined],
+    [
+      "character set",
+      "t.a",
+      "character set sjis with collation sjis_bin is not supported",
+      undefined,
+    ],
+  ]);
+  assert.deepEqual(result.model, { namespaces: [], tables: [] });
 });

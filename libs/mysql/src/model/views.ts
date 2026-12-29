@@ -7,6 +7,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateView } from "../codecs/create-view.ts";
 import type { FromItem, Query, QueryBody } from "../codecs/query/types.ts";
+import { mapColumnReferences } from "./column-references.ts";
 import { modelIdentity, relationIdentity, relationLabel } from "./identity.ts";
 
 /*
@@ -39,6 +40,40 @@ const bodyTables = (body: QueryBody): readonly TableIdentity[] =>
 
 /** The identities of the tables and views a query reads in FROM, in source order. */
 export const queryRelations = (query: Query): readonly TableIdentity[] => bodyTables(query.body);
+
+const unqualified = <T extends { readonly database?: string }>(node: T, database: string): T => {
+  if (node.database !== database) {
+    return node;
+  }
+  const { database: _database, ...rest } = node;
+  return rest as T;
+};
+
+const fromWithout = (item: FromItem, database: string): FromItem =>
+  item._tag === "Join"
+    ? {
+        ...item,
+        left: fromWithout(item.left, database),
+        right: unqualified(item.right, database),
+      }
+    : unqualified(item, database);
+
+const bodyWithout = (body: QueryBody, database: string): QueryBody =>
+  body._tag === "CompoundSelect"
+    ? {
+        ...body,
+        left: bodyWithout(body.left, database),
+        right: bodyWithout(body.right, database),
+      }
+    : body.from === undefined
+      ? body
+      : { ...body, from: fromWithout(body.from, database) };
+
+/** The query without `database` as the qualifier of its tables and column references. */
+export const withoutDatabase = (query: Query, database: string): Query =>
+  mapColumnReferences({ ...query, body: bodyWithout(query.body, database) }, (reference) =>
+    unqualified(reference, database),
+  );
 
 /** The model of a `CREATE VIEW` statement with its identity. */
 export const viewModel = (statement: CreateView, identity: TableIdentity): DatabaseView => {

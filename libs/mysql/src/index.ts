@@ -33,6 +33,16 @@ export type {
 export type { CharsetTable } from "./model/charsets.ts";
 export { dialect } from "./dialect.ts";
 export { languageService } from "./language-service.ts";
+export { foreignKeyNeedsIndex, restoreDefinitions } from "./extract.ts";
+export type {
+  DefinitionRefusal,
+  DeparsedDefinition,
+  ExtractDefinitions,
+  RestoredDefinitions,
+  RestoreOptions,
+} from "./extract.ts";
+export { schemaParts } from "./schema-parts.ts";
+export type { SchemaPart, SchemaPartsOptions } from "./schema-parts.ts";
 export { lowerMigration } from "./migration/lower.ts";
 export { encodeMigration } from "./migration/encode.ts";
 export { resolveSemanticSchema } from "./semantic/schema.ts";

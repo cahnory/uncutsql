@@ -1,7 +1,5 @@
-// The MYF-11 internal layout slice (L1): schemaParts writes a model as layout parts with exact
-// path segments, explicit tagged owners, a private MySQL path order and dependency ordering over
-// the same documents a directory reader parses. Internal only: no public export, capability,
-// physical CLI byte-order or MYF-11 closure is claimed here.
+// `schemaParts` writes a model as layout parts with exact path segments, explicit tagged owners,
+// a MySQL path order and dependency ordering over the same documents a directory reader parses.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

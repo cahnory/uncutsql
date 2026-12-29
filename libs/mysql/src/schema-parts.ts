@@ -217,8 +217,7 @@ export const schemaParts = (
       Effect.map(schemaDocument.encode(part.statements), (sql) => ({ ...part, sql })),
     );
     // Decoding proves each part reads back and feeds the same dependency hook a directory
-    // reader uses; both sides run that one algorithm on their own initial order, which says
-    // nothing about physical CLI byte-order agreement (partFilenames/schemaFiles, a later gate).
+    // reader uses; both sides run that one algorithm on their own initial order.
     const documents = yield* Effect.forEach(encoded, (part) =>
       Effect.mapError(
         schemaDocument.decode(part.sql),
