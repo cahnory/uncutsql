@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
-import { classifyFlows } from "@uncutsql/core";
+import { checkDataFlows, classifyFlows } from "@uncutsql/core";
 import type { DatabaseSchema, StatementFlow } from "@uncutsql/core";
 
 import { combineDocuments } from "../src/documents.ts";
@@ -247,56 +247,301 @@ test("mysql: an authored check is not a guard", () => {
 
 const data = (flows: readonly StatementFlow[]) => flows.filter((flow) => flow._tag === "DataFlow");
 
-test("mysql: data statements are coarse flows", () => {
-  const [update, insert, filtered, deleted, truncated] = data(
-    flowsOf(`
-      CREATE TABLE t (a INT, b INT, u TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
-      UPDATE t SET a = b WHERE b > 0;
-      INSERT INTO t (a) VALUES (1);
-      DELETE FROM t WHERE a = 1;
-      DELETE FROM t;
-      TRUNCATE t;`),
+/** The data flow of the last statement of `source`. */
+const last = (source: string) => {
+  const flow = flowsOf(source).at(-1)!;
+  assert.equal(flow._tag, "DataFlow", source);
+  return flow as Extract<StatementFlow, { readonly _tag: "DataFlow" }>;
+};
+
+const values = (source: string) =>
+  Object.fromEntries(last(source).assignments.map((item) => [item.column, item.value]));
+
+const read = (name: string) => ({ _tag: "Column", ...column(name) });
+
+/** The value without the domains its literals and conversions state. */
+const bare = (value: unknown): unknown =>
+  JSON.parse(JSON.stringify(value, (key, item) => (key === "domain" ? undefined : item)));
+
+const columns = `CREATE TABLE t (
+  a INT, b INT, s VARCHAR(10), x VARCHAR(10) COLLATE utf8mb4_0900_bin, n BIGINT,
+  d DATETIME, u TIMESTAMP NULL ON UPDATE CURRENT_TIMESTAMP, e ENUM('one', 'two') NOT NULL
+);`;
+
+const set = (assignment: string, name: string) =>
+  bare(values(`${columns} UPDATE t SET ${assignment};`)[name]);
+
+test("mysql: UPDATE lowers columns, literals, conversions, CASE and functions", () => {
+  const convert = (from: string, to: string, value: unknown, more: object = {}) => ({
+    _tag: "Convert",
+    failure: "garbage",
+    from,
+    kind: "implicit",
+    mayError: true,
+    to,
+    value,
+    ...more,
+  });
+  const call = (name: string, ...args: unknown[]) => ({
+    _tag: "Call",
+    args,
+    function: name,
+    mayError: false,
+    volatile: false,
+  });
+  assert.deepEqual(set("a = b", "a"), read("b"));
+  assert.deepEqual(set("a = 5", "a"), literal(5));
+  assert.deepEqual(set("a = NULL", "a"), { _tag: "Null" });
+  assert.deepEqual(set("a = n", "a"), convert("BIGINT", "INT", read("n"), { failure: "error" }));
+  assert.deepEqual(
+    set("n = a", "n"),
+    convert("INT", "BIGINT", read("a"), { failure: "error", mayError: false }),
   );
-  assert.deepEqual(update, {
-    _tag: "DataFlow",
-    assignments: [
-      { column: "a", value: opaque(column("b")) },
-      { column: "u", value: opaque(column("b")) },
-    ],
-    mayAbort: true,
-    reads: [column("b")],
-    rows: { shape: { _tag: "Opaque" }, sources: [] },
-    sideWrites: [],
-    statement: 1,
-    target: table("t"),
-    write: "update",
+  assert.deepEqual(
+    set("a = CAST(s AS SIGNED)", "a"),
+    convert("BIGINT", "INT", convert("VARCHAR(10)", "BIGINT", read("s"), { kind: "explicit" }), {
+      failure: "error",
+    }),
+  );
+  assert.deepEqual(set("s = lower(x)", "s"), call("lower", read("x")));
+  assert.deepEqual(set("s = concat(s, '!')", "s"), {
+    ...convert("VARCHAR(11)", "VARCHAR(10)", call("concat", read("s"), literal("!"))),
   });
   assert.deepEqual(
-    insert!.assignments.map((item) => item.column),
-    ["a", "b", "u"],
+    set("s = substr(x, 2, 3)", "s"),
+    call("substr", read("x"), literal(2), literal(3)),
   );
-  assert.deepEqual(
-    [filtered, deleted, truncated].map((flow) => [flow!.write, flow!.rows.shape._tag]),
-    [
-      ["delete", "Opaque"],
-      ["delete", "Total"],
-      ["truncate", "Total"],
+  assert.deepEqual(set("a = CASE WHEN b IS NULL THEN 1 ELSE b END", "a"), {
+    _tag: "Case",
+    branches: [
+      {
+        // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+        then: literal(1),
+        when: { _tag: "IsNull", negated: false, value: read("b") },
+      },
     ],
+    else: read("b"),
+  });
+  for (const assignment of [
+    "s = s OR x",
+    "a = a + 1",
+    "a = length(s)",
+    "s = substr(x, -2)",
+    "s = x COLLATE utf8mb4_0900_bin",
+    "s = other(x)",
+  ]) {
+    const name = assignment[0]!;
+    assert.equal((set(assignment, name) as { _tag: string })._tag, "Opaque", assignment);
+  }
+});
+
+test("mysql: a literal the column would store differently is altered", () => {
+  const types = {
+    a: "INT",
+    c: "CHAR(3)",
+    d: "DATETIME",
+    e: "ENUM('one', 'two')",
+    m: "DECIMAL(5, 2)",
+    q: "SET('a', 'b')",
+    s: "VARCHAR(3)",
+    w: "DATE",
+    y: "YEAR",
+    z: "BINARY(3)",
+  };
+  const create = `CREATE TABLE t (${Object.entries(types)
+    .map(([name, type]) => `${name} ${type}`)
+    .join(", ")});`;
+  const stored = (assignment: string) => {
+    const [value] = Object.values(values(`${create} UPDATE t SET ${assignment};`));
+    return value!._tag === "Literal" ? value!.altered?.stored : value!._tag;
+  };
+  assert.deepEqual(
+    [
+      "a = 1.5",
+      "a = '-2.5'",
+      "m = 1.005",
+      "c = 'a '",
+      "s = 'abc '",
+      "e = 'ONE'",
+      "e = 2",
+      "d = '2020-12-31 23:59:59.5'",
+      "w = '2020-01-02 10:00:00'",
+      "y = 5",
+      "q = 'b,a'",
+      "z = 'a'",
+    ].map(stored),
+    [
+      "2",
+      "-3",
+      "1.01",
+      "'a'",
+      "'abc'",
+      "'one'",
+      "'two'",
+      "'2021-01-01 00:00:00'",
+      "'2020-01-02'",
+      "2005",
+      "'a,b'",
+      "'a\\0\\0'",
+    ],
+  );
+  for (const assignment of ["a = 7", "m = 1.50", "s = 'abc'", "e = 'one'", "y = 2020"]) {
+    assert.equal(stored(assignment), undefined, assignment);
+  }
+});
+
+test("mysql: conditions compare only what a collation keeps apart", () => {
+  const shape = (where: string) =>
+    bare(last(`${columns} DELETE FROM t WHERE ${where};`).rows.shape);
+  const filtered = (condition: unknown) => ({ _tag: "Filtered", condition });
+  const compare = (name: string, op: string, value: unknown) => ({
+    _tag: "Compare",
+    left: read(name),
+    op,
+    right: literal(value),
+  });
+  const unmodeled = (...names: string[]) => ({
+    _tag: "OpaqueCondition",
+    reads: names.map((name) => column(name)),
+  });
+  assert.deepEqual(
+    shape("a > 0 AND NOT (x = 'v' OR b IS NOT NULL)"),
+    filtered({
+      _tag: "And",
+      conditions: [
+        compare("a", ">", 0),
+        {
+          _tag: "Not",
+          condition: {
+            _tag: "Or",
+            conditions: [
+              compare("x", "=", "v"),
+              { _tag: "IsNull", negated: true, value: read("b") },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(shape("s = 'v'"), filtered(unmodeled("s")));
+  assert.deepEqual(shape("a IN (1, 2)"), filtered(unmodeled("a")));
+  assert.deepEqual(shape("a BETWEEN 1 AND b"), filtered(unmodeled("a", "b")));
+});
+
+test("mysql: UPDATE never reads a column assigned earlier as a plain column", () => {
+  const found = values(`${columns} UPDATE t SET a = b, b = a, n = a;`);
+  assert.deepEqual(bare(found), {
+    a: read("b"),
+    b: opaque(column("a")),
+    n: opaque(column("a")),
+    u: now,
+  });
+  const conditional = values(`
+    CREATE TABLE t (a INT, b INT);
+    UPDATE t SET a = 1, b = CASE WHEN a > 0 THEN 1 ELSE 2 END;`);
+  assert.deepEqual(conditional["b"], opaque(column("a")));
+});
+
+test("mysql: UPDATE states defaults, ON UPDATE CURRENT_TIMESTAMP, domains and rows", () => {
+  const flow = last(`
+    CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, a INT NOT NULL DEFAULT 3, b BIGINT,
+      u TIMESTAMP NULL ON UPDATE CURRENT_TIMESTAMP);
+    UPDATE t AS r SET r.a = r.b;`);
+  assert.deepEqual(
+    flow.assignments.map((item) => item.column),
+    ["a", "u"],
+  );
+  assert.deepEqual(bare(flow.defaults), [
+    { column: "id", value: identity },
+    { column: "a", value: literal(3) },
+  ]);
+  assert.deepEqual(flow.rows, { shape: { _tag: "Total" }, sources: [table("t")] });
+  assert.deepEqual(
+    flow.domains!.reads.map((item) => [item.column.column, item.holds.null]),
+    [["b", "maybe"]],
+  );
+  // The clock value always fits, so it is not checked.
+  assert.deepEqual(
+    flow.domains!.targets.map((item) => [item.column, item.accepts.nullable]),
+    [["a", false]],
   );
 });
 
-test("mysql: a write to a table with or under a foreign key may write every table", () => {
+test("mysql: INSERT assigns every column that is not generated", () => {
+  const found = values(`
+    CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, a INT DEFAULT 1, b INT,
+      c DATETIME DEFAULT CURRENT_TIMESTAMP, d INT DEFAULT (b + 1), g INT AS (a) VIRTUAL,
+      e ENUM('x', 'y') NOT NULL);
+    INSERT INTO t (b) VALUES (2);`);
+  assert.deepEqual(bare(found), {
+    a: literal(1),
+    b: literal(2),
+    c: now,
+    d: opaque(),
+    e: literal("x"),
+    id: identity,
+  });
+});
+
+test("mysql: INSERT lowers several rows, and NULL or 0 in AUTO_INCREMENT as identity", () => {
+  const create = "CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, a INT);";
+  for (const id of ["NULL", "0", "'0'", "FALSE"]) {
+    assert.deepEqual(values(`${create} INSERT INTO t VALUES (${id}, 1);`)["id"], identity, id);
+  }
+  const several = values(`${create} INSERT INTO t VALUES (7, 1), (NULL, 1);`);
+  assert.equal(several["id"]!._tag, "Case");
+  assert.deepEqual(bare(several["a"]), literal(1));
+  assert.deepEqual(values(`${create} INSERT INTO t VALUES (1 + 1, 1);`)["id"], opaque());
+  // A column named in a value reads the new row.
+  assert.deepEqual(values(`${create} INSERT INTO t VALUES (1, id);`)["a"], opaque(column("id")));
+});
+
+test("mysql: referential actions are side writes, transitively; RESTRICT writes nothing", () => {
   const flows = data(
     flowsOf(`
       CREATE TABLE p (id INT PRIMARY KEY);
-      CREATE TABLE c (p INT, FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE);
+      CREATE TABLE c (id INT PRIMARY KEY, FOREIGN KEY (id) REFERENCES p (id) ON DELETE CASCADE);
+      CREATE TABLE g (c INT, FOREIGN KEY (c) REFERENCES c (id) ON DELETE SET NULL);
+      CREATE TABLE r (p INT, FOREIGN KEY (p) REFERENCES p (id) ON DELETE RESTRICT ON UPDATE NO ACTION);
       DELETE FROM p;
-      DELETE FROM c;`),
+      UPDATE p SET id = 1;
+      DELETE FROM r;`),
   );
   assert.deepEqual(
     flows.map((flow) => flow.sideWrites),
-    ["every table", "every table"],
+    [[table("c"), table("g")], [], []],
   );
+});
+
+test("mysql: the data flows of fitting writes pass the checks, and others are refused", () => {
+  const before = "CREATE TABLE t (a INT, b BIGINT, s VARCHAR(5), t TEXT, y YEAR);";
+  const model = run(toDatabaseSchema(parse(before)));
+  const refused = (statement: string) =>
+    checkDataFlows({
+      after: model,
+      answers: [],
+      fitGuard: () => ({ _tag: "NoGuardPossible", coercion: "MySQL may alter it" }),
+      flows: flowsOf(`${before} ${statement};`).slice(1),
+      schema: model,
+    }).refusals.length > 0;
+  for (const statement of [
+    "UPDATE t SET b = a",
+    "UPDATE t SET a = b",
+    "UPDATE t SET s = 'abc', t = 'abc'",
+    "UPDATE t SET t = s",
+    "UPDATE t SET s = trim(s)",
+  ]) {
+    assert.equal(refused(statement), false, statement);
+  }
+  for (const statement of [
+    "UPDATE t SET s = t",
+    "UPDATE t SET y = a",
+    "UPDATE t SET a = 1.5",
+    "UPDATE t SET s = 'abcdef'",
+    "UPDATE t SET a = s",
+  ]) {
+    assert.equal(refused(statement), true, statement);
+  }
 });
 
 test("mysql: toDataFlow reads externals and fails as the replay does", () => {

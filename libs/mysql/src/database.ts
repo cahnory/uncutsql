@@ -1606,6 +1606,7 @@ const walkSchema = (
       }
     };
     const structure = {
+      externals: () => resolutionExternals().byKey.values(),
       table: (identity: TableIdentity) => relations.get(tableKey(identity)),
       tables: () => relations.values(),
     };

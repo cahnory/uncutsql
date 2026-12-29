@@ -725,9 +725,41 @@ Structural statements give their structure steps. Columns that swap names in one
 are renamed through a name that no column can have. The generated drop guards are recognized by
 shape (`model/drop-guard.ts`). MariaDB has no `toDataFlow`.
 
-Data statements are coarse, and claim no exactness: values are `opaque(reads)`, rows `Opaque`
-(`Total` for `TRUNCATE` and an unfiltered `DELETE`), side writes every table when the target has
-or is referenced by a foreign key.
+Data statements are lowered by `model/data-flow-values.ts` (expressions) and
+`model/data-flow-domains.ts` (types, literals, conversions), under the driver's `sql_mode`. Engine
+facts: `tests/native/data-flow.ts` (8.4.13.1).
+
+| Expression                                   | Value                                                 |
+| -------------------------------------------- | ----------------------------------------------------- |
+| column                                       | `Column`                                              |
+| constant                                     | `Literal`; `altered` when the column stores another   |
+| `NULL`                                       | `Null`                                                |
+| `CAST`                                       | explicit `Convert` (not `BINARY`, `FLOAT`)            |
+| `CASE`                                       | `Case`, when all results are constants or of one type |
+| `NOW()`, `CURRENT_TIMESTAMP`, `CURRENT_DATE` | `now`                                                 |
+| `LOWER`, `UPPER`, `TRIM`, `LTRIM`, `RTRIM`   | the core call, one text argument                      |
+| `CONCAT`                                     | `concat`, text arguments                              |
+| `SUBSTR`, `SUBSTRING`, `MID`                 | `substr`, literal start ≥ 1 and length ≥ 0            |
+| `CHAR_LENGTH`, `CHARACTER_LENGTH`            | `length`                                              |
+| `COALESCE`, `IFNULL`, `NULLIF`               | `coalesce`; `nullif` on numbers only                  |
+| value of another type than the column        | implicit `Convert`                                    |
+
+- Opaque: every other expression (arithmetic, `||` which is `OR`, `LENGTH` which counts bytes,
+  `COLLATE`, other functions); a value of an `UPDATE` that reads a column assigned before it; an
+  `INSERT` value that names a column (it reads the new row); a non-constant value of an
+  `AUTO_INCREMENT` column; an expression default; every column of an `INSERT` without a column
+  list into an external table.
+- Conditions: `IS [NOT] NULL`, comparisons, `AND`, `OR`, `NOT`; the rest is `OpaqueCondition`.
+  Text, `ENUM` and `SET` compare only under `utf8mb4_0900_bin` or `binary`.
+- A conversion fails or keeps the value (`error`) when it is lossless or from an integer to a
+  number; every other one is `garbage`.
+- A domain has a `class` where a column does not keep every value of its kind (byte bound, narrow
+  charset, `CHAR`, `TIMESTAMP`, `TIME`, `YEAR`, `SET`, binary types), so only a value proven to fit
+  does.
+- `identity` (also `NULL` or 0 in `AUTO_INCREMENT`) and `now` in a temporal column have no target
+  domain: the server generates them in the column's type.
+- Side writes: `CASCADE` and `SET NULL` actions, transitively; `TRUNCATE` has none.
+- There is no `fitGuard` yet, so the CLI refuses a write that may not fit.
 
 Decision, until MYF-07 adds `typeChange`: core refuses a kept column whose type changed when the
 dialect has flows but no `typeChange`, so `generate` refuses a MySQL migration that changes a

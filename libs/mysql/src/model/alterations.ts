@@ -169,7 +169,10 @@ const columnsOf = (item: Constraint, key: "columns" | "referencedColumns"): read
  * Whether a constraint references `table`. Exported module-internally for the internal data
  * resolution (`model/data-resolution.ts`); not re-exported by the package index.
  */
-export const referencesTable = (item: Constraint, table: DatabaseTable): boolean =>
+export const referencesTable = (
+  item: Constraint,
+  table: Pick<DatabaseTable, "identity">,
+): boolean =>
   item.kind === "ForeignKey" &&
   tableKey(
     relationIdentity(

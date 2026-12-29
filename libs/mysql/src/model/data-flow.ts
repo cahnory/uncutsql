@@ -1,14 +1,21 @@
 // The data flow lowering (ADR 0048 Decisions 2 and 3, ADR 0065 Decision 3): what each statement of
 // a replayed script does to values and rows, from the structure at the statement. Structural
-// statements give their structure steps; data statements are coarse, with opaque values and rows.
-import { Effect, Option, Result } from "effect";
-
-import { identityCall, opaque, schemaValueEqual, tableKey } from "@uncutsql/core";
+// statements give their structure steps; data statements give their assignments, rows and side
+// writes.
+import {
+  anyOfValues,
+  firedSideWrites,
+  identityCall,
+  opaque,
+  schemaValueEqual,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   ColumnRef,
   DatabaseColumn,
   DatabaseTable,
   DataFlow,
+  FiringWrite,
   SchemaValue,
   StatementFlow,
   StructureStep,
@@ -18,21 +25,30 @@ import type {
 import { uniqueSorted } from "@uncutsql/core/utils";
 
 import type { AlterTable, AlterTableAction } from "../codecs/alter-table.ts";
-import type { DataStatement } from "../codecs/data-statements.ts";
+import type { DataStatement, Insert, Update } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { statementLocation } from "../documents.ts";
-import { familyGrammar } from "../grammar.ts";
 import { referencesTable, targetOf } from "./alterations.ts";
 import { expressionColumns } from "./constraints.ts";
+import {
+  constantOf,
+  domainOfType,
+  storedType,
+  storesZero,
+  typeLabel,
+  typeOf,
+} from "./data-flow-domains.ts";
+import { assignedValue, isGeneratedValue, loweredCondition, now } from "./data-flow-values.ts";
 import type { ResolvedDataStatement } from "./data-resolution.ts";
-import { fromDataType } from "./data-type.ts";
 import { guardCheck, isGuardName } from "./drop-guard.ts";
 import { relationIdentity } from "./identity.ts";
 import { foldKey } from "./names.ts";
 
 /** The managed relations at the replay's current statement. */
 export interface FlowStructure {
+  /** The external tables the statement can see. */
+  readonly externals: () => Iterable<DatabaseTable>;
   readonly table: (identity: TableIdentity) => DatabaseTable | undefined;
   readonly tables: () => Iterable<DatabaseTable>;
 }
@@ -109,9 +125,7 @@ const content = (column: DatabaseColumn, table: DatabaseTable): ValueExpression 
   if ("literal" in found) {
     return literalValue(found["literal"] as unknown as Expression);
   }
-  return "now" in found
-    ? { _tag: "Call", args: [], function: "now", mayError: false, volatile: true }
-    : opaqueOver(found["expression"], column, table);
+  return "now" in found ? now : opaqueOver(found["expression"], column, table);
 };
 
 const generationMark = (column: DatabaseColumn, table: DatabaseTable) => {
@@ -119,25 +133,6 @@ const generationMark = (column: DatabaseColumn, table: DatabaseTable) => {
   return generated
     ? { generated: { reads: readsOf(generated.properties["expression"], column, table) } }
     : {};
-};
-
-const typeLabel = (type: DatabaseColumn["dataType"]): string =>
-  Option.getOrElse(
-    Option.flatMap(Result.getSuccess(fromDataType(type)), (name) =>
-      Effect.runSync(Effect.option(familyGrammar.typeName.encode(name))),
-    ),
-    () => JSON.stringify(type),
-  );
-
-/** A type without what a change of leaves the values: the charset, and `BOOLEAN` as `TINYINT`. */
-const storedType = (type: DatabaseColumn["dataType"]): SchemaValue => {
-  const {
-    charset: _charset,
-    collation: _collation,
-    name,
-    ...rest
-  } = type as unknown as Readonly<Record<string, SchemaValue>>;
-  return { ...rest, name: name === "boolean" ? "tinyint" : name! };
 };
 
 /** What a `MODIFY` or `CHANGE` does to the content of the column it redefines. */
@@ -329,7 +324,172 @@ const guardFlow = (guard: NonNullable<DataFlow["guard"]>): Flow => ({
   write: "none",
 });
 
-/** A data statement, coarse: the values it writes and the rows it reaches are not modeled. */
+/** The columns of `table` that `node` references; resolution proved each names one. */
+const referenced = (node: unknown, table: DatabaseTable): readonly ColumnRef[] =>
+  columnRefs([...expressionColumns(node)].map((column) => ({ column, table: table.identity })));
+
+/**
+ * What a row holds in a column that a statement gives no value, as a written value: a literal
+ * default carries the domain of the column.
+ */
+const defaultValue = (column: DatabaseColumn): ValueExpression => {
+  if (find(column, "AutoIncrement")) {
+    return identityCall;
+  }
+  const found = find(column, "Default")?.properties;
+  if (found && "literal" in found) {
+    const value = assignedValue(found["literal"] as unknown as Expression, column, {
+      reads: () => [],
+    })!;
+    // The server converts a default when it declares it, so it stores no literal as altered.
+    return value._tag === "Literal" && value.altered ? opaque() : value;
+  }
+  if (found) {
+    // An expression default reads the new row, which no stored value holds.
+    return "now" in found ? now : opaque();
+  }
+  const type = typeOf(column);
+  // A NOT NULL ENUM without default takes its first member.
+  if (type.name === "enum" && find(column, "NotNull")) {
+    return assignedValue({ _tag: "StringLiteral", value: type.values[0]! }, column, {
+      reads: () => [],
+    })!;
+  }
+  return { _tag: "Null" };
+};
+
+/** What one cell of a `VALUES` row stores; `undefined` when not modeled. */
+const insertedValue = (
+  value: Expression,
+  column: DatabaseColumn,
+  table: DatabaseTable,
+): ValueExpression | undefined => {
+  // A column named in a value reads the row being inserted, not a stored one.
+  if (referenced(value, table).length) {
+    return undefined;
+  }
+  if (find(column, "AutoIncrement")) {
+    const constant = constantOf(value);
+    // NULL and 0 generate a value; an unknown value may be either.
+    if (!constant) {
+      return undefined;
+    }
+    if (constant.kind === "null" || storesZero(constant)) {
+      return identityCall;
+    }
+  }
+  return assignedValue(value, column, { reads: () => [] });
+};
+
+const insertAssignments = (
+  statement: Insert,
+  table: DatabaseTable,
+  external: boolean,
+): DataFlow["assignments"] => {
+  // An external declaration may leave columns out, so positions without a list are unknown.
+  const listed =
+    statement.columns?.map(foldKey) ?? (external ? undefined : table.columns.map(({ key }) => key));
+  return table.columns
+    .filter((column) => !find(column, "Generated"))
+    .map((column) => {
+      const at = listed?.indexOf(column.key) ?? -1;
+      if (listed && at < 0) {
+        return { column: column.key, value: defaultValue(column) };
+      }
+      const cells = listed ? statement.values.map((row) => row[at]!) : statement.values.flat();
+      const rows = listed ? cells.map((cell) => insertedValue(cell, column, table)) : [undefined];
+      if (!rows.every((row) => row !== undefined)) {
+        return { column: column.key, value: opaque(referenced(cells, table)) };
+      }
+      const distinct = new Map(rows.map((row) => [JSON.stringify(row), row]));
+      return { column: column.key, value: anyOfValues([...distinct.values()]) };
+    });
+};
+
+/**
+ * The assignments of an `UPDATE`, which MySQL applies left to right: a value that reads a column
+ * written before it reads the new value, which the flow model does not state, so it is opaque.
+ */
+const updateAssignments = (statement: Update, table: DatabaseTable): DataFlow["assignments"] => {
+  const written = new Set<string>();
+  const values = new Map<string, ValueExpression>();
+  const context = { reads: (node: unknown) => referenced(node, table), table };
+  for (const assignment of statement.assignments) {
+    const column = columnOf(table, foldKey(assignment.column))!;
+    const reads = referenced(assignment.value, table);
+    const value = reads.some((read) => written.has(read.column))
+      ? undefined
+      : assignedValue(assignment.value, column, context);
+    values.set(column.key, value ?? opaque(reads));
+    written.add(column.key);
+  }
+  for (const column of table.columns) {
+    if (find(column, "OnUpdate") && !values.has(column.key)) {
+      values.set(column.key, now);
+    }
+  }
+  return [...values].map(([column, value]) => ({ column, value }));
+};
+
+/** The tables that the referential actions of the foreign keys write, transitively. */
+const sideWrites = (
+  { externals, tables }: FlowStructure,
+  writes: readonly FiringWrite[],
+): DataFlow["sideWrites"] => {
+  const children = [...tables(), ...externals()];
+  return firedSideWrites(writes, ({ kind, table }) =>
+    kind === "insert"
+      ? []
+      : children.flatMap((child) =>
+          child.constraints.flatMap((key): FiringWrite[] => {
+            const action = key.properties[kind === "update" ? "onUpdate" : "onDelete"];
+            if (
+              !referencesTable(key, { identity: table }) ||
+              (action !== "CASCADE" && action !== "SET NULL")
+            ) {
+              return [];
+            }
+            return [
+              action === "CASCADE" && kind === "delete"
+                ? { kind: "delete", table: child.identity }
+                : {
+                    columns: key.properties["columns"] as readonly string[],
+                    kind: "update",
+                    table: child.identity,
+                  },
+            ];
+          }),
+        ),
+  );
+};
+
+/** What the columns a flow reads may hold, and what the columns it writes accept. */
+const valueDomains = (
+  table: DatabaseTable,
+  reads: readonly ColumnRef[],
+  assignments: DataFlow["assignments"],
+): NonNullable<DataFlow["domains"]> => {
+  const columnDomain = (key: string) => {
+    const column = columnOf(table, key)!;
+    const domain = domainOfType(typeOf(column));
+    return {
+      nullable: !find(column, "NotNull"),
+      values: domain ? [domain] : ("anything" as const),
+    };
+  };
+  return {
+    reads: reads.map((column) => {
+      const { nullable, values } = columnDomain(column.column);
+      return { column, holds: { null: nullable ? "maybe" : "never", values } };
+    }),
+    table,
+    targets: assignments.flatMap(({ column, value }) =>
+      isGeneratedValue(value) ? [] : [{ accepts: columnDomain(column), column }],
+    ),
+  };
+};
+
+/** The flow of a data statement. */
 const dataFlow = (
   statement: DataStatement,
   { external, facts }: ResolvedDataStatement,
@@ -338,38 +498,56 @@ const dataFlow = (
   const identity = facts.target!;
   const target = external?.table ?? structure.table(identity)!;
   const reads = columnRefs(facts.reads.columns);
-  // An UPDATE also writes the columns that take `ON UPDATE CURRENT_TIMESTAMP`.
-  const written =
+  const where = "where" in statement ? statement.where : undefined;
+  const assignments =
     statement._tag === "Insert"
-      ? target.columns.map((column) => column.key)
+      ? insertAssignments(statement, target, external !== undefined)
       : statement._tag === "Update"
-        ? [
-            ...new Set([
-              ...facts.writes.columns.map((item) => item.column),
-              ...target.columns.filter((column) => find(column, "OnUpdate")).map(({ key }) => key),
-            ]),
-          ]
+        ? updateAssignments(statement, target)
         : [];
-  const keyed =
-    target.constraints.some((item) => item.kind === "ForeignKey") ||
-    [...structure.tables()].some((table) =>
-      table.constraints.some((item) => referencesTable(item, target)),
-    );
+  const write = facts.kind as FiringWrite["kind"];
   return {
     _tag: "DataFlow",
-    assignments: written.map((column) => ({ column, value: opaque(reads) })),
+    assignments,
+    ...(statement._tag === "Update"
+      ? {
+          defaults: target.columns
+            .filter(
+              (column) =>
+                !find(column, "Generated") &&
+                (find(column, "Default") || find(column, "AutoIncrement")),
+            )
+            .map((column) => ({ column: column.key, value: defaultValue(column) })),
+        }
+      : {}),
+    domains: valueDomains(target, reads, assignments),
     mayAbort: true,
     reads,
     rows: {
-      shape:
-        statement._tag === "Truncate" || (statement._tag === "Delete" && !statement.where)
-          ? { _tag: "Total" }
-          : { _tag: "Opaque" },
-      sources: [],
+      shape: where
+        ? {
+            _tag: "Filtered",
+            condition: loweredCondition(where, {
+              reads: (node) => referenced(node, target),
+              table: target,
+            }),
+          }
+        : { _tag: "Total" },
+      sources: statement._tag === "Update" || statement._tag === "Delete" ? [identity] : [],
     },
-    sideWrites: keyed ? "every table" : [],
+    // TRUNCATE runs no referential action.
+    sideWrites:
+      write === "truncate"
+        ? []
+        : sideWrites(structure, [
+            {
+              ...(write === "update" ? { columns: assignments.map((item) => item.column) } : {}),
+              kind: write,
+              table: identity,
+            },
+          ]),
     target: identity,
-    write: facts.kind as DataFlow["write"],
+    write,
   };
 };
 
