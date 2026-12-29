@@ -236,6 +236,134 @@ CREATE TABLE log (note VARCHAR(10));`;
   },
 );
 
+test(
+  "CLI guards, accepts and fills MySQL type changes, and refuses an unguardable one",
+  { skip: server.skip },
+  async () => {
+    await server.withDatabase(async (client) => {
+      const rows = async (sql: string) =>
+        (await client.query(sql))[0] as unknown as Record<string, unknown>[];
+      const [current] = await rows("SELECT DATABASE() AS db");
+      const target = await server.target(String(current!["db"]));
+      const cwd = project();
+      const columns: Record<string, string> = {
+        name: "VARCHAR(10)",
+        price: "DECIMAL(5, 2)",
+        score: "DECIMAL(5, 2)",
+        seq: "INT NOT NULL AUTO_INCREMENT",
+        visits: "BIGINT",
+      };
+      let key = ", UNIQUE KEY (seq)";
+      const schema = () =>
+        `CREATE TABLE t (id INT PRIMARY KEY, ${Object.entries(columns)
+          .map(([name, type]) => `${name} ${type}`)
+          .join(", ")}${key});`;
+      const content = async () => ({
+        rows: await rows("SELECT * FROM t ORDER BY id"),
+        table: await rows("SHOW CREATE TABLE t"),
+      });
+      const unchanged = () =>
+        assert.match(succeed(cwd, ["generate", "-"], schema()).stdout, /^No schema changes\.$/m);
+      /** Generates to `schema`, answering each question by its kind, or by `removal`. */
+      const change = (answers: Record<string, object>) => {
+        succeed(cwd, ["generate", "-", "--write-decisions=decisions.json"], schema());
+        const path = join(cwd, "decisions.json");
+        const review = JSON.parse(readFileSync(path, "utf8")) as {
+          decisions: { kind?: string; resolution: object }[];
+        };
+        const asked = review.decisions.map((item) => item.kind ?? "removal");
+        assert.deepEqual(asked.toSorted(), Object.keys(answers).toSorted());
+        for (const decision of review.decisions) {
+          decision.resolution = answers[decision.kind ?? "removal"]!;
+        }
+        writeFileSync(path, JSON.stringify(review));
+        succeed(cwd, ["generate", "-", "--decisions", "decisions.json"], schema());
+        rmSync(path);
+      };
+      const apply = () => {
+        succeed(cwd, ["apply", target]);
+        unchanged();
+      };
+      const refusedApply = async (column: string) => {
+        const before = await content();
+        const result = run(cwd, ["apply", target]);
+        assert.equal(result.status, 1, result.stdout);
+        assert.match(
+          result.stderr,
+          new RegExp(
+            `type change: \`t\` has values that the conversion refuses or would alter \\(.*${column}.*\\)\\. Nothing was applied`,
+          ),
+        );
+        assert.deepEqual(await content(), before);
+      };
+      const column = async (name: string) =>
+        (await rows(`SELECT ${name} AS v FROM t ORDER BY id`)).map((row) => row["v"]);
+      try {
+        succeed(cwd, ["generate", "-"], schema());
+        succeed(cwd, ["apply", target]);
+        await client.query(
+          "INSERT INTO t (id, price, score, visits, name) VALUES (1, 1.50, 1.50, 3000000000, 'Ada'), (2, 3, 2.50, 5, 'Alexandra')",
+        );
+
+        // A guarded loss: nothing is applied until the row is fixed.
+        columns["price"] = "DECIMAL(5, 0)";
+        change({ type_change_loss: { action: "guard" } });
+        await refusedApply("price");
+        await client.query("UPDATE t SET price = 2 WHERE id = 1");
+        apply();
+        assert.deepEqual(await column("price"), ["2", "3"]);
+        // A type change has no generated down.
+        const down = run(cwd, ["down", target]);
+        assert.equal(down.status, 1, down.stdout);
+        assert.match(down.stderr, /The up migration changed the type of t\.price\./);
+
+        columns["score"] = "DECIMAL(5, 0)";
+        change({ type_change_loss: { action: "accept_loss" } });
+        apply();
+        assert.deepEqual(await column("score"), ["2", "3"]);
+
+        columns["visits"] = "INT";
+        change({ type_change_failure: { action: "accept_failure" } });
+        await refusedApply("visits");
+        await client.query("UPDATE t SET visits = 7 WHERE id = 1");
+        apply();
+        assert.deepEqual(await column("visits"), [7, 5]);
+
+        columns["name"] = "VARCHAR(3)";
+        change({ type_change_failure: { fallback: { literal: "?" } } });
+        apply();
+        assert.deepEqual(await column("name"), ["Ada", "?"]);
+
+        // MySQL accepts no CHECK on an AUTO_INCREMENT column.
+        const migrations = filesOf(join(cwd, "migrations"));
+        columns["seq"] = "TINYINT NOT NULL AUTO_INCREMENT";
+        const refused = run(cwd, ["generate", "-"], schema());
+        assert.equal(refused.status, 1, refused.stdout);
+        assert.match(
+          refused.stderr,
+          /changing INT to TINYINT is not supported, because MySQL accepts no CHECK constraint on an AUTO_INCREMENT column \(error 3818\).*add a column of the new type, fill it with an authored UPDATE in a draft, then drop the old one/,
+        );
+        assert.deepEqual(filesOf(join(cwd, "migrations")), migrations);
+
+        // The remedy of the message.
+        columns["seq"] = "INT NOT NULL AUTO_INCREMENT";
+        columns["number"] = "TINYINT";
+        succeed(cwd, ["generate", "--draft", "-"], schema());
+        appendFileSync(join(cwd, "migrations", "draft.up.sql"), "UPDATE t SET number = seq;\n");
+        succeed(cwd, ["finalize"]);
+        apply();
+        delete columns["seq"];
+        key = "";
+        change({ removal: { action: "drop" } });
+        apply();
+        assert.deepEqual(await column("number"), [1, 2]);
+      } finally {
+        rmSync(cwd, { recursive: true });
+      }
+    });
+  },
+);
+
 /** The files under `directory`, by path, with their bytes. */
 const filesOf = (directory: string) =>
   Object.fromEntries(

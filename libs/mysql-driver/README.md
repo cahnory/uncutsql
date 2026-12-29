@@ -142,7 +142,14 @@ database in the meantime, it lists the differences and asks you to undo them fir
 server is still running a statement of the interrupted run, the next run waits for it.
 
 A removal answered `drop_if_empty` is checked before anything runs: if the table or column
-still holds data, nothing is applied.
+still holds data, nothing is applied. So is a column type change that may fail or lose
+information:
+
+```text
+type change: `t` has values that the conversion refuses or would alter (…). Nothing was applied
+```
+
+Fix the rows and run `apply` again.
 
 ## Use as a library
 

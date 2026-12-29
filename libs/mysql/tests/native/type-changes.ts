@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 import type { Connection, RowDataPacket } from "mysql2/promise";
 
+import type { TypeNameKey } from "../../src/codecs/type-name.ts";
 import { familyGrammar } from "../../src/grammar.ts";
 import { guardPredicates, typeChange, typeConversion } from "../../src/migration/type-change.ts";
 import { migrationScript, modelOf, scriptStatements } from "./migrations.ts";
@@ -1827,6 +1828,275 @@ const registerValueProbes = (
   });
 };
 
+// ---------------------------------------------------------------------------
+// Every classified pair, through the generated script.
+
+/** A column type of each modelled name, two where its parameters change values. */
+export const modelledTypes: Readonly<Record<TypeNameKey, readonly string[]>> = {
+  bigint: ["BIGINT"],
+  binary: ["BINARY(3)", "BINARY(9)"],
+  blob: ["BLOB"],
+  boolean: ["BOOLEAN"],
+  char: ["CHAR(3)", "CHAR(9)"],
+  date: ["DATE"],
+  datetime: ["DATETIME", "DATETIME(6)"],
+  decimal: ["DECIMAL(5, 2)", "DECIMAL(20, 0)"],
+  double: ["DOUBLE"],
+  enum: ["ENUM('a', 'b')", "ENUM('a')"],
+  float: ["FLOAT"],
+  int: ["INT", "INT UNSIGNED"],
+  json: ["JSON"],
+  longblob: ["LONGBLOB"],
+  longtext: ["LONGTEXT"],
+  mediumblob: ["MEDIUMBLOB"],
+  mediumint: ["MEDIUMINT"],
+  mediumtext: ["MEDIUMTEXT"],
+  set: ["SET('a', 'b')", "SET('a')"],
+  smallint: ["SMALLINT"],
+  text: ["TEXT", "TEXT CHARACTER SET latin1"],
+  time: ["TIME", "TIME(6)"],
+  timestamp: ["TIMESTAMP", "TIMESTAMP(6)"],
+  tinyblob: ["TINYBLOB"],
+  tinyint: ["TINYINT"],
+  tinytext: ["TINYTEXT"],
+  varbinary: ["VARBINARY(9)"],
+  varchar: ["VARCHAR(9)", "VARCHAR(300)"],
+  year: ["YEAR"],
+};
+
+/** The values of a column of `type`, as SQL; the server refuses those the type cannot hold. */
+const rowsOf = (type: string): readonly string[] => {
+  const column = type.split(/[ (]/)[0]!;
+  const long = column === "LONGTEXT" || column === "LONGBLOB";
+  if (numbers.includes(type) || column === "DECIMAL") {
+    // FLOAT writes 6 digits: the last two read as `100` and `1`.
+    return [
+      ...integerValues,
+      ...decimalValues,
+      ...floatValues,
+      "100.00001e0",
+      "1.0000001e0",
+      "NULL",
+    ];
+  }
+  if (/BINARY|BLOB/.test(column)) {
+    return [
+      ...binaryValues,
+      `CONCAT(${repeated("a", 65_535)}, ' ')`,
+      ...(long ? [repeated("a", 16_777_216)] : []),
+    ];
+  }
+  switch (column) {
+    case "DATE":
+      return dates;
+    case "DATETIME":
+      return datetimes;
+    case "TIMESTAMP":
+      return timestamps;
+    case "TIME":
+      return times;
+    case "YEAR":
+      return years;
+    case "JSON":
+      return [
+        ...jsonValues,
+        `JSON_QUOTE(${repeated("a", 70_000)})`,
+        `JSON_QUOTE(${repeated("a", 16_777_216)})`,
+      ];
+    default:
+      return [
+        ...textValues,
+        repeated("é", 9),
+        repeated("😀", 3),
+        `CONCAT(${repeated("a", 300)}, ' ')`,
+        ...[...commonSpellings, ...temporalTexts, ...documents].map(spelledValue),
+        ...["b", "a,b", "b,a", "a,a"].map(quote),
+        ...(column === "TEXT" || column === "MEDIUMTEXT" || long ? longValues : []),
+        ...(long ? [repeated("a", 16_777_216)] : []),
+      ];
+  }
+};
+
+/** Literals tried as the fallback of a change; `validateFallback` says which one it accepts. */
+const literals = [
+  true,
+  false,
+  "1.5",
+  "abc",
+  "abcdefghi",
+  0,
+  1,
+  2001,
+  "1",
+  "a",
+  "ab",
+  "2020-01-02",
+  "2020-01-02 00:00:00",
+  "2020-01-02 00:00:00.000000",
+  "12:00:00",
+  "12:00:00.000000",
+  '{"a": 1}',
+] as const;
+
+const dated = ["DATE", "DATETIME", "DATETIME(6)"];
+const short = ["CHAR(3)", "CHAR(9)", "VARCHAR(9)"];
+
+/**
+ * Pairs whose loss guard no value fails: the server writes every DOUBLE as a text that reads back,
+ * and no value of the source both converts and loses (9 bytes into 3, or a date or time in 3
+ * characters).
+ */
+const neverLossy = (from: string, to: string): boolean =>
+  (from === "DOUBLE" && /CHAR|TEXT/.test(to)) ||
+  (from === "BINARY(9)" && to === "BINARY(3)") ||
+  (from === "CHAR(3)" && [...dated, "TIME", "TIME(6)"].includes(to));
+
+/** Pairs no literal is a value of both types of: the texts of one are too long for the other. */
+const noLiteral = new Set([
+  ...[...dated, "TIME(6)"].flatMap((from) => short.map((to) => `${from} → ${to}`)),
+  ...short.flatMap((from) => [...dated, "TIME(6)"].map((to) => `${from} → ${to}`)),
+  ...["BINARY(9)", "TIME", "DECIMAL(5, 2)", "YEAR"].map((from) => `${from} → CHAR(3)`),
+  ...["TIME", "YEAR", "DECIMAL(5, 2)", "BINARY(9)"].map((to) => `CHAR(3) → ${to}`),
+  "BINARY(9) → BINARY(3)",
+]);
+
+const tableOf = (type: string) => `CREATE TABLE t (i INT NOT NULL, c ${type}, PRIMARY KEY (i))`;
+
+/** A read of `c` that shows every byte or digit of a value of `type`. */
+const exact = (type: string) => (floats.includes(type) ? read(type) : shown(type));
+
+const contentOf = async (client: Connection, type: string): Promise<unknown> => {
+  const [table] = await client.query<RowDataPacket[]>("SHOW CREATE TABLE t");
+  const [rows] = await client.query<RowDataPacket[]>(
+    `${exact(type).replace("SELECT ", "SELECT i, MD5(").replace(" AS v", ") AS v")} ORDER BY i`,
+  );
+  return { rows, table: table[0]!["Create Table"] };
+};
+
+const checkScripts = async (
+  client: Connection,
+  from: string,
+  targets: readonly string[],
+): Promise<void> => {
+  const failures: Failure[] = [];
+  const before = modelOf(tableOf(from));
+  await client.query(tableOf(from).replace("TABLE t", "TABLE s"));
+  let count = 0;
+  for (const value of rowsOf(from)) {
+    if ((await errnoOf(client, `INSERT INTO s VALUES (${count}, ${value})`)) === undefined) {
+      count += 1;
+    }
+  }
+  const seed = async () => {
+    await client.query("DROP TABLE IF EXISTS t");
+    await client.query("CREATE TABLE t LIKE s");
+    await client.query("INSERT INTO t SELECT * FROM s");
+  };
+  await seed();
+  const source = await contentOf(client, from);
+  for (const to of targets) {
+    // A column that loses its declared charset is refused, so the target declares one.
+    const target =
+      from.includes("CHARACTER SET") && /^(CHAR|VARCHAR|\w*TEXT|ENUM|SET)\b/.test(to)
+        ? `${to.split(" CHARACTER SET")[0]} CHARACTER SET utf8mb4`
+        : to;
+    const after = modelOf(tableOf(target));
+    const change = {
+      after: { column: after.tables[0]!.columns[1]!, schema: after, table: after.tables[0]! },
+      before: { column: before.tables[0]!.columns[1]!, schema: before, table: before.tables[0]! },
+    };
+    const classification = typeChange.classify(change);
+    if (classification === undefined || classification === "lossless") {
+      continue;
+    }
+    const label = `${from} → ${to}`;
+    const guards = scriptStatements(
+      migrationScript(before, after, {
+        "t.c:failure": { action: "accept_failure" },
+        "t.c:loss": { action: "guard" },
+      }),
+    ).filter((statement) => statement.startsWith("ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_"));
+    assert.equal(guards.length, classification === "both" ? 2 : 1, label);
+    let aborted = true;
+    for (const [index, guard] of guards.entries()) {
+      const errno = await errnoOf(client, guard);
+      // The loss guard is the last one.
+      const vacuous =
+        neverLossy(from, to) && index === guards.length - 1 && classification !== "may_fail";
+      if (vacuous && errno === undefined) {
+        aborted = false;
+      } else if (errno !== 3819) {
+        failures.push({ case: `${label}: ${guard.slice(0, 200)}`, found: errno ?? "passed" });
+        aborted = false;
+      }
+    }
+    // A failed statement has no effect, so the next pair reads the same table.
+    if (aborted) {
+      assert.deepEqual(await contentOf(client, from), source, label);
+    } else {
+      await seed();
+    }
+    if (classification === "may_lose") {
+      continue;
+    }
+    const literal = literals.find(
+      (item) => typeChange.validateFallback(change, item) === undefined,
+    );
+    if (literal === undefined) {
+      if (!noLiteral.has(label)) {
+        failures.push({ case: label, found: "no literal is accepted" });
+      }
+      continue;
+    }
+    const statements = scriptStatements(
+      migrationScript(before, after, {
+        "t.c:failure": { fallback: { literal } },
+        "t.c:loss": { action: "accept_loss" },
+      }),
+    );
+    const update = statements.find((statement) => statement.startsWith("UPDATE t SET c = "));
+    assert.ok(update, label);
+    await seed();
+    const [failing] = await client.query<RowDataPacket[]>(
+      `SELECT i FROM t WHERE ${update.slice(update.indexOf(" WHERE ") + " WHERE ".length)}`,
+    );
+    assert.ok(failing.length > 0, `${label}: no failing row`);
+    let failed: number | undefined;
+    for (const statement of statements) {
+      failed ??= await errnoOf(client, statement);
+    }
+    if (failed !== undefined) {
+      failures.push({ case: `${label}: fallback ${literal}`, found: failed });
+    } else {
+      await client.query("DROP TABLE IF EXISTS r");
+      await client.query(`CREATE TABLE r (c ${target})`);
+      await client.query("INSERT INTO r VALUES (?)", [literal]);
+      const written = await valueOf(client, exact(to).replace("FROM t", "FROM r"));
+      const [found] = await client.query<RowDataPacket[]>(
+        `${exact(to).replace("SELECT ", "SELECT i, ")} WHERE i IN (?)`,
+        [failing.map(({ i }) => i)],
+      );
+      const others = found.filter(({ v }) => String(v) !== written);
+      if (found.length !== failing.length || others.length > 0) {
+        failures.push({ case: `${label}: fallback ${literal}`, found: others.slice(0, 3) });
+      }
+    }
+    await seed();
+  }
+  assert.deepEqual(failures.slice(0, 40), [], `${failures.length} mismatches`);
+};
+
+const registerScriptProbes = (
+  native: (name: string, body: (client: Connection) => Promise<void>) => void,
+): void => {
+  const types = Object.values(modelledTypes).flat();
+  for (const from of types) {
+    native(`MYF-07: the generated guards and fallbacks of changes from ${from}`, (client) =>
+      checkScripts(client, from, types),
+    );
+  }
+};
+
 export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: string): void => {
   const native = (name: string, body: (client: Connection) => Promise<void>): void => {
     test(name, { skip: server.skip }, () =>
@@ -1841,6 +2111,7 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
   registerMemberProbes(native);
   registerNumberTextProbes(native);
   registerValueProbes(native);
+  registerScriptProbes(native);
 
   for (const from of numbers) {
     native(`MYF-07: guard predicates match MODIFY from ${from}`, async (client) => {

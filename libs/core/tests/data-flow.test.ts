@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { flowDiagnostic, isExpected, superficiallyEqual } from "../src/data-flow.ts";
 import {
+  checkDataFlows,
   classifyFlows,
   generatedColumns,
   overlappingWrites,
@@ -656,6 +657,21 @@ test("the fallback UPDATE before its guard is plumbing", () => {
   assert.deepEqual(classes([update(), guard()]), ["plumbing", "plumbing"]);
   // A number source holds the answer by value.
   assert.equal(classes([update({}, { _tag: "Literal", value: 7 }), guard()])[0], "plumbing");
+});
+
+test("the fallback UPDATE asks no overwrite question", () => {
+  const harmless = (written: ValueExpression) =>
+    checkDataFlows({
+      after: retyped,
+      answers: answered,
+      flows: [update({}, written), guard()],
+      schema: unretyped,
+      typeChange: implicit,
+    }).harmlessWrites;
+  assert.deepEqual(harmless({ _tag: "Literal", value: "7" }), [
+    { columns: "every column", statement: 1 },
+  ]);
+  assert.notDeepEqual(harmless({ _tag: "Literal", value: "8" })[0]!.columns, "every column");
 });
 
 test("a fallback UPDATE that differs from the generated one is authored", () => {

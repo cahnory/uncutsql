@@ -1144,7 +1144,8 @@ classification, the checks and the cost preview all read flows through it.
     column, every other assignment writes a column to itself, and the next flow is that column's
     `type_change` guard. The expected content then includes `Convert(Case[literal under a test of
     the column], else: column)`, and a column assigned to itself keeps `Case[column], else:
-    column`.
+    column`. Such an `update` is also harmless (`harmlessWrites`): finalize and `generate` ask no
+    overwrite question about it, its answer being the fallback.
   - `Opaque` is authored, an unmodeled default included.
 - `superficiallyEqual` is structural equality ignoring location and assignment order. It is false
   when either flow holds an unmodeled part (an `Opaque` value anywhere in its assignments, an

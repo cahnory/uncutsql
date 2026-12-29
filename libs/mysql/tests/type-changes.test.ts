@@ -10,7 +10,6 @@ import { checkDataFlows, classifyFlows } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationDecision, TypeChange } from "@uncutsql/core";
 
 import { typeNames } from "../src/codecs/type-name.ts";
-import type { TypeNameKey } from "../src/codecs/type-name.ts";
 import { dialect, grammar, lowerMigration, MigrationPlanError, schema } from "../src/index.ts";
 import { typeChange, typeChangeRefusal, typeConversion } from "../src/migration/type-change.ts";
 import { trivia } from "../src/tokens.ts";
@@ -22,6 +21,7 @@ import {
   upMigration,
 } from "./native/migrations.ts";
 import type { Resolutions } from "./native/migrations.ts";
+import { modelledTypes } from "./native/type-changes.ts";
 
 const changeOf = (before: DatabaseSchema, after: DatabaseSchema, column = 0): TypeChange => ({
   after: {
@@ -171,39 +171,6 @@ test("mysql: the classification of type changes", () => {
   }
 });
 
-/** A column type of each modelled name, two where its parameters change values. */
-const modelledTypes: Readonly<Record<TypeNameKey, readonly string[]>> = {
-  bigint: ["BIGINT"],
-  binary: ["BINARY(3)", "BINARY(9)"],
-  blob: ["BLOB"],
-  boolean: ["BOOLEAN"],
-  char: ["CHAR(3)", "CHAR(9)"],
-  date: ["DATE"],
-  datetime: ["DATETIME", "DATETIME(6)"],
-  decimal: ["DECIMAL(5, 2)", "DECIMAL(20, 0)"],
-  double: ["DOUBLE"],
-  enum: ["ENUM('a', 'b')", "ENUM('a')"],
-  float: ["FLOAT"],
-  int: ["INT", "INT UNSIGNED"],
-  json: ["JSON"],
-  longblob: ["LONGBLOB"],
-  longtext: ["LONGTEXT"],
-  mediumblob: ["MEDIUMBLOB"],
-  mediumint: ["MEDIUMINT"],
-  mediumtext: ["MEDIUMTEXT"],
-  set: ["SET('a', 'b')", "SET('a')"],
-  smallint: ["SMALLINT"],
-  text: ["TEXT", "TEXT CHARACTER SET latin1"],
-  time: ["TIME", "TIME(6)"],
-  timestamp: ["TIMESTAMP", "TIMESTAMP(6)"],
-  tinyblob: ["TINYBLOB"],
-  tinyint: ["TINYINT"],
-  tinytext: ["TINYTEXT"],
-  varbinary: ["VARBINARY(9)"],
-  varchar: ["VARCHAR(9)", "VARCHAR(300)"],
-  year: ["YEAR"],
-};
-
 test("mysql: every ordered pair of types is lossless, classified or refused with a reason", () => {
   assert.deepEqual(Object.keys(modelledTypes).toSorted(), [...typeNames].toSorted());
   const types = Object.values(modelledTypes).flat();
@@ -234,6 +201,45 @@ test("mysql: every ordered pair of types is lossless, classified or refused with
         const predicates = [conversion.convertible, conversion.kept].filter(Boolean).length;
         assert.equal(predicates === 0, classification === "lossless", label);
       }
+    }
+  }
+});
+
+test("mysql: no type change lowers without an answer unless it is lossless", () => {
+  const types = Object.values(modelledTypes).flat();
+  const models = new Map(types.map((type) => [type, modelOf(`CREATE TABLE t (c ${type})`)]));
+  const textual = /^(CHAR|VARCHAR|\w*TEXT|ENUM|SET)\b/;
+  for (const from of types) {
+    for (const to of types) {
+      if (from === to) {
+        continue;
+      }
+      const label = `${from} → ${to}`;
+      const before = models.get(from)!;
+      const after = models.get(to)!;
+      const result = Effect.runSync(
+        Effect.result(lowerMigration(upMigration(before, after), before, after)),
+      );
+      const change = changeOf(before, after);
+      const classification = typeChange.classify(change);
+      if (Result.isSuccess(result)) {
+        // Equal types, as BOOLEAN and TINYINT, convert no value.
+        assert.ok(classification === "lossless" || typeConversion(change) === undefined, label);
+        continue;
+      }
+      assert.ok(result.failure instanceof MigrationPlanError, label);
+      const codes = result.failure.diagnostics.map(({ code }) => code);
+      // A column that loses its declared charset has no known one.
+      if (from.includes("CHARACTER SET") && textual.test(to) && !to.includes("CHARACTER SET")) {
+        assert.deepEqual(codes, ["UnresolvedCharset"], label);
+        continue;
+      }
+      assert.notEqual(classification, "lossless", label);
+      assert.deepEqual(
+        codes,
+        [classification === undefined ? "UnsupportedTypeChange" : "UnresolvedTypeChange"],
+        label,
+      );
     }
   }
 });

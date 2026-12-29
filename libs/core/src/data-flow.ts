@@ -1212,6 +1212,24 @@ export const statementGroups = (
   );
 };
 
+/** The fallback `UPDATE`s of answered type changes among `flows`. */
+export const fallbackUpdates = (input: ClassifyFlowsInput): ReadonlySet<StatementFlow> => {
+  const flows = statementGroups(input.flows).flat();
+  return new Set(
+    flows.filter(
+      (flow, index) =>
+        flow._tag === "DataFlow" &&
+        isFallbackUpdate(
+          input,
+          flow,
+          structureSteps(flows.slice(0, index)),
+          structureSteps(flows.slice(index + 1)),
+          flows[index + 1],
+        ),
+    ),
+  );
+};
+
 /**
  * Classifies each data flow and each `ColumnConverted` step of a file (ADR 0048 Decision 6,
  * "First classification"). What the correspondence does not explain is authored.

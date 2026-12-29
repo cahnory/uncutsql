@@ -922,6 +922,23 @@ const shared: readonly (readonly [string, string, string])[] = [
 ];
 
 const matrix: Record<string, readonly (readonly [string, string, string, Answer?])[]> = {
+  mysql: [
+    ...shared.filter(
+      ([label]) => label.endsWith("with a type change") || label === "narrowed type",
+    ),
+    [
+      "type change with a guard",
+      "CREATE TABLE t (a decimal(5, 2));",
+      "CREATE TABLE t (a integer);",
+      answering(),
+    ],
+    [
+      "type change with a fallback",
+      "CREATE TABLE t (a bigint);",
+      "CREATE TABLE t (a integer);",
+      answering({ type_change_failure: { fallback: { literal: 0 } } }),
+    ],
+  ],
   postgresql: [
     ...shared,
     [

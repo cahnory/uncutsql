@@ -359,8 +359,8 @@ a file without it or of another kind.
 
 ### Column type changes
 
-SQLite and PostgreSQL ask for a decision when a supported type change can lose information or
-fail to convert a value. When both risks apply, answer both questions. A conversion that always
+SQLite, PostgreSQL and MySQL ask for a decision when a supported type change can lose
+information or fail to convert a value. When both risks apply, answer both questions. A conversion that always
 succeeds without loss asks nothing.
 
 | Kind                  | Question                                                                                                                       |
@@ -378,7 +378,7 @@ succeeds without loss asks nothing.
 
 `generate` checks the fallback literal against the target type, `NOT NULL`, length limits and
 any `CHECK` constraints it can evaluate for that literal. Convertible values still follow the
-loss answer. For PostgreSQL `STORED` generated columns, `accept_failure` is the only answer to
+loss answer. MySQL does not take `migrate` yet. For PostgreSQL `STORED` generated columns, `accept_failure` is the only answer to
 the conversion failure question. SQLite refuses to retype a column that can hold BLOB values
 to a column with TEXT affinity.
 
@@ -433,6 +433,36 @@ INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_cha
 INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_change_loss: public.t.v count=' || count(*), 1 FROM public.t WHERE v IS NOT NULL AND CASE WHEN -2147483648.5 < v AND 2147483647.5 > v THEN trunc(v) <> v ELSE FALSE END HAVING count(*) > 0;
 DROP TABLE pg_temp."__uncutsql_drop_guard";
 ```
+
+#### MySQL
+
+Change `t.v` from `DECIMAL(20, 2)` to `INT`, with the same answers as for PostgreSQL. The up
+migration checks both risks with `CHECK` constraints before it changes anything:
+
+```sql
+ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (v > -2147483648.5 AND v < 2147483647.5);
+ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_2 CHECK ((CASE WHEN v > -2147483648.5 AND v < 2147483647.5 THEN ROUND(v, 0) = v ELSE TRUE END) IS NOT FALSE);
+ALTER TABLE t DROP CHECK __uncutsql_guard_1, DROP CHECK __uncutsql_guard_2, MODIFY COLUMN v INT;
+```
+
+A failing check stops `apply` with
+`type change: \`t\` has values that the conversion refuses or would alter (…). Nothing was applied`.
+A fallback literal must be a value of both the old and the new type.
+
+`generate` refuses these MySQL changes and writes nothing:
+
+- a change that can fail or lose on an `AUTO_INCREMENT` column, or on a foreign-key column with
+  `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE CASCADE | SET NULL | SET DEFAULT`;
+- conversions that read the session: `TIMESTAMP` to or from another type, and `TIME` to `DATE` or
+  `DATETIME`;
+- numbers to or from `ENUM` or `SET`, and dates and times to or from numbers or `YEAR`;
+- anything but text to or from `ENUM`, `SET` or `JSON`, and anything but text or binary to or
+  from the binary and blob types;
+- binary to text, unless the text column is declared `latin1`.
+
+For a refused change, add a column of the new type, fill it with an `UPDATE` in a
+[draft](#write-a-draft), then drop the old one. See the
+[MySQL dialect](../mysql/README.md#how-migrations-are-generated) for the details.
 
 ## Drafts and data migrations
 

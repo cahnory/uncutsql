@@ -7,6 +7,7 @@ import type { CostLine } from "./cost-preview.ts";
 import {
   classifyFlows,
   columnsRead,
+  fallbackUpdates,
   findColumn,
   findTable,
   flowDiagnostic,
@@ -967,6 +968,7 @@ const commonColumns = (
 const harmlessOf = (
   group: readonly StatementFlow[],
   tables: FoldState,
+  fallbacks: ReadonlySet<StatementFlow>,
 ): readonly (HarmlessWrites["columns"] | undefined)[] => {
   const created = new Set(
     group.flatMap((flow) =>
@@ -986,18 +988,24 @@ const harmlessOf = (
     if (!flow.target) {
       return [undefined];
     }
-    return [created.has(tableKey(flow.target)) ? "every column" : harmlessColumns(flow, tables)];
+    // A type change's fallback is the answer to its own question.
+    return [
+      created.has(tableKey(flow.target)) || fallbacks.has(flow)
+        ? "every column"
+        : harmlessColumns(flow, tables),
+    ];
   });
 };
 
 const harmlessWritesOf = (
   schema: DatabaseSchema,
   flows: readonly StatementFlow[],
+  fallbacks: ReadonlySet<StatementFlow>,
 ): readonly HarmlessWrites[] => {
   const found: HarmlessWrites[] = [];
   // A write to a virtual table that holds rows is never proven harmless.
   foldFlows({ flows, schema: { ...schema, virtualTables: [] } }, (group, tables) => {
-    const writes = harmlessOf(group, tables);
+    const writes = harmlessOf(group, tables, fallbacks);
     if (writes.some((columns) => columns !== undefined)) {
       const columns = writes
         .map((item) => item ?? [])
@@ -1219,7 +1227,7 @@ export const checkDataFlows = (input: DataChecksInput): DataChecks => {
   return {
     emptyOnly: fit.emptyOnly,
     fitGuards: fit.fitGuards,
-    harmlessWrites: harmlessWritesOf(input.schema, flows),
+    harmlessWrites: harmlessWritesOf(input.schema, flows, fallbackUpdates(classification)),
     refusals: [...carried, ...kept.refusals, ...fit.refusals].toSorted(byStatement),
     risks: [...kept.risks, ...rows].toSorted(byStatement),
   };

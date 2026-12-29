@@ -989,6 +989,13 @@ a part core cannot evaluate is left to the server). A decimal or floating source
   numbered after the leading guards (`tests/native/type-changes.ts`; resumption in the driver's native
   tests).
 
+**Generated scripts** (`tests/native/type-changes.ts`, MySQL 8.4.13.1). For every classified
+ordered pair of modelled types, each guard of the generated script fails on boundary rows and
+changes nothing, and the script with a fallback writes the literal into the rows that do not
+convert. No row fails the loss guard from `DOUBLE` to text (the server writes every `DOUBLE` so that
+it reads back), from `BINARY(9)` to `BINARY(3)`, or from `CHAR(3)` to a date or time; some pairs
+have no literal of both types (dates and times to and from short texts, for one).
+
 **Flows.** `ColumnConverted` carries `classification`. A guard is `type_change` when writing it
 again from the retype that drops it gives the same AST. Core recognizes the fallback `UPDATE`
 ([core](../core/DEVELOPMENT.md#flow-functions)).
