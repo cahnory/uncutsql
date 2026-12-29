@@ -424,11 +424,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] Flows: guards recognized by parsed shape as plumbing; `ColumnConverted` explained by the type-change correspondence.
 
 **Planning (2026-12-29):** ADR 0065 Decision 6 "Precisions" records the refusals, the guard and fallback layout, the charset rule and the recognition in flows.
-
 **Status (2026-12-29):** done; every pair of modelled types is lossless, guarded or refused, and a type change has no generated down ([record](../../libs/mysql/DEVELOPMENT.md#type-changes)).
-
 **Decision (2026-12-29):** ADR 0065 Decision 6 Precisions m to p say which text, label and numeric-text conversions fail and which lose.
-
 **Acceptance:** for each `may_lose` and `may_fail` pair, a native test shows the guard aborting before any loss and the fallback writing the literal; no generated `MODIFY` changes a type without its question.
 **Depends on:** MYF-05
 **Design:** ADR 0065 Decision 6; ADR 0042.
