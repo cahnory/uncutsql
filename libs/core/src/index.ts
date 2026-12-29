@@ -207,6 +207,8 @@ export { domainOf, fitsInto, writtenValue } from "./value-domain.ts";
 export type { ColumnDomain, FitOutcome, ValueDomain } from "./value-domain.ts";
 export { costPreview } from "./cost-preview.ts";
 export type { CostLine } from "./cost-preview.ts";
+export { composeFlows } from "./net-flow.ts";
+export type { NetFlow, NetTable } from "./net-flow.ts";
 export { checkDataFlows, invertRenameDecisions } from "./data-checks.ts";
 export type {
   DataChecks,

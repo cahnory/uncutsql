@@ -38,6 +38,7 @@ import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
 import { registerDataFlowProbes } from "./native/data-flow.ts";
+import { registerDataFlowDifferential } from "./native/differential.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
 import {
   externalKeyCases,
@@ -1849,6 +1850,7 @@ native("a replayed key and constraint script is the live structure (S6-4)", asyn
 // Keep the version and settings check first and share this file's one native server.
 registerFoundationProbes(server, defaultSqlMode);
 registerDataFlowProbes(server, defaultSqlMode);
+registerDataFlowDifferential(server, defaultSqlMode);
 if (
   process.env["UNCUTSQL_MYF05_GATE0"] === "1" ||
   process.env["UNCUTSQL_MYF05_GATE0_CLEANUP"] === "1"

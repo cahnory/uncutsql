@@ -6,15 +6,15 @@ MySQL's dialect record lacks most of what PostgreSQL's grammar roadmaps extend f
 
 It owns no report section of its own. It parses the ADR 0046 Decision 1 subset of data statements (ADR 0065 Decision 3.1), which moves the figures of the queries roadmap's sections `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE`; those sections stay the [MySQL queries roadmap](mysql-queries.md)'s, and any ADR 0046 Decision 1 form MYF does not parse falls to MYQ-04. MYF-01 counted the subset literally against the catalog and the current expression codec: `INTO` and `VALUES` are required, only the `AS` alias of `UPDATE` is included, `DELETE` has no alias clause, and `TRUNCATE` takes one target.
 
-| Section    | Positive probes in the MYF subset | All positive probes | Projected forms covered / partial / missing |
-| ---------- | --------------------------------: | ------------------: | ------------------------------------------- |
-| `INSERT`   |                                 2 |                  33 | 0 / 1 / 15                                  |
-| `UPDATE`   |                                 4 |                  22 | 1 / 1 / 8                                   |
-| `DELETE`   |                                 2 |                  26 | 1 / 0 / 10                                  |
-| `TRUNCATE` |                                 3 |                   3 | 2 / 0 / 0                                   |
-| **All**    |                            **11** |              **84** | **4 / 2 / 33**                              |
+| Section    | Positive probes in the MYF subset | All positive probes | Report forms covered / partial / missing |
+| ---------- | --------------------------------: | ------------------: | ---------------------------------------- |
+| `INSERT`   |                                 2 |                  33 | 0 / 1 / 15                               |
+| `UPDATE`   |                                 4 |                  22 | 1 / 1 / 8                                |
+| `DELETE`   |                                 2 |                  26 | 1 / 0 / 10                               |
+| `TRUNCATE` |                                 3 |                   3 | 2 / 0 / 0                                |
+| **All**    |                            **11** |              **84** | **4 / 2 / 33**                           |
 
-The current report still parses none of these statements. Rejection probes are separate: 9 of their 12 refusals follow from the subset boundary and 3 depend on the setup's schema; none is added to the positive numerator.
+The [report](../syntax-coverage/mysql.md) parses the 11 subset probes and no other positive probe of these sections. Rejection probes are separate: 9 of their 12 refusals follow from the subset boundary and 3 depend on the setup's schema; none is added to the positive numerator.
 
 Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user on 2026-12-19 (ADR 0065 "Open questions"):
 
@@ -48,7 +48,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | ✅ Done                     |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ✅ Done                     |
 | MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | 🟨 Active                   |
-| MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | 🟨 Active                   |
+| MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ✅ Done                     |
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | 🟨 Active                   |
 | MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                     |
 | MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ⬜ Todo                     |
@@ -79,8 +79,8 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F2,F3,F10 done
-    class F0,F4,F5 active
+    class F1,F2,F3,F5,F10 done
+    class F0,F4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -375,9 +375,9 @@ Rebase remains DDL-only: no data statement is carried or regenerated, authored-D
 - [x] `onDataStatement` reporting: read and write sets, `overwrites`, `print`, `condition`; canonical print checked on two spellings per form (ADR 0046 Decisions 1.4 and 3).
 - [x] `toDataFlow` with structure steps for every structural statement the dialect models (Decision 3.3), defaults and `AUTO_INCREMENT` content (3.4), foreign-key side writes through `firedSideWrites` (3.6), the `externals` option (3.7). Data flows are exact and the 11 subset probes are modelled; until MYF-07 `generate` refuses a type change ([record](../../libs/mysql/DEVELOPMENT.md#data-flows)).
 - [x] Core: composition, the overwrite check and the domains read `ValueExpression.Column.version`; the MySQL single-table `UPDATE` sets it for reads of columns assigned earlier in the statement (Decision 3.5). Native test: `SET a = b, b = a`. Done 2026-12-29: core substitutes versioned reads before reading a flow; the composed flows match MySQL 8.4.13.1's rows.
-- [ ] Data-flow tests against the engine for each form, as ADR 0048 Decision 9.
+- [x] Data-flow tests against the engine for each form, as ADR 0048 Decision 9.
 
-Parsing, replay and reporting of the subset are public (2026-12-29, [record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-0046-subset-adr-0065-decision-3)); an `INSERT` into a table with a `CHECK` stays `NotModelledYet`.
+Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-0046-subset-adr-0065-decision-3)); one limit is kept: an `INSERT` into a table with a `CHECK` stays `NotModelledYet`.
 
 **Progress (2026-12-26): the first shared data-flow helper and core's bounded versioned reads land; no MySQL data statement is parsed yet.**
 

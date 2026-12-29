@@ -727,7 +727,9 @@ shape (`model/drop-guard.ts`). MariaDB has no `toDataFlow`.
 
 Data statements are lowered by `model/data-flow-values.ts` (expressions) and
 `model/data-flow-domains.ts` (types, literals, conversions), under the driver's `sql_mode`. Engine
-facts: `tests/native/data-flow.ts` (8.4.13.1).
+facts: `tests/native/data-flow.ts` (8.4.13.1). `tests/native/differential.ts` compares the composed
+flows with the rows the server leaves, and `tests/data-flow-mutations.test.ts` checks that a wrong
+target, column, condition or version changes them (ADR 0048 Decision 9).
 
 | Expression                                   | Value                                                 |
 | -------------------------------------------- | ----------------------------------------------------- |
