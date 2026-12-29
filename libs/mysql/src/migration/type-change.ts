@@ -2,18 +2,30 @@
 // predicates of its guards and the changes the dialect refuses. Predicates are expressions of the
 // dialect that MySQL evaluates in a CHECK constraint without raising an error, and are never
 // false for NULL.
-import { schemaValueEqual } from "@uncutsql/core";
+import { fitsInto, schemaValueEqual, writtenValue } from "@uncutsql/core";
 import type {
+  Condition,
   Constraint,
   DatabaseColumn,
   TypeChange,
   TypeChangeClassification,
+  TypeChangeLiteral,
   TypeChangeSupport,
+  ValueDomain,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CastType } from "../codecs/expression/cast-type.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { lossless, sameType, typeLabel, typeOf } from "../model/data-flow-domains.ts";
+import {
+  domainOfType,
+  lossless,
+  sameType,
+  storedConstant,
+  typeLabel,
+  typeOf,
+} from "../model/data-flow-domains.ts";
+import { loweredCondition } from "../model/data-flow-values.ts";
 import type { DataType } from "../model/data-type.ts";
 
 /** A conversion that has predicates, or that needs none. */
@@ -446,6 +458,139 @@ export const typeChangeRefusal = (change: TypeChange): string | undefined => {
     : `${pair} is not supported, because MySQL accepts no CHECK constraint on ${restriction}, so no guard can protect the conversion; ${addColumn}`;
 };
 
+// ---------------------------------------------------------------------------
+// Fallback literals.
+
+/** The expression the fallback `UPDATE` writes for a literal that `validateFallback` accepts. */
+export const fallbackExpression = (value: TypeChangeLiteral): Expression =>
+  value === null
+    ? { _tag: "NullLiteral" }
+    : typeof value === "boolean"
+      ? { _tag: "BooleanLiteral", value }
+      : literal(String(value));
+
+/** `BETWEEN` and `IN` written as the comparisons they mean, which core evaluates. */
+const comparisons = (expression: Expression): Expression => {
+  switch (expression._tag) {
+    case "BetweenExpression": {
+      const range: Expression = {
+        _tag: "LogicalExpression",
+        left: binary(expression.expression, ">=", expression.low),
+        operator: "AND",
+        right: binary(expression.expression, "<=", expression.high),
+      };
+      return expression.negated ? { _tag: "NotExpression", operand: range } : range;
+    }
+    case "InExpression": {
+      const any = expression.list
+        .map((item) => binary(expression.expression, "=", item))
+        .reduce((left, right) => ({ _tag: "LogicalExpression", left, operator: "OR", right }));
+      return expression.negated ? { _tag: "NotExpression", operand: any } : any;
+    }
+    case "LogicalExpression":
+      return {
+        ...expression,
+        left: comparisons(expression.left),
+        right: comparisons(expression.right),
+      };
+    case "NotExpression":
+      return { ...expression, operand: comparisons(expression.operand) };
+    default:
+      return expression;
+  }
+};
+
+/**
+ * The CHECK constraints of the target table as conditions on the written value (ADR 0042, "Core
+ * question flow for retyped columns", point 7). A part core cannot evaluate stays unknown.
+ */
+const checksOf = ({ column, table }: TypeChange["after"]): readonly Condition[] => {
+  const onWritten = (node: unknown): unknown => {
+    if (Array.isArray(node)) {
+      return node.map(onWritten);
+    }
+    if (!isRecord(node)) {
+      return node;
+    }
+    return node["_tag"] === "Column" && node["column"] === column.key
+      ? { _tag: "Column", ...writtenValue }
+      : Object.fromEntries(Object.entries(node).map(([key, item]) => [key, onWritten(item)]));
+  };
+  return table.constraints.flatMap((item) =>
+    item.kind === "Check"
+      ? [
+          onWritten(
+            loweredCondition(comparisons(item.properties["expression"] as unknown as Expression), {
+              reads: () => [],
+              table,
+            }),
+          ) as Condition,
+        ]
+      : [],
+  );
+};
+
+/** The domain of a number column of `type` that stores `value` unchanged, if it does. */
+const storedUnchanged = (type: DataType, value: number | boolean): ValueDomain | undefined => {
+  const { domain } = storedConstant(type, { kind: "number", text: String(Number(value)) });
+  if (domain === undefined) {
+    return undefined;
+  }
+  const stored: ValueDomain = { null: "never", values: [domain] };
+  const column = { nullable: false, values: [domainOfType(type)!] };
+  return fitsInto(stored, column)._tag === "Fits" ? stored : undefined;
+};
+
+/**
+ * Why the fallback `UPDATE`, which writes the literal in the source type before the conversion,
+ * cannot leave the literal in the converted column (ADR 0065 Decision 6, Precision g).
+ */
+const validateFallback = (
+  { after, before }: TypeChange,
+  value: TypeChangeLiteral,
+): string | undefined => {
+  if (generation(before.column) !== undefined || generation(after.column) !== undefined) {
+    return "A fallback cannot be written to a generated column.";
+  }
+  const from = typeOf(before.column);
+  const to = typeOf(after.column);
+  const nullable = (column: DatabaseColumn) =>
+    !column.constraints.some((item) => item.kind === "NotNull");
+  let stored: ValueDomain = { null: "always", values: [] };
+  if (value === null) {
+    if (!nullable(before.column) || !nullable(after.column)) {
+      return "A null fallback requires a nullable column before and after the change.";
+    }
+  } else {
+    const source = numberOf(from);
+    const target = numberOf(to);
+    const fits =
+      target !== undefined && typeof value === (to.name === "boolean" ? "boolean" : "number")
+        ? storedUnchanged(to, value as number | boolean)
+        : undefined;
+    if (fits === undefined) {
+      return `The fallback literal does not fit the target type ${typeLabel(to)}.`;
+    }
+    stored = fits;
+    if (
+      !source ||
+      storedUnchanged(from, value as number | boolean) === undefined ||
+      // A decimal or floating value of 2^63 or more does not convert to an integer unchanged.
+      (source.kind !== "integer" && target!.kind === "integer" && Number(value) >= 2 ** 63)
+    ) {
+      return `The fallback literal is not a value of the source type ${typeLabel(from)}, in which the UPDATE writes it before the conversion; answer accept_failure.`;
+    }
+  }
+  const accepted = domainOfType(to);
+  return fitsInto(stored, {
+    checks: checksOf(after),
+    nullable: nullable(after.column),
+    values: accepted ? [accepted] : "anything",
+  })._tag === "NeverFits"
+    ? "The fallback literal violates a CHECK constraint."
+    : undefined;
+};
+
 export const typeChange: TypeChangeSupport = {
   classify: (change) => {
     const conversion = typeConversion(change);
@@ -459,6 +604,5 @@ export const typeChange: TypeChangeSupport = {
     source: typeLabel(typeOf(before.column)),
     target: typeLabel(typeOf(after.column)),
   }),
-  validateFallback: () =>
-    "a fallback value is not supported yet; answer the failure question another way",
+  validateFallback,
 };

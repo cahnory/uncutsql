@@ -155,6 +155,8 @@ const encodeStatement = (
       }
       case "CreateView":
         return yield* grammar.createView.encode(statement.definition);
+      case "Update":
+        return yield* grammar.dataStatements.update.encode(statement.definition);
     }
   });
 

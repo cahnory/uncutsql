@@ -104,6 +104,33 @@ const kindKey = (decision: MigrationDecision): string =>
     ? `${decisionKey(decision)}:${decision.kind === "type_change_loss" ? "loss" : "failure"}`
     : "";
 
+/** The decisions between two models with their resolutions, as a reviewer answers them. */
+export const answeredDecisions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  resolutions: Resolutions,
+) =>
+  Effect.gen(function* () {
+    const pending = yield* prepareMigrationDecisions(before, after, typeChange);
+    const answer = (document: typeof pending) => ({
+      ...document,
+      decisions: document.decisions.map((decision) => ({
+        ...decision,
+        resolution:
+          resolutions[kindKey(decision)] ??
+          resolutions[decisionKey(decision)] ??
+          decision.resolution,
+      })),
+    });
+    // A rename brings nested questions: a renamed table's columns, then their type changes.
+    let supplied = answer(pending);
+    const rounds = Object.keys(resolutions).some((key) => key.includes(":")) ? 2 : 0;
+    for (let round = 0; round < rounds; round += 1) {
+      supplied = answer(yield* mergeMigrationDecisions(pending, supplied, typeChange));
+    }
+    return supplied;
+  });
+
 /**
  * The up migration between two models, as the CLI plans it: removals need resolutions, and
  * without any the plain diff is used (for corpus migrations, which never ask).
@@ -118,23 +145,7 @@ export const upMigration = (
       if (resolutions === undefined) {
         return planDatabaseMigration(yield* diffDatabases(before, after));
       }
-      const pending = yield* prepareMigrationDecisions(before, after, typeChange);
-      const answer = (document: typeof pending) => ({
-        ...document,
-        decisions: document.decisions.map((decision) => ({
-          ...decision,
-          resolution:
-            resolutions[kindKey(decision)] ??
-            resolutions[decisionKey(decision)] ??
-            decision.resolution,
-        })),
-      });
-      // A rename brings nested questions: a renamed table's columns, then their type changes.
-      let supplied = answer(pending);
-      const rounds = Object.keys(resolutions).some((key) => key.includes(":")) ? 2 : 0;
-      for (let round = 0; round < rounds; round += 1) {
-        supplied = answer(yield* mergeMigrationDecisions(pending, supplied, typeChange));
-      }
+      const supplied = yield* answeredDecisions(before, after, resolutions);
       const { diff } = yield* resolveMigrationDecisions(before, after, supplied, typeChange);
       return planDatabaseMigration(diff);
     }),

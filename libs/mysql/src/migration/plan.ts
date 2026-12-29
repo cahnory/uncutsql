@@ -15,6 +15,7 @@ import type {
   UniqueElement,
 } from "../codecs/create-table/types.ts";
 import type { CreateView } from "../codecs/create-view.ts";
+import type { Update } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { relationLabel } from "../model/identity.ts";
 
@@ -58,7 +59,9 @@ export type PlannedStatement =
       readonly actions: readonly AlterAction[];
       readonly table: TableIdentity;
     }
-  | { readonly _tag: "CreateView"; readonly definition: CreateView };
+  | { readonly _tag: "CreateView"; readonly definition: CreateView }
+  /** The fallback of a type change. */
+  | { readonly _tag: "Update"; readonly definition: Update };
 
 export type AlterAction =
   | { readonly _tag: "DropForeignKey" | "DropCheck" | "DropIndex"; readonly name: string }

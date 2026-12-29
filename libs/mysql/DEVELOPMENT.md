@@ -793,8 +793,7 @@ question another way`): there is no expand, fill and contract lowering.
 ## Type changes
 
 ADR 0065 Decision 6. `src/migration/type-change.ts` holds the classification, the predicates, the
-refusals and `dialect.typeChange`. `conversionKind` is `implicit`; `validateFallback` refuses every
-literal.
+refusals and `dialect.typeChange`. `conversionKind` is `implicit`.
 
 **Pairs.** Predicates exist between all number types (integers, `BOOLEAN`, `DECIMAL`, `FLOAT`,
 `DOUBLE`), in every direction. Any other pair is allowed only when it is lossless (`lossless` in
@@ -826,8 +825,19 @@ CASCADE | SET NULL | SET DEFAULT`; `TIMESTAMP` to or from another type and `TIME
 the migration, numbered in the same sequence; the `ALTER TABLE` of phase 7 starts with their
 `DROP CHECK`. A profile with `typeChanges: "warned"` writes none of this.
 
+**Fallback.** `validateFallback` accepts a literal that both the source and the target column
+store unchanged (`storedConstant` and core's `fitsInto`), of the target's JSON form (boolean for
+`BOOLEAN`, number otherwise), `NULL` only when the column is nullable on both sides, and no
+`CHECK` of the target table evaluates to false for it (`IN` and `BETWEEN` are read as comparisons;
+a part core cannot evaluate is left to the server). A decimal or floating source takes no literal of
+2^63 or more into an integer. After phase 4, each fallback writes `UPDATE t SET c = <literal>,
+<on-update column> = <on-update column> WHERE NOT (<convertible>)` and then its failure guard,
+numbered after the leading guards (`tests/native/type-changes.ts`; resumption in the driver's native
+tests).
+
 **Flows.** `ColumnConverted` carries `classification`. A guard is `type_change` when writing it
-again from the retype that drops it gives the same AST.
+again from the retype that drops it gives the same AST. Core recognizes the fallback `UPDATE`
+([core](../core/DEVELOPMENT.md#flow-functions)).
 
 ## Migration script format
 
@@ -848,6 +858,7 @@ Statements come in the phase order of ADR 0010 Decision 2, in these forms:
   row or a non-NULL value, before any other statement; the drop that follows removes it;
 - then type-change guards: `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (…)`, dropped
   by the `ALTER TABLE` that converts the column ([Type changes](#type-changes));
+- after the phase 4 foreign-key drops, one `UPDATE` and its guard per fallback;
 - `CREATE DATABASE`, `ALTER DATABASE name CHARACTER SET = x COLLATE = y`, `DROP DATABASE`;
 - `DROP VIEW a, b` and `CREATE VIEW`;
 - `DROP TABLE a, b` (children first; one `DROP TABLE` per table under `dropTables: "perTable"`)

@@ -303,6 +303,87 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
     }
   });
 
+  native("MYF-07: a fallback replaces exactly the values that do not convert", async (client) => {
+    for (const [from, to] of [
+      ["BIGINT", "INT"],
+      ["INT UNSIGNED", "TINYINT"],
+      ["INT", "BOOLEAN"],
+      ["BIGINT", "DECIMAL(5, 0)"],
+      ["DECIMAL(22, 1)", "DECIMAL(5, 2)"],
+      ["DECIMAL(65, 30)", "BIGINT UNSIGNED"],
+      ["DOUBLE", "INT"],
+      ["DOUBLE", "FLOAT"],
+      ["FLOAT", "SMALLINT"],
+    ] as const) {
+      const literal = to === "BOOLEAN" ? true : 1;
+      const table = (type: string) =>
+        `CREATE TABLE t (i INT NOT NULL, c ${type}, at TIMESTAMP NULL ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (i))`;
+      const values = floats.includes(from)
+        ? floatValues
+        : decimals.includes(from)
+          ? decimalValues
+          : integerValues;
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(`CREATE TABLE t (c ${to})`);
+      await client.query(`INSERT INTO t VALUES (${literal})`);
+      const written = await valueOf(client, read(to));
+      // What each stored value becomes when the server converts it alone.
+      const expected: { at: string; c: string | null; i: number }[] = [];
+      const stored: string[] = [];
+      let replaced = 0;
+      for (const value of [...values, "NULL"]) {
+        await client.query("DROP TABLE IF EXISTS t");
+        await client.query(`CREATE TABLE t (c ${from})`);
+        if ((await errnoOf(client, `INSERT INTO t VALUES (${value})`)) !== undefined) {
+          continue;
+        }
+        const source = await valueOf(client, read(from));
+        const refused = (await errnoOf(client, `ALTER TABLE t MODIFY c ${to}`)) !== undefined;
+        const converted = refused ? "" : await valueOf(client, read(to));
+        const fails =
+          refused ||
+          (source !== "null" &&
+            floats.includes(from) &&
+            !floats.includes(to) &&
+            !decimals.includes(to) &&
+            invented(source, converted));
+        replaced += fails ? 1 : 0;
+        stored.push(value);
+        expected.push({
+          at: "2001-02-03 04:05:06",
+          c: fails ? written : converted === "null" ? null : converted,
+          i: stored.length,
+        });
+      }
+      assert.ok(replaced > 0, `${from} → ${to} has no failing value`);
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(table(from));
+      for (const [index, value] of stored.entries()) {
+        await client.query(`INSERT INTO t VALUES (${index + 1}, ${value}, '2001-02-03 04:05:06')`);
+      }
+      const conversion = typeConversion({
+        after: { column: columnOf(to) },
+        before: { column: columnOf(from) },
+      });
+      assert.ok(typeof conversion === "object");
+      const script = migrationScript(modelOf(table(from)), modelOf(table(to)), {
+        "t.c:failure": { fallback: { literal } },
+        ...(conversion.kept ? { "t.c:loss": { action: "accept_loss" } } : {}),
+      });
+      for (const statement of scriptStatements(script)) {
+        await client.query(statement);
+      }
+      const [rows] = await client.query<RowDataPacket[]>(
+        `SELECT i, CAST(${floats.includes(to) ? "CAST(c AS DOUBLE)" : "c"} AS CHAR) AS c, CAST(at AS CHAR) AS at FROM t ORDER BY i`,
+      );
+      assert.deepEqual(
+        rows.map(({ at, c, i }) => ({ at, c, i })),
+        expected,
+        `${from} → ${to}`,
+      );
+    }
+  });
+
   native("MYF-07: the generated script guards and converts, renames included", async (client) => {
     const before = "CREATE TABLE a (n BIGINT, d DOUBLE, id INT NOT NULL, PRIMARY KEY (id))";
     const after =

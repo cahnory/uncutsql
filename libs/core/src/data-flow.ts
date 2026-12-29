@@ -769,6 +769,24 @@ const isLiteral = (value: ValueExpression, literal: SchemaValue) =>
     : value._tag === "Literal" && schemaValueEqual(value.value, literal);
 
 /**
+ * Whether `value` writes the fallback `literal` in the source type of an implicit conversion, which
+ * may spell it as text (`'7'` for `7`) or as a number (`1` for `true`).
+ */
+const writesFallback = (value: ValueExpression, literal: SchemaValue) =>
+  isLiteral(value, literal) ||
+  (value._tag === "Literal" &&
+    typeof value.value !== "object" &&
+    literal !== null &&
+    typeof literal !== "object" &&
+    String(value.value) === String(typeof literal === "boolean" ? Number(literal) : literal));
+
+/** Whether `condition` reads no column but `source`. */
+const testsOnly = (condition: Condition, source: ColumnRef) =>
+  conditionValues(condition)
+    .flatMap(columnsRead)
+    .every((read) => read.column === source.column && sameTable(read.table, source.table));
+
+/**
  * ADR 0042's fallback form: `NULL` kept, one branch converting the column under a test of that
  * column alone, and the answered literal otherwise. The test itself is not modeled.
  */
@@ -798,11 +816,96 @@ const isFallback = (
     isLiteral(otherwise, literal) &&
     converting.length === 1 &&
     isConversion(branch!.then, source, types, kind) &&
-    conditionValues(branch!.when)
-      .flatMap(columnsRead)
-      .every((read) => read.column === source.column && sameTable(read.table, source.table))
+    testsOnly(branch!.when, source)
   );
 };
+
+/**
+ * The fallback of an implicit conversion, written before it: the conversion of the column where a
+ * test of that column alone gave it the answered literal.
+ */
+const isFilledConversion = (
+  value: ValueExpression,
+  source: ColumnRef,
+  types: { source: string; target: string },
+  literal: SchemaValue,
+) => {
+  if (
+    value._tag !== "Convert" ||
+    value.kind !== "implicit" ||
+    value.from !== types.source ||
+    value.to !== types.target ||
+    value.value._tag !== "Case"
+  ) {
+    return false;
+  }
+  const { branches, else: otherwise } = value.value;
+  const [branch, ...others] = branches;
+  return (
+    branch !== undefined &&
+    others.length === 0 &&
+    isColumn(otherwise, source) &&
+    writesFallback(branch.then, literal) &&
+    testsOnly(branch.when, source)
+  );
+};
+
+/**
+ * Whether `value` is `source` as the fallback `UPDATE`s of its table leave a column that each of
+ * them assigns to itself: the column in every branch, under a test of a column whose implicit
+ * conversion was answered with a fallback.
+ */
+const isKeptByFallbacks = (
+  input: ClassifyFlowsInput,
+  change: TypeChange,
+  value: ValueExpression,
+  source: ColumnRef,
+): boolean => {
+  if (value._tag !== "Case") {
+    return isColumn(value, source);
+  }
+  const [branch, ...others] = value.branches;
+  if (!branch || others.length > 0) {
+    return false;
+  }
+  const { after, before } = change;
+  const reads = conditionValues(branch.when).flatMap(columnsRead);
+  return (
+    reads.length > 0 &&
+    reads.every((read) => {
+      const column = after.table.columns.find(
+        (item) =>
+          sourceColumn(input, before.table, after.table, item)?.key === read.column &&
+          sameTable(read.table, before.table.identity),
+      );
+      const previous = column && findColumn(before.table, read.column);
+      if (!column || !previous) {
+        return false;
+      }
+      const tested = {
+        after: { ...after, column },
+        before: { ...before, column: previous },
+      };
+      return (
+        input.typeChange?.classify(tested) !== undefined &&
+        input.typeChange.conversionKind(tested) === "implicit" &&
+        typeAnswersOf(input, tested).some(({ resolution }) => "fallback" in resolution)
+      );
+    }) &&
+    isKeptByFallbacks(input, change, branch.then, source) &&
+    isKeptByFallbacks(input, change, value.else, source)
+  );
+};
+
+/** The type-change answers for the column pair of `change`. */
+const typeAnswersOf = (input: ClassifyFlowsInput, { after, before }: TypeChange) =>
+  input.decisions.filter(
+    (decision): decision is TypeChangeDecision =>
+      "kind" in decision &&
+      decision.column === before.column.key &&
+      (sameTable(decision.table, before.table.identity) ||
+        sameTable(decision.table, after.table.identity)),
+  );
 
 /** Whether `value` is what the diff expects when `source` fills the column of `change.after`. */
 export const isExpected = (
@@ -812,13 +915,7 @@ export const isExpected = (
   source: ColumnRef,
 ): boolean => {
   const { after, before } = change;
-  const answers = input.decisions.filter(
-    (decision): decision is TypeChangeDecision =>
-      "kind" in decision &&
-      decision.column === before.column.key &&
-      (sameTable(decision.table, before.table.identity) ||
-        sameTable(decision.table, after.table.identity)),
-  );
+  const answers = typeAnswersOf(input, change);
   if (answers.some((answer) => answer.resolution.action === "migrate")) {
     return false;
   }
@@ -831,7 +928,7 @@ export const isExpected = (
     (classification === undefined &&
       (input.typeChange !== undefined ||
         schemaValueEqual(before.column.dataType, after.column.dataType)));
-  if (keeps && isColumn(value, source)) {
+  if (keeps && isKeptByFallbacks(input, change, value, source)) {
     return true;
   }
   if (classification === undefined) {
@@ -844,7 +941,9 @@ export const isExpected = (
     answers.some(
       ({ resolution }) =>
         "fallback" in resolution &&
-        isFallback(value, source, types, kind, resolution.fallback.literal),
+        (isFallback(value, source, types, kind, resolution.fallback.literal) ||
+          (kind === "implicit" &&
+            isFilledConversion(value, source, types, resolution.fallback.literal))),
     )
   );
 };
@@ -940,13 +1039,85 @@ const isPlumbingAssignment = (
   );
 };
 
+/**
+ * The `UPDATE` that gives the values an implicit conversion refuses the answered fallback: one
+ * column takes the literal under a test of that column alone, every other keeps its value, and
+ * `next` is the column's type-change guard.
+ */
+const isFallbackUpdate = (
+  input: ClassifyFlowsInput,
+  flow: DataFlow,
+  earlier: readonly StructureStep[],
+  later: readonly StructureStep[],
+  next: StatementFlow | undefined,
+): boolean => {
+  const { assignments, reads, rows, sideWrites, target, write } = flow;
+  if (
+    write !== "update" ||
+    !target ||
+    rows.shape._tag !== "Filtered" ||
+    rows.sources.length !== 1 ||
+    !sameTable(rows.sources[0]!, target) ||
+    reads === "every table" ||
+    sideWrites === "every table" ||
+    sideWrites.length > 0
+  ) {
+    return false;
+  }
+  const [filled, ...others] = assignments.filter(
+    ({ column, value }) => !isColumn(value, { column, table: target }),
+  );
+  if (!filled || others.length > 0) {
+    return false;
+  }
+  const written = { column: filled.column, table: target };
+  if (
+    next?._tag !== "DataFlow" ||
+    next.document !== flow.document ||
+    next.guard?.kind !== "type_change" ||
+    next.guard.column !== written.column ||
+    !next.guard.table ||
+    !sameTable(next.guard.table, target) ||
+    !testsOnly(rows.shape.condition, written)
+  ) {
+    return false;
+  }
+  const survivor = traceForward(later, written);
+  const after = survivor && findTable(input.after, survivor.table);
+  const column = after && findColumn(after, survivor!.column);
+  const source = after && sourceTable(input, after);
+  const origin = tableBack(earlier, target);
+  const traced = traceBack(earlier, written);
+  if (!column || !source || !origin || !sameTable(origin, source.identity) || "content" in traced) {
+    return false;
+  }
+  const previous = sourceColumn(input, source, after, column);
+  if (!previous || findColumn(source, traced.column) !== previous) {
+    return false;
+  }
+  const change = {
+    after: { column, schema: input.after, table: after },
+    before: { column: previous, schema: input.before, table: source },
+  };
+  return (
+    !isVirtualRelation(source) &&
+    input.typeChange?.classify(change) !== undefined &&
+    input.typeChange.conversionKind(change) === "implicit" &&
+    typeAnswersOf(input, change).some(
+      ({ resolution }) =>
+        "fallback" in resolution && writesFallback(filled.value, resolution.fallback.literal),
+    )
+  );
+};
+
 const isPlumbingFlow = (
   input: ClassifyFlowsInput,
   flow: DataFlow,
   earlier: readonly StructureStep[],
   later: readonly StructureStep[],
+  next: StatementFlow | undefined,
 ): boolean => {
-  if (flow.guard) {
+  if (flow.guard || isFallbackUpdate(input, flow, earlier, later, next)) {
     return true;
   }
   const { assignments, reads, rows, sideWrites, target, write } = flow;
@@ -1042,7 +1213,7 @@ export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =
         statement: flow.statement,
       });
       if (flow._tag === "DataFlow") {
-        return [entry(isPlumbingFlow(input, flow, earlier, later))];
+        return [entry(isPlumbingFlow(input, flow, earlier, later, flows[index + 1]))];
       }
       return flow.steps.flatMap((step, at) =>
         step._tag === "ColumnConverted"

@@ -1138,6 +1138,13 @@ classification, the checks and the cost preview all read flows through it.
   - The pair's `Convert`, inside the fallback `Case` too, has the kind
     `typeChange.conversionKind` states, so adding or removing a cast makes it authored.
   - The fallback `Case`'s test is only checked to read the converted column alone.
+  - A dialect with implicit conversions writes a fallback before converting. An `update` of its
+    own table with a `Filtered` shape and no side write is plumbing when one assignment writes the
+    answered literal (by value or text) into the converted column, the condition reads only that
+    column, every other assignment writes a column to itself, and the next flow is that column's
+    `type_change` guard. The expected content then includes `Convert(Case[literal under a test of
+    the column], else: column)`, and a column assigned to itself keeps `Case[column], else:
+    column`.
   - `Opaque` is authored, an unmodeled default included.
 - `superficiallyEqual` is structural equality ignoring location and assignment order. It is false
   when either flow holds an unmodeled part (an `Opaque` value anywhere in its assignments, an

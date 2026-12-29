@@ -1953,6 +1953,59 @@ for (const [name, statement, point, done] of [
   });
 }
 
+native(
+  "a fallback migration killed after its UPDATE commits resumes to the same rows",
+  async () => {
+    const beforeSql = "CREATE TABLE t (i INT NOT NULL, x BIGINT, PRIMARY KEY (i))";
+    const before = modelOf(beforeSql);
+    const after = modelOf("CREATE TABLE t (i INT NOT NULL, x INT, PRIMARY KEY (i))");
+    const migration = Effect.runSync(
+      Effect.gen(function* () {
+        const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
+        const supplied = {
+          ...pending,
+          decisions: pending.decisions.map((decision) => ({
+            ...decision,
+            resolution: { fallback: { literal: 7 } },
+          })),
+        };
+        const { diff } = yield* resolveMigrationDecisions(
+          before,
+          after,
+          supplied,
+          dialect.typeChange,
+        );
+        return planDatabaseMigration(diff);
+      }),
+    );
+    const first = source(
+      1,
+      `${beforeSql};\nINSERT INTO t VALUES (1, 5), (2, 3000000000), (3, NULL)`,
+    );
+    const second = source(2, encode(migration, before, after));
+    const rows = async (client: Connection) =>
+      (await rowsOf(client, "SELECT x FROM t ORDER BY i")).map((row) => row["x"]);
+    await withTarget(async (client, target) => {
+      await apply(target, [first], before);
+      await Effect.runPromise(
+        Effect.flip(
+          applyHooked(target, [first, second], after, async (event) => {
+            if (event.statement === 2 && event.point === "before") {
+              await killDriver(client);
+            }
+            return false;
+          }),
+        ),
+      );
+      assert.equal((await progressRow(client))!["statements_done"], 1);
+      assert.deepEqual(await rows(client), [5, 7, null]);
+      await apply(target, [first, second], after);
+      assert.deepEqual(await rows(client), [5, 7, null]);
+      assert.equal(await progressRow(client), undefined);
+    });
+  },
+);
+
 native("groups: a write to a view is refused before the transaction", async () => {
   const file = source(
     1,

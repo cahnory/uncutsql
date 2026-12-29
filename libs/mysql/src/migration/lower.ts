@@ -40,6 +40,7 @@ import {
 } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseColumn,
   DatabaseMigration,
   DatabaseNamespace,
   DatabaseSchema,
@@ -58,6 +59,7 @@ import type {
   ForeignKeyElement,
   TableElement,
 } from "../codecs/create-table/types.ts";
+import type { Update } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { constraintNames } from "../model/constraint-names.ts";
 import { indexSyntax } from "../model/constraints.ts";
@@ -110,7 +112,12 @@ import type {
 } from "./plan.ts";
 import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
-import { guardPredicates, typeChangeRefusal, typeConversion } from "./type-change.ts";
+import {
+  fallbackExpression,
+  guardPredicates,
+  typeChangeRefusal,
+  typeConversion,
+} from "./type-change.ts";
 
 /*
  * Lowering of ADR 0010 Decisions 1, 2 and 4: drop guards, databases, whole tables, views, table
@@ -763,6 +770,35 @@ const migrateRefusals = ({
   });
 
 /**
+ * The `UPDATE` that writes a fallback into the values of `column` that do not convert. Each
+ * `ON UPDATE` column is assigned to itself, so that the write does not change it.
+ */
+const fallbackUpdate = (
+  table: DatabaseTable,
+  column: DatabaseColumn,
+  { assigned, convertible }: { readonly assigned: Expression; readonly convertible: Expression },
+): Update => {
+  const { name, schema: database } = table.identity;
+  return {
+    _tag: "Update",
+    assignments: [
+      { column: column.name, value: assigned },
+      ...table.columns
+        .filter(
+          (item) =>
+            item.key !== column.key && item.constraints.some(({ kind }) => kind === "OnUpdate"),
+        )
+        .map((item) => ({
+          column: item.name,
+          value: { _tag: "ColumnReference" as const, column: item.name },
+        })),
+    ],
+    table: database === undefined ? { name } : { database, name },
+    where: { _tag: "NotExpression", operand: convertible },
+  };
+};
+
+/**
  * The guards of the retyped columns of a guarded profile, in the order of the `after` model, and
  * the changes that are refused or lack an answer (ADR 0065 Decision 6).
  */
@@ -775,8 +811,10 @@ const typeChangeGuards = (
 ) => {
   const diagnostics: MigrationDiagnostic[] = [];
   const guards: { key: string; predicate: Expression; table: TableIdentity }[] = [];
+  // Each fallback's UPDATE, on the names before the migration, and the failure guard it precedes.
+  const fallbacks: ((typeof guards)[number] & { update: Update })[] = [];
   if (rules.typeChanges !== "guarded") {
-    return { diagnostics, guards };
+    return { diagnostics, fallbacks, guards };
   }
   const answers = new Map(
     (migration.typeChanges ?? []).map((answer) => [
@@ -825,22 +863,34 @@ const typeChangeGuards = (
       const answer = answers.get(
         JSON.stringify([tableKey(table.before.identity), pair.before.key]),
       );
-      const accepted = answer?.failure !== undefined && "action" in answer.failure;
-      if ((conversion.convertible && !accepted) || (conversion.kept && !answer?.loss)) {
+      const failure = answer?.failure;
+      if ((conversion.convertible && !failure) || (conversion.kept && !answer?.loss)) {
         report(
           "UnresolvedTypeChange",
           `cannot change ${typeLabel(typeOf(pair.before))} to ${typeLabel(typeOf(pair.after))} without a type-change decision; resolve migration decisions with dialect.typeChange (ADR 0042)`,
         );
         continue;
       }
+      const fallback = failure && "fallback" in failure ? failure.fallback : undefined;
       guards.push(
-        ...guardPredicates(conversion, { failure: true, loss: answer?.loss === "guard" }).map(
+        ...guardPredicates(conversion, { failure: !fallback, loss: answer?.loss === "guard" }).map(
           (predicate) => ({ key, predicate, table: table.before.identity }),
         ),
       );
+      if (fallback && conversion.convertible) {
+        fallbacks.push({
+          key,
+          predicate: conversion.convertible,
+          table: table.before.identity,
+          update: fallbackUpdate(table.before, pair.before, {
+            assigned: fallbackExpression(fallback.literal),
+            convertible: conversion.convertible,
+          }),
+        });
+      }
     }
   }
-  return { diagnostics, guards };
+  return { diagnostics, fallbacks, guards };
 };
 
 /** `lowerMigration` under a lowering profile. */
@@ -1319,6 +1369,18 @@ export const lowerMigrationOf = (
           table: table.identity,
         });
       }
+    }
+
+    // Then each fallback with its failure guard, which can only be added once every value converts:
+    // no foreign key is left to fire, and nothing is dropped yet.
+    for (const { key, predicate, table, update } of typeChanges.fallbacks) {
+      guards += 1;
+      const name = guardName(guards);
+      typeGuards.set(key, [...(typeGuards.get(key) ?? []), name]);
+      statements.push(
+        { _tag: "Update", definition: update },
+        { _tag: "Guard", name, predicate, table },
+      );
     }
 
     // Phase 5: drop tables, children first, in one statement or one per table (the profile's

@@ -168,7 +168,11 @@ before any change, so a failing check applies nothing. Number types (integers, `
 - conversions that depend on the session: `TIMESTAMP` to or from another type, `TIME` to `DATE`
   or `DATETIME`;
 - other changes that may fail or lose, such as shortening a string or changing a number to text:
-  not supported yet. A fallback value is not supported yet either.
+  not supported yet.
+
+A change that can fail may be answered with a fallback: the script writes it, with an `UPDATE`,
+into the values that do not convert, before converting the column. The literal must be a value of
+both the old and the new type.
 
 For a refused change, add a column of the new type, fill it with an `UPDATE` in a draft, then drop
 the old one.

@@ -6,12 +6,19 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
-import type { DatabaseSchema, TypeChange } from "@uncutsql/core";
+import { checkDataFlows, classifyFlows } from "@uncutsql/core";
+import type { DatabaseSchema, MigrationDecision, TypeChange } from "@uncutsql/core";
 
 import { dialect, grammar, lowerMigration, MigrationPlanError, schema } from "../src/index.ts";
 import { typeChange } from "../src/migration/type-change.ts";
 import { trivia } from "../src/tokens.ts";
-import { migrationScript, modelOf, scriptStatements, upMigration } from "./native/migrations.ts";
+import {
+  answeredDecisions,
+  migrationScript,
+  modelOf,
+  scriptStatements,
+  upMigration,
+} from "./native/migrations.ts";
 import type { Resolutions } from "./native/migrations.ts";
 
 const changeOf = (before: DatabaseSchema, after: DatabaseSchema, column = 0): TypeChange => ({
@@ -119,13 +126,167 @@ test("mysql: refused changes name the restriction and the remedy", () => {
     ),
     ["ALTER TABLE t MODIFY COLUMN id BIGINT NOT NULL AUTO_INCREMENT"],
   );
-  assert.match(
-    typeChange.validateFallback(
-      changeOf(modelOf("CREATE TABLE t (a BIGINT)"), modelOf("CREATE TABLE t (a INT)")),
-      0,
-    )!,
-    /not supported yet/,
+});
+
+const reasonOf = (from: string, to: string, value: number | boolean | string | null) =>
+  typeChange.validateFallback(
+    changeOf(modelOf(`CREATE TABLE t (c ${from})`), modelOf(`CREATE TABLE t (c ${to})`)),
+    value,
   );
+
+test("mysql: a fallback fits when the source can hold it and converts to it exactly", () => {
+  for (const [from, to, value] of [
+    ["BIGINT", "INT", 0],
+    ["BIGINT", "INT", -2147483648],
+    ["INT", "INT UNSIGNED", 7],
+    ["INT", "BOOLEAN", true],
+    ["DECIMAL(20, 2)", "INT", 5],
+    ["DOUBLE", "FLOAT", 0.5],
+    ["DOUBLE", "DECIMAL(5, 2)", 0.1],
+    ["BIGINT", "INT NOT NULL", 1],
+    ["BIGINT", "INT", null],
+    ["BIGINT", "INT, CHECK (c IN (0, 1))", 1],
+    ["BIGINT", "INT, CHECK (c BETWEEN 0 AND 9)", 9],
+    ["BIGINT", "INT, CHECK (c > 0)", null],
+    // A CHECK core cannot evaluate is left to the server.
+    ["BIGINT", "INT, CHECK (ABS(c) > 5)", 1],
+  ] as const) {
+    assert.equal(reasonOf(from, to, value), undefined, `${from} → ${to}: ${value}`);
+  }
+});
+
+test("mysql: a refused fallback says why", () => {
+  const target = /does not fit the target type/;
+  const source = /not a value of the source type .*accept_failure/;
+  const nullable = /requires a nullable column/;
+  const check = /violates a CHECK constraint/;
+  for (const [from, to, value, reason] of [
+    ["BIGINT", "INT", 2147483648, target],
+    ["BIGINT", "INT", 1.5, target],
+    ["BIGINT", "INT", "1", target],
+    ["BIGINT", "INT", true, target],
+    ["INT", "BOOLEAN", 1, target],
+    ["INT", "INT UNSIGNED", -1, target],
+    ["DECIMAL(5, 2)", "DECIMAL(5, 3)", 100, target],
+    ["BIGINT", "FLOAT", 16777217, target],
+    ["INT", "DECIMAL(20, 0)", 3000000000, source],
+    ["DECIMAL(5, 2)", "INT", 1000, source],
+    ["INT UNSIGNED", "INT", -1, source],
+    ["FLOAT", "INT", 16777217, source],
+    ["DECIMAL(20, 0)", "BIGINT UNSIGNED", 1e19, source],
+    ["BIGINT NOT NULL", "INT", null, nullable],
+    ["BIGINT", "INT NOT NULL", null, nullable],
+    ["BIGINT", "INT, CHECK (c > 0)", 0, check],
+    ["BIGINT", "INT, CHECK (c NOT IN (0, 1))", 1, check],
+    ["BIGINT", "INT, CHECK (c NOT BETWEEN 0 AND 9)", 9, check],
+    ["BIGINT", "INT, CHECK (c IS NOT NULL)", null, check],
+    ["BIGINT", "INT GENERATED ALWAYS AS (1) STORED", 1, /generated column/],
+  ] as const) {
+    assert.match(reasonOf(from, to, value) ?? "", reason, `${from} → ${to}: ${value}`);
+  }
+});
+
+const fallbackBefore = `CREATE TABLE p (id BIGINT PRIMARY KEY);
+CREATE TABLE a (n BIGINT, d DOUBLE, at TIMESTAMP NULL ON UPDATE CURRENT_TIMESTAMP, FOREIGN KEY (n) REFERENCES p (id))`;
+const fallbackAfter = `CREATE TABLE p (id INT PRIMARY KEY);
+CREATE TABLE b (m INT, d FLOAT, at TIMESTAMP NULL ON UPDATE CURRENT_TIMESTAMP, FOREIGN KEY (m) REFERENCES p (id))`;
+const fallbackResolutions: Resolutions = {
+  a: { action: "rename", target: "b" },
+  "a.d:failure": { fallback: { literal: 0.5 } },
+  "a.d:loss": { action: "guard" },
+  "a.n": { action: "rename", target: "m" },
+  "a.n:failure": { fallback: { literal: -7 } },
+  "p.id:failure": { action: "accept_failure" },
+};
+const inRange = "d >= -3.4028234663852886e38 AND d <= 3.4028234663852886e38";
+
+test("mysql: each fallback is an UPDATE and its guard after the foreign keys are dropped", () => {
+  const script = migrationScript(
+    modelOf(fallbackBefore),
+    modelOf(fallbackAfter),
+    fallbackResolutions,
+  );
+  const statements = scriptStatements(script);
+  assert.deepEqual(statements.slice(0, 7), [
+    "ALTER TABLE p ADD CONSTRAINT __uncutsql_guard_1 CHECK (id >= -2147483648 AND id <= 2147483647)",
+    `ALTER TABLE a ADD CONSTRAINT __uncutsql_guard_2 CHECK ((CASE WHEN ${inRange} THEN CAST(CAST(d AS FLOAT) AS DOUBLE) = d ELSE TRUE END) IS NOT FALSE)`,
+    "ALTER TABLE a DROP FOREIGN KEY a_ibfk_1",
+    "UPDATE a SET n = -7, `at` = `at` WHERE NOT (n >= -2147483648 AND n <= 2147483647)",
+    "ALTER TABLE a ADD CONSTRAINT __uncutsql_guard_3 CHECK (n >= -2147483648 AND n <= 2147483647)",
+    `UPDATE a SET d = 0.5, \`at\` = \`at\` WHERE NOT (${inRange})`,
+    `ALTER TABLE a ADD CONSTRAINT __uncutsql_guard_4 CHECK (${inRange})`,
+  ]);
+  assert.match(
+    statements.join("\n"),
+    /ALTER TABLE b DROP CHECK __uncutsql_guard_2, DROP CHECK __uncutsql_guard_3, DROP CHECK __uncutsql_guard_4, /,
+  );
+  for (const line of statements) {
+    const parsed = Effect.runSync(document(schema, trivia).decode(`${line};`));
+    assert.equal(Effect.runSync(grammar.statement.encode(parsed[0]!)), line);
+  }
+});
+
+const before1 = "CREATE TABLE t (a BIGINT, u INT)";
+const after1 = "CREATE TABLE t (a INT, u INT)";
+
+/** The classes of the data flows of `script` after the `before` schema, and core's refusals. */
+const reviewed = (
+  beforeSql: string,
+  afterSql: string,
+  resolutions: Resolutions,
+  script: string,
+) => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  // A retype asks no question of another subject.
+  const decisions = Effect.runSync(answeredDecisions(before, after, resolutions))
+    .decisions as readonly MigrationDecision[];
+  const flows = flowsOf(`${beforeSql};\n${script}`).slice(beforeSql.split(";").length);
+  const input = { flows, typeChange: dialect.typeChange };
+  return {
+    authored: classifyFlows({ ...input, after, before, decisions }).filter(
+      (item) => item.class === "authored",
+    ).length,
+    refusals: checkDataFlows({
+      ...input,
+      after,
+      answers: decisions,
+      fitGuard: dialect.fitGuard,
+      schema: before,
+    }).refusals,
+  };
+};
+
+test("mysql: the generated fallback script holds nothing authored", () => {
+  for (const [beforeSql, afterSql, resolutions] of [
+    [before1, after1, { "t.a:failure": { fallback: { literal: 0 } } }],
+    [before1, after1, { "t.a:failure": { fallback: { literal: null } } }],
+    [fallbackBefore, fallbackAfter, fallbackResolutions],
+  ] as const) {
+    const script = migrationScript(modelOf(beforeSql), modelOf(afterSql), resolutions);
+    assert.deepEqual(reviewed(beforeSql, afterSql, resolutions, script), {
+      authored: 0,
+      refusals: [],
+    });
+  }
+});
+
+test("mysql: an edited fallback UPDATE is authored", () => {
+  const resolutions: Resolutions = { "t.a:failure": { fallback: { literal: 0 } } };
+  const script = migrationScript(modelOf(before1), modelOf(after1), resolutions);
+  const [update, guard] = scriptStatements(script);
+  for (const [from, to] of [
+    ["SET a = 0", "SET a = 1"],
+    ["SET a = 0", "SET a = 0, u = 1"],
+    [" WHERE NOT (a >= -2147483648 AND a <= 2147483647)", ""],
+    ["WHERE NOT (a >= -2147483648 AND a <= 2147483647)", "WHERE u = 1"],
+    // The guard no longer follows the UPDATE.
+    [`${update};\n${guard};`, `${guard};\n${update};`],
+  ] as const) {
+    const edited = script.replace(from, to);
+    assert.notEqual(edited, script, from);
+    assert.equal(reviewed(before1, after1, resolutions, edited).authored, 1, `${from} → ${to}`);
+  }
 });
 
 const before = "CREATE TABLE a (n BIGINT, d DOUBLE, drop_me INT)";
