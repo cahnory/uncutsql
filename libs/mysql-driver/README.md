@@ -47,7 +47,8 @@ npx uncutsql down "mysql://app@db.example.com/app?ssl=true"
 ## What to expect
 
 - **Start from an empty database.** The first migration runs on a database with no tables or
-  views. `adopt`, `extract` and `compact` are not available for MySQL yet.
+  views; for an existing database, [extract its schema](#extract-an-existing-database). `adopt`
+  and `compact` are not available for MySQL yet.
 - **One run at a time.** A run holds a named lock on the database. `apply` and `down` wait
   until it is released, without a time limit, then continue: a second `apply` finds the first
   one's migrations applied. A waiting run says once, on stderr: "Waiting for the migration lock of
@@ -67,6 +68,35 @@ npx uncutsql down "mysql://app@db.example.com/app?ssl=true"
 
 Applied migrations are recorded in `__uncutsql_migrations`, and a migration in progress in
 `__uncutsql_progress`. Leave both in place.
+
+## Extract an existing database
+
+```sh
+UNCUTSQL_MYSQL_PASSWORD=… npx uncutsql extract "mysql://app@db.example.com/app?ssl=true" schema/
+```
+
+`extract` writes one file per table and view, from one read-only snapshot. By default it reads
+the database of the URL alone; [`managedSchemas`](../cli/README.md#managed-schemas) adds others,
+which must exist. The other databases are named in a note.
+
+Connect with an account that can see every object of those databases: `INFORMATION_SCHEMA` hides
+what an account may not read, and `extract` cannot report what it does not see.
+
+What it cannot write is reported, and nothing is written unless you pass `--allow-omissions`:
+
+- tables with another engine than InnoDB, partitioned tables, unsupported column types and
+  invisible columns, `NOT ENFORCED` checks, triggers, procedures, functions and events;
+- `FULLTEXT`, `SPATIAL` and invisible indexes (the table is kept unless a foreign key needs the
+  index);
+- expressions and view queries it cannot read, such as those holding a string literal in a check
+  or a view with a join;
+- comments and table options (the table is kept without them);
+- foreign keys between tables that reference each other, with their tables;
+- tables and views of other databases that yours read;
+- everything that depends on an omitted object.
+
+`DEFINER`, `AUTO_INCREMENT` counters, data and the history tables are ignored. A foreign key from a
+listed database to a table of the URL's database makes `extract` fail.
 
 ## When a migration fails
 

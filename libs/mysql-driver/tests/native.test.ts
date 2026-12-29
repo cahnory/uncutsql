@@ -590,12 +590,13 @@ test("apply refuses reserved desired names and invalid files before connecting",
   assert.equal(invalid.message, "Invalid migration IDs, SQL or checksums");
 });
 
-test("the executor has apply, checkpoint, rollback and the dialect only", () => {
+test("the executor has apply, checkpoint, extract, rollback and the dialect only", () => {
   assert.deepEqual(Object.keys(executor).toSorted(), [
     "apply",
     "checkpoint",
     "dialect",
     "experimental",
+    "extract",
     "name",
     "rollback",
   ]);

@@ -13,8 +13,8 @@ The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect:
 `applyMigrations`, `rollbackMigration`, `MysqlExecutionError`, `parseTarget`, `redactTarget`,
 `redactMessage`, the session and version checks, `checkNameCase`, `splitScript`, `checkScript`,
 `inspectDatabase`, `parseColumnType`, `historyTables`, `catalogFingerprint`,
-`fingerprintDifferences`, `mysqlExecutor` and `mysqlProfile`. `adopt`, `compact` and `extract` are
-not exported.
+`fingerprintDifferences`, `mysqlExecutor` and `mysqlProfile`. The executor also has `extract`
+([Extract](#extract)); `adopt` and `compact` are not exported.
 
 ## Driver profile
 
@@ -33,6 +33,7 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
 | `systemDatabases`    | `readonly string[]`, lower case                                     | `information_schema`, `mysql`, `performance_schema`, `sys`            |
 | `introspection`      | `MysqlIntrospection`: `{ queries, parseColumnType, columnDefault }` | MySQL 8.4's statements, `parseColumnType`, the reader described below |
 | `fingerprint`        | `FingerprintQueries`                                                | MySQL 8.4's four statements                                           |
+| `extract`            | `ExtractCatalogQueries`, optional                                   | MySQL 8.4's statements (MariaDB: absent, so no `extract`)             |
 | `trivia`             | `MysqlTrivia` (from `@uncutsql/mysql/tokens`)                       | `mysqlTrivia`: `/*!` and `/*+` rejected                               |
 | `guard`              | `MysqlGuardRules`: `{ drop, violationErrno }`                       | `dropCheck` and 3819 (`ER_CHECK_CONSTRAINT_VIOLATED`)                 |
 | `dataStatements`     | `boolean`                                                           | `true` (MariaDB: `false`)                                             |
@@ -255,6 +256,35 @@ differ.
 
 Both expect a session set up by the driver (string literals use backslash escapes).
 
+## Extract
+
+`executor.extract(target, { managedSchemas })` (`src/extract.ts`,
+[ADR 0065](../../docs/adr/0065-mysql-foundations.md) Decision 11) reads the connection database
+and the listed databases in one `REPEATABLE READ`, `READ ONLY` consistent snapshot, without the
+migration lock. History tables are never extracted.
+
+- **Inspection.** `inspectForExtract` runs the statements and checks of `inspectDatabase`, but
+  records each refusal, drops its unit and continues. Units are databases, tables, views,
+  triggers, functions, procedures and events. A refused column, constraint or engine drops its
+  table; a refused index goes alone unless a foreign key needs it.
+- **Definitions** come from the profile's fingerprint statements; `restoreDefinitions` reads them.
+- **Omissions** (`src/omissions.ts`). Besides the refusals: table, column and index comments and
+  table options (their table is kept); a view that reads a relation the server no longer has;
+  the tables, views and functions of unmanaged databases that are read; the foreign keys of a
+  loop of tables, whose tables are dropped; and every unit that depends on an omitted one
+  (`dependentUnits` of `@uncutsql/core`, over foreign keys, `VIEW_TABLE_USAGE` and
+  `VIEW_ROUTINE_USAGE`). `DEFINER` and `AUTO_INCREMENT` counters are ignored.
+- **Self-check.** The joined parts are parsed and replayed, and their canonical form under the
+  live defaults must equal the inspected model without the omitted objects. The data dictionary
+  is not versioned, so a concurrent DDL can fail it.
+
+Limits:
+
+- A foreign key from a listed database to a table of the connection database cannot be written:
+  an unqualified target reads back as the referencing table's database. Extract then fails with
+  "Cannot write the extracted schema: …" (or names the table in the self-check) and writes nothing.
+- External tables are omissions, not yet `DECLARE EXTERNAL TABLE`.
+
 ## Targets
 
 ```text
@@ -307,7 +337,8 @@ sandbox.
 
 `pnpm --filter @uncutsql/mysql-driver check`. `tests/native.test.ts` runs against the dialect's
 native harness (`@uncutsql/mysql/native-testing`): `UNCUTSQL_MYSQL=off` skips it, and
-`UNCUTSQL_MYSQL_URL` selects an external server.
+`UNCUTSQL_MYSQL_URL` selects an external server. `tests/extract.native.test.ts` holds the native
+checks of `extract`.
 
 `tests/externals-*.native.test.ts` name every database they create with a random per-run prefix
 and drop only the databases carrying it (`tests/run-databases.ts`), so an external server may be

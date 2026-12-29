@@ -1,8 +1,9 @@
 // The MySQL 8.4 LTS driver (ADR 0010): the migration executor. `apply` and `rollback` follow the
 // PostgreSQL driver's loop with Decision 7's differences: a session-level GET_LOCK held for the
 // whole run, and each file run step by step with a progress row: a statement, or a transaction
-// group of data statements (ADR 0065 Decision 4). `adopt`, `compact` and
-// `extract` are not exported. This entry point exposes no mysql2 type.
+// group of data statements (ADR 0065 Decision 4). `extract` reads one snapshot without the lock
+// (Decision 11). `adopt` and `compact` are not exported. This entry point exposes no mysql2
+// type.
 
 import { Effect } from "effect";
 
@@ -19,6 +20,7 @@ import type {
 } from "@uncutsql/core";
 
 import { catalogFingerprint, fingerprintDifferences } from "./catalog.ts";
+import type { ExtractCatalogQueries } from "./catalog.ts";
 import {
   checkNameCase,
   foldConnectionName,
@@ -33,6 +35,7 @@ import type { MysqlConnection, MysqlSession, MysqlTarget } from "./connection.ts
 import { describeCause, MysqlExecutionError } from "./error.ts";
 import { checkPendingExternals, checkRepeatExternals, downExternals } from "./externals.ts";
 import type { ExternalCheckOptions } from "./externals.ts";
+import { extractSchema } from "./extract.ts";
 import {
   acquireLock,
   createTables,
@@ -81,7 +84,12 @@ export type {
   MysqlIntrospection,
 } from "./inspect.ts";
 export { catalogFingerprint, fingerprintDifferences } from "./catalog.ts";
-export type { CatalogFingerprint, FingerprintQueries, FingerprintQuery } from "./catalog.ts";
+export type {
+  CatalogFingerprint,
+  ExtractCatalogQueries,
+  FingerprintQueries,
+  FingerprintQuery,
+} from "./catalog.ts";
 export { mysqlProfile } from "./profile.ts";
 export type {
   MysqlDriverDialect,
@@ -266,6 +274,35 @@ const checkpointOf =
         sha256: history.sha256,
       })),
     ).pipe(
+      Effect.mapError(
+        (error) => new MysqlExecutionError({ message: redact(driver, error.message, target) }),
+      ),
+    );
+
+const extractOf =
+  (
+    driver: Driver,
+    queries: ExtractCatalogQueries,
+  ): NonNullable<MigrationExecutor<MysqlExecutionError>["extract"]> =>
+  (target, options) =>
+    withConnection(driver, target, (session) => {
+      const run = (sql: string, label: string) =>
+        Effect.tryPromise({
+          catch: (cause) =>
+            new MysqlExecutionError({ message: `${label}: ${describeCause(cause)}` }),
+          try: () => session.query(sql),
+        });
+      // MySQL ignores `WITH CONSISTENT SNAPSHOT` below REPEATABLE READ.
+      return Effect.andThen(
+        run("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", "Set the isolation level"),
+        Effect.acquireUseRelease(
+          run("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY", "Start the snapshot"),
+          () => extractSchema(session, driver.profile, queries, options),
+          // Nothing is written, so ending the transaction by rollback loses nothing.
+          () => Effect.ignore(run("ROLLBACK", "End the snapshot")),
+        ),
+      );
+    }).pipe(
       Effect.mapError(
         (error) => new MysqlExecutionError({ message: redact(driver, error.message, target) }),
       ),
@@ -733,6 +770,7 @@ export const mysqlExecutor = (
       runMigrations(driver, "up", target, migrations, desired, verifySchema, checkpoint, options),
     checkpoint: checkpointOf(driver),
     dialect: profile.dialect.name,
+    ...(profile.extract === undefined ? {} : { extract: extractOf(driver, profile.extract) }),
     rollback: (target, migrations, desired, verifySchema, checkpoint, options) =>
       runMigrations(driver, "down", target, migrations, desired, verifySchema, checkpoint, options),
   };

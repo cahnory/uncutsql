@@ -86,12 +86,13 @@ test("the entry point exports the executor, the error, the checks and the script
     "sessionStatements",
     "splitScript",
   ]);
-  // No adopt, compact or extract (ADR 0010, "Execution loop and executor operations").
+  // No adopt or compact (ADR 0010, "Execution loop and executor operations").
   assert.deepEqual(Object.keys(driver.executor).toSorted(), [
     "apply",
     "checkpoint",
     "dialect",
     "experimental",
+    "extract",
     "name",
     "rollback",
   ]);

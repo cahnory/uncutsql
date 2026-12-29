@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { formatExtractOmissions, sortExtractOmissions } from "@uncutsql/core";
+import { dependentUnits, formatExtractOmissions, sortExtractOmissions } from "@uncutsql/core";
 
 import type { Refusal } from "../src/inspect.ts";
-import { dependentUnits, omissionOfRefusal } from "../src/omissions.ts";
+import { omissionOfRefusal } from "../src/omissions.ts";
 
 const refusal = (name: string, unit?: string, more: Partial<Refusal> = {}): Refusal => ({
   category: "unsupported",

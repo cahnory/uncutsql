@@ -64,6 +64,55 @@ export const mysqlFingerprintQueries: FingerprintQueries = (databases) => {
   };
 };
 
+/** The statements `extract` reads besides the fingerprint's, which give the definitions. */
+export interface ExtractCatalogQueries {
+  /**
+   * What the model does not hold of the base tables of `databases`, a list of string literals:
+   * `kind` (`table comment`, `table options`, `column comment` or `index comment`), `db`,
+   * `tbl`, the column's or index's `name` and the `value`.
+   */
+  readonly attributes: (databases: string) => string;
+  /** The `name` of every database of the server. */
+  readonly databases: () => string;
+  /**
+   * What the views of `databases` read: `db`, `view`, `refDb`, `refName` and `kind`
+   * (`function`, `table` or `view`, or NULL for a relation the server no longer has).
+   */
+  readonly viewReadings: (databases: string) => string;
+}
+
+/** MySQL 8.4's extract statements. */
+export const mysqlExtractCatalogQueries: ExtractCatalogQueries = Object.freeze({
+  attributes: (databases: string) => {
+    const inList = `TABLE_SCHEMA IN (${databases})`;
+    return `SELECT 'table comment' AS kind, TABLE_SCHEMA AS db, TABLE_NAME AS tbl, NULL AS name,
+        TABLE_COMMENT AS value
+      FROM INFORMATION_SCHEMA.TABLES
+      WHERE ${inList} AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COMMENT <> ''
+    UNION ALL SELECT 'table options', TABLE_SCHEMA, TABLE_NAME, NULL, CREATE_OPTIONS
+      FROM INFORMATION_SCHEMA.TABLES
+      WHERE ${inList} AND TABLE_TYPE = 'BASE TABLE' AND CREATE_OPTIONS NOT IN ('', 'partitioned')
+    UNION ALL SELECT 'column comment', TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_COMMENT
+      FROM INFORMATION_SCHEMA.COLUMNS WHERE ${inList} AND COLUMN_COMMENT <> ''
+    UNION ALL SELECT DISTINCT 'index comment', TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, INDEX_COMMENT
+      FROM INFORMATION_SCHEMA.STATISTICS WHERE ${inList} AND INDEX_COMMENT <> ''`;
+  },
+  databases: () =>
+    "SELECT SCHEMA_NAME AS name FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY SCHEMA_NAME",
+  viewReadings: (databases: string) =>
+    `SELECT u.VIEW_SCHEMA AS db, u.VIEW_NAME AS view,
+        COALESCE(t.TABLE_SCHEMA, u.TABLE_SCHEMA) AS refDb,
+        COALESCE(t.TABLE_NAME, u.TABLE_NAME) AS refName,
+        CASE WHEN t.TABLE_NAME IS NULL THEN NULL WHEN t.TABLE_TYPE = 'BASE TABLE' THEN 'table'
+          ELSE 'view' END AS kind
+      FROM INFORMATION_SCHEMA.VIEW_TABLE_USAGE u
+      LEFT JOIN INFORMATION_SCHEMA.TABLES t
+        ON t.TABLE_SCHEMA = u.TABLE_SCHEMA AND t.TABLE_NAME = u.TABLE_NAME
+      WHERE u.VIEW_SCHEMA IN (${databases})
+    UNION ALL SELECT TABLE_SCHEMA, TABLE_NAME, SPECIFIC_SCHEMA, SPECIFIC_NAME, 'function'
+      FROM INFORMATION_SCHEMA.VIEW_ROUTINE_USAGE WHERE TABLE_SCHEMA IN (${databases})`,
+});
+
 /**
  * Reads the fingerprint of the connection's database and `databases`, as `inspectDatabase` does,
  * without the history tables and without view `DEFINER` and `SECURITY_TYPE` (the canonical model

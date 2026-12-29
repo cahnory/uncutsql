@@ -466,14 +466,14 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 ### MYF-11 — `extract`
 
-- [ ] Driver `extract` over the managed databases, with `unsupported` and `dependent` omissions (ADR 0065 Decision 11.1–11.2).
-- [ ] `restoreDefinitions` and `schemaParts` in `@uncutsql/mysql`; definitions from `INFORMATION_SCHEMA` or `SHOW CREATE`, relativized; an unreadable text is an omission (11.3).
-- [ ] One part per table in load order, one directory per database (11.4); self-check (11.5); consistent read-only snapshot (11.6).
+- [x] Driver `extract` over the managed databases, with `unsupported` and `dependent` omissions (ADR 0065 Decision 11.1–11.2).
+- [x] `restoreDefinitions` and `schemaParts` in `@uncutsql/mysql`; definitions from `INFORMATION_SCHEMA` or `SHOW CREATE`, relativized; an unreadable text is an omission (11.3).
+- [x] One part per table in load order, one directory per database (11.4); self-check (11.5); consistent read-only snapshot (11.6).
 - [ ] Invariant 7 on the syntax coverage setups and the demo schemas: extract, replay, compare.
 
 **Planning (2026-12-29):** ADR 0065 Decision 11 "Precisions" records the scope, units, spelling, omissions and external declarations of extract.
 
-**Status (2026-12-29):** the dialect side is done and exported ([record](../../libs/mysql/DEVELOPMENT.md#extract)); the driver's `extract` remains.
+**Status (2026-12-29):** the dialect side ([record](../../libs/mysql/DEVELOPMENT.md#extract)) and the driver's `extract` ([record](../../libs/mysql-driver/DEVELOPMENT.md#extract)) are done. External declarations (Precision i) remain.
 
 **Progress (2026-12-26): internal CHECK-only `restoreDefinitions` lands at `63d280d1`; every MYF-11 checkbox stays open.** The new internal `libs/mysql/src/extract.ts` (with `tests/extract.test.ts`) restores `Check` expressions into a model from raw catalog definition text (`INFORMATION_SCHEMA.CHECK_CLAUSE`): identity is exact (`tableKey`, no folding), unknown table/check records are ignored, and any missing, duplicate, wrong-kind, null-text or unparseable definition refuses the whole table while other tables continue and every refusal is collected; the input model is never mutated and restoring is idempotent. It is an internal relative-path module only — no package export, driver, CLI or capability claim. Reviewer turn 1 is APPROVE; parent proof: the explicit eight-file battery 255/255 and MySQL typecheck/scoped gates green. PD-05 expression-only merge hardening and generated-expression restoration were ratified for the next slice in PD-19 but not implemented at this slice; they have since landed in `345c3537` (note below). Layout was open at this slice; the internal L1 has since landed in `2565a77a` (note below), while public layout, defaults, indexes, views, driver, snapshot and executor remain open. The milestone table marks MYF-11 Active on these internal slices with every checkbox still unchecked.
 

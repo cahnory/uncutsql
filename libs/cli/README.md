@@ -945,8 +945,9 @@ Confirm that with `uncutsql adopt <database> N --confirm-data`. Statements that 
 schema change, such as the row copy of a SQLite table rebuild and its guards, do not count. With the
 MariaDB and DuckDB dialects, every `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` counts.
 
-The MySQL, MariaDB and DuckDB drivers do not support `extract`, `adopt` or `compact` yet, and the
-D1 driver does not support `compact`.
+The MariaDB and DuckDB drivers do not support `extract`, `adopt` or `compact` yet, the
+[MySQL driver](../mysql-driver/README.md#extract-an-existing-database) does not support `adopt` or
+`compact` yet, and the D1 driver does not support `compact`.
 
 ### PostgreSQL
 

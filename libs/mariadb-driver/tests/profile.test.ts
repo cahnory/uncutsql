@@ -8,7 +8,7 @@ import { migrationSource } from "@uncutsql/conformance";
 import type { DatabaseSchema } from "@uncutsql/core";
 import { dialect } from "@uncutsql/mariadb";
 import { executor } from "@uncutsql/mariadb-driver";
-import { mysqlProfile, sessionStatements } from "@uncutsql/mysql-driver";
+import { mysqlExecutor, mysqlProfile, sessionStatements } from "@uncutsql/mysql-driver";
 
 import {
   checkServerVersion,
@@ -124,6 +124,11 @@ test("the catalog statements read IGNORED, skip temporary tables and have no exp
   assert.deepEqual(Object.keys(fingerprint).toSorted(), ["check", "column", "view"]);
   assert.match(fingerprint.check!, /FROM INFORMATION_SCHEMA\.CHECK_CONSTRAINTS/);
   assert.doesNotMatch(fingerprint.check!, /LEVEL/);
+});
+
+test("extract is absent: the MariaDB executor has no extract", () => {
+  assert.equal(mariadbProfile.extract, undefined);
+  assert.equal("extract" in mysqlExecutor(mariadbProfile), false);
 });
 
 test("externalTables is deliberately absent: the executor refuses externals before connecting", async () => {

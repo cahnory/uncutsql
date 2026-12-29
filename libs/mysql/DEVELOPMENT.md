@@ -858,6 +858,8 @@ Decision 11.
   MySQL's table; a `NULL` expression default.
 - A refusal drops its database, view or table. A refused index goes alone unless
   `foreignKeyNeedsIndex`, which the driver also applies to the indexes it refuses.
+- A refusal about a table or view carries its `identity`, and the refused `member`, which the
+  driver uses to qualify its name.
 
 MySQL 8.4.13.1:
 

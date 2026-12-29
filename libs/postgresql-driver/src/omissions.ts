@@ -2,20 +2,13 @@
 // and the dependents of the units they drop.
 import { Effect } from "effect";
 
-import { sortExtractOmissions } from "@uncutsql/core";
-import type { DatabaseSchema, ExtractOmission } from "@uncutsql/core";
-import { compareCodePoints } from "@uncutsql/core/utils";
+import { dependentUnits, sortExtractOmissions } from "@uncutsql/core";
+import type { DatabaseSchema, ExtractOmission, UnitDependency } from "@uncutsql/core";
 
 import type { PostgresSession } from "./connection.ts";
 import type { PostgresExecutionError } from "./error.ts";
 import { catalogQuery, constraintIndexTable, unitAddress } from "./inspect.ts";
-import type { ExtractInspection, ModelUnit, Refusal } from "./inspect.ts";
-
-/** One `pg_depend` row of type `n` or `a`, between the units of its two ends. */
-export interface UnitDependency {
-  readonly dependent: string;
-  readonly referenced: string;
-}
+import type { ExtractInspection, Refusal } from "./inspect.ts";
 
 export const omissionOfRefusal = ({ category, kind, name, suffix }: Refusal): ExtractOmission => ({
   category,
@@ -23,53 +16,6 @@ export const omissionOfRefusal = ({ category, kind, name, suffix }: Refusal): Ex
   name,
   ...(suffix === undefined ? {} : { detail: suffix }),
 });
-
-/**
- * The units of `units` that depend on a unit dropped by `refusals`, transitively, each with a
- * `dependent` omission whose detail names one omitted object it depends on: a nearest one, the
- * first in omission order.
- */
-export const dependentUnits = (
-  refusals: readonly Refusal[],
-  units: ReadonlyMap<string, Pick<ModelUnit, "kind" | "name">>,
-  dependencies: readonly UnitDependency[],
-): ReadonlyMap<string, ExtractOmission> => {
-  const dependents = new Map<string, string[]>();
-  for (const { dependent, referenced } of dependencies) {
-    dependents.set(referenced, [...(dependents.get(referenced) ?? []), dependent]);
-  }
-  const label = ({ kind, name }: { readonly kind: string; readonly name: string }) =>
-    `${kind} ${name}`;
-  const inOrder = <A extends { readonly kind: string; readonly name: string }>(
-    items: readonly A[],
-  ) =>
-    items.toSorted(
-      (left, right) =>
-        compareCodePoints(left.name, right.name) || compareCodePoints(left.kind, right.kind),
-    );
-  const dropped = new Set(refusals.flatMap(({ unit }) => (unit === undefined ? [] : [unit])));
-  const found = new Map<string, ExtractOmission>();
-  let level = inOrder(
-    refusals.flatMap(({ kind, name, unit }) => (unit === undefined ? [] : [{ kind, name, unit }])),
-  );
-  while (level.length) {
-    const next: { kind: string; name: string; unit: string }[] = [];
-    for (const omitted of level) {
-      for (const address of dependents.get(omitted.unit) ?? []) {
-        const unit = units.get(address);
-        if (unit === undefined || dropped.has(address)) {
-          continue;
-        }
-        dropped.add(address);
-        const { kind, name } = unit;
-        found.set(address, { category: "dependent", detail: label(omitted), kind, name });
-        next.push({ kind, name, unit: address });
-      }
-    }
-    level = inOrder(next);
-  }
-  return found;
-};
 
 /** `model` without the objects of `omitted`. */
 const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseSchema => {
@@ -232,7 +178,7 @@ const dependencyQuery = (): string => `
     ) found
     ORDER BY 1, 2`;
 
-/** The dependencies between units, read from `pg_depend`. */
+/** The dependencies between units: `pg_depend` rows of type `n` or `a`, and inheritance. */
 export const readDependencies = (
   session: PostgresSession,
 ): Effect.Effect<readonly UnitDependency[], PostgresExecutionError> =>

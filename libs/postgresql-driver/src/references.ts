@@ -2,7 +2,7 @@
 // scope that the kept managed units reference, read from the catalog.
 import { Effect } from "effect";
 
-import { functionKey, sortExtractOmissions, tableKey } from "@uncutsql/core";
+import { dependentUnits, functionKey, sortExtractOmissions, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -15,6 +15,7 @@ import type {
   DatabaseTable,
   ExtractOmission,
   SchemaValue,
+  UnitDependency,
 } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 import { builtinRoles, extensionByName, fixedExtensionSchema } from "@uncutsql/postgresql";
@@ -36,8 +37,7 @@ import {
   unitAddress,
 } from "./inspect.ts";
 import type { Refusal } from "./inspect.ts";
-import { dependentUnits, omissionOfRefusal, readDependencies, unitAddresses } from "./omissions.ts";
-import type { UnitDependency } from "./omissions.ts";
+import { omissionOfRefusal, readDependencies, unitAddresses } from "./omissions.ts";
 
 export interface ExternalReferences {
   /** The declarations that the remaining units need, each list ordered by key. */

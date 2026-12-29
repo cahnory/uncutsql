@@ -82,11 +82,15 @@ export interface RestoreOptions {
 export interface DefinitionRefusal {
   readonly category: "unsupported";
   readonly detail: string;
+  /** The table or view that `name` belongs to; absent for a database. */
+  readonly identity?: TableIdentity;
   /**
    * `"character set"`, `"column type"`, `"check constraint"`, `"generated column expression"`,
    * `"column default"`, `"index expression"` or `"view definition"`.
    */
   readonly kind: string;
+  /** The constraint, column or index of `identity`; absent for the table or view itself. */
+  readonly member?: string;
   /**
    * The database, table or view (`relationLabel`), or the table's label + `"."` + the
    * constraint's, column's or index's name.
@@ -124,16 +128,27 @@ interface TextDocument<A> {
 /** The catalog writes `?` for a character outside the Basic Multilingual Plane. */
 const lost = "may stand for a character outside the Basic Multilingual Plane";
 
+/** A database by name, or a table or view with the member refused in it. */
+type Refused = string | { readonly identity: TableIdentity; readonly member?: string };
+
 const refusal = (
   kind: string,
-  name: string,
+  target: Refused,
   detail: string,
   definition?: DeparsedDefinition,
 ): DefinitionRefusal => ({
   category: "unsupported",
   detail,
   kind,
-  name,
+  ...(typeof target === "string"
+    ? { name: target }
+    : target.member === undefined
+      ? { identity: target.identity, name: relationLabel(target.identity) }
+      : {
+          identity: target.identity,
+          member: target.member,
+          name: `${relationLabel(target.identity)}.${target.member}`,
+        }),
   ...(definition?.unit === undefined ? {} : { unit: definition.unit }),
 });
 
@@ -318,27 +333,26 @@ const optionsProblem = (options: DatabaseTable["options"]): string | undefined =
 
 /** The charset pairs and `enum` or `set` members of a table that cannot be written. */
 const tableRefusals = (table: DatabaseTable): DefinitionRefusal[] => {
-  const label = relationLabel(table.identity);
   const refusals: DefinitionRefusal[] = [];
   const pair = optionsProblem(table.options);
   if (pair !== undefined) {
-    refusals.push(refusal("character set", label, pair));
+    refusals.push(refusal("character set", { identity: table.identity }, pair));
   }
   for (const column of table.columns) {
     if (!isRecord(column.dataType)) {
       continue;
     }
-    const name = `${label}.${column.name}`;
+    const target = { identity: table.identity, member: column.name };
     const { charset, collation, values } = column.dataType;
     const problem = charsetProblem(charset, collation);
     if (problem !== undefined) {
-      refusals.push(refusal("character set", name, problem));
+      refusals.push(refusal("character set", target, problem));
     }
     if (stringList(values).some((value) => value.includes("?"))) {
       refusals.push(
         refusal(
           "column type",
-          name,
+          target,
           `a member of the ${typeName(column)} holds "?", which ${lost}`,
         ),
       );
@@ -427,7 +441,7 @@ const restoreIndex = (
         return Result.fail(
           refusal(
             "index expression",
-            `${relationLabel(table.identity)}.${index.name}`,
+            { identity: table.identity, member: index.name },
             parsed.failure,
             definition,
           ),
@@ -491,7 +505,7 @@ const restoreTable = (
           return;
         }
         refusals.push(
-          refusal(kind, `${relationLabel(table.identity)}.${name}`, restored.failure, definition),
+          refusal(kind, { identity: table.identity, member: name }, restored.failure, definition),
         );
       });
 
@@ -579,7 +593,7 @@ const restoreView = (
   return Effect.map(readText(queryDocument, "query", definition), (parsed) =>
     Result.isFailure(parsed)
       ? Result.fail(
-          refusal("view definition", relationLabel(view.identity), parsed.failure, definition),
+          refusal("view definition", { identity: view.identity }, parsed.failure, definition),
         )
       : Result.succeed({
           ...view,

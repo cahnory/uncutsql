@@ -7,8 +7,8 @@ import { canonicalDatabaseSchema } from "@uncutsql/mysql";
 import { mysqlTrivia } from "@uncutsql/mysql/tokens";
 import type { MysqlTrivia } from "@uncutsql/mysql/tokens";
 
-import { mysqlFingerprintQueries } from "./catalog.ts";
-import type { FingerprintQueries } from "./catalog.ts";
+import { mysqlExtractCatalogQueries, mysqlFingerprintQueries } from "./catalog.ts";
+import type { ExtractCatalogQueries, FingerprintQueries } from "./catalog.ts";
 import { checkServerVersion, mysqlSessionSettings, mysqlTargetRules } from "./connection.ts";
 import type { MysqlConnectionIdentity, MysqlSessionSettings } from "./connection.ts";
 import type { MysqlExecutionError } from "./error.ts";
@@ -63,6 +63,11 @@ export interface MysqlDriverProfile {
    * the capability never leaks external support.
    */
   readonly externalTables?: ExternalCatalogQueries;
+  /**
+   * The statements `extract` reads besides the introspection and fingerprint ones. Internal:
+   * absent means the executor has no `extract`.
+   */
+  readonly extract?: ExtractCatalogQueries;
   /** The catalog fingerprint statements. */
   readonly fingerprint: FingerprintQueries;
   /** How the drop guards of ADR 0010 Decision 4 fail and are removed. */
@@ -87,6 +92,7 @@ export const mysqlProfile: MysqlDriverProfile = Object.freeze({
   dataStatements: true,
   dialect: Object.freeze({ canonicalDatabaseSchema, name: "mysql" }),
   externalTables: mysqlExternalCatalogQueries,
+  extract: mysqlExtractCatalogQueries,
   fingerprint: mysqlFingerprintQueries,
   // ER_CHECK_CONSTRAINT_VIOLATED.
   guard: Object.freeze({ drop: "dropCheck", violationErrno: 3819 }),

@@ -261,9 +261,11 @@ export type {
   MigrationRun,
   MigrationSource,
   ReplayOptions,
+  UnitDependency,
 } from "./executor.ts";
 export {
   continuesRun,
+  dependentUnits,
   formatExtractOmissions,
   migrationRun,
   nextMigration,
