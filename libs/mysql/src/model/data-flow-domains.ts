@@ -88,10 +88,12 @@ export const domainOfType = (type: DataType): SemanticValueDomain | undefined =>
   }
   const fractional =
     type.name === "datetime" || type.name === "timestamp" ? { fractionalDigits: type.fsp } : {};
+  // A DATETIME has the kind of a TIMESTAMP, which reads the session time_zone into it.
+  const own = type.name === "datetime" ? "datetime" : label;
   return {
     ...found,
     ...fractional,
-    ...(label === undefined ? {} : { class: label }),
+    ...(own === undefined ? {} : { class: own }),
   } as SemanticValueDomain;
 };
 
@@ -340,7 +342,9 @@ export const writtenTextChecks = (
 export const lossless = (from: DataType, to: DataType): boolean => {
   const written = writtenTextChecks(from, to);
   if (written !== undefined) {
-    return written.characters === undefined && !written.rounds;
+    // A CHAR or VARCHAR column writes the year 0000 as 0.
+    const zero = from.name === "year" && "length" in to;
+    return written.characters === undefined && !written.rounds && !zero;
   }
   const checks = textChecks(from, to);
   if (checks !== undefined) {
@@ -392,10 +396,23 @@ export const lossless = (from: DataType, to: DataType): boolean => {
   if (from.name === "date" && to.name === "datetime") {
     return true;
   }
-  if ((from.name === "datetime" || from.name === "timestamp") && to.name === "datetime") {
+  // A TIMESTAMP is read in the session time_zone into every other type.
+  if (from.name === "datetime" && to.name === "datetime") {
     return from.fsp <= to.fsp;
   }
   return false;
+};
+
+/**
+ * Whether an assigned SET value can list its members in another order: MySQL stores them in the
+ * order the column declares.
+ */
+const reorders = (from: DataType, to: DataType): boolean => {
+  if (from.name !== "set" || to.name !== "set") {
+    return false;
+  }
+  const places = from.values.map((value) => to.values.indexOf(value)).filter((at) => at >= 0);
+  return places.some((at, index) => at < (places[index - 1] ?? 0));
 };
 
 /** How MySQL converts a value of `from` to `to` when it assigns it. */
@@ -403,6 +420,9 @@ export const conversion = (
   from: DataType,
   to: DataType,
 ): { readonly failure: "error" | "garbage"; readonly mayError: boolean } => {
+  if (reorders(from, to)) {
+    return { failure: "garbage", mayError: false };
+  }
   if (lossless(from, to)) {
     return { failure: "error", mayError: false };
   }

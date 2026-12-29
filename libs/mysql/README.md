@@ -191,8 +191,11 @@ Migrations may hold the data statements above: write them in a draft, then `fina
 ([Drafts and data migrations](../cli/README.md#drafts-and-data-migrations)). Not supported yet:
 
 - the `migrate` answer: `generate` refuses it and writes nothing;
-- a write whose value its column may not hold or would store altered, such as `n = n + 1`:
-  `finalize` refuses it, as MySQL writes no fit guards;
+- a write that MySQL may store altered without an error: `finalize` refuses it and says what the
+  server does. Write the conversion (`CAST(n + 1 AS SIGNED)` rather than `n + 1`), and give a
+  date-time written into a `TIMESTAMP` its offset (`'2026-01-01 00:00:00+00:00'`). A value that is
+  not a literal cannot yet be written into a `TIMESTAMP`, and an omitted column with an expression
+  default is refused too;
 - a stale draft holding data statements, and a `rebase` that has to regenerate a migration
   holding them.
 

@@ -43,7 +43,13 @@ import {
   typeLabel,
   typeOf,
 } from "./data-flow-domains.ts";
-import { assignedValue, isGeneratedValue, loweredCondition, now } from "./data-flow-values.ts";
+import {
+  assignedValue,
+  declaredValue,
+  isGeneratedValue,
+  loweredCondition,
+  now,
+} from "./data-flow-values.ts";
 import type { ResolvedDataStatement } from "./data-resolution.ts";
 import { toDataType } from "./data-type.ts";
 import { guardCheck, isGuardName } from "./drop-guard.ts";
@@ -466,9 +472,7 @@ const defaultValue = (column: DatabaseColumn): ValueExpression => {
   }
   const found = find(column, "Default")?.properties;
   if (found && "literal" in found) {
-    const value = assignedValue(found["literal"] as unknown as Expression, column, {
-      reads: () => [],
-    })!;
+    const value = declaredValue(found["literal"] as unknown as Expression, column);
     // The server converts a default when it declares it, so it stores no literal as altered.
     return value._tag === "Literal" && value.altered ? opaque() : value;
   }

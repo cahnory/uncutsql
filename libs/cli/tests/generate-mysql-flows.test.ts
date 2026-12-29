@@ -92,3 +92,26 @@ CREATE VIEW app.v AS SELECT id, b FROM app.p;
   const verified = f.run("verify");
   assert.equal(verified.status, 0, verified.stderr);
 });
+
+test("mysql: finalize asks the MySQL fit guard about an authored write", (t) => {
+  const f = setup(t, "CREATE TABLE app.t (id INT PRIMARY KEY, a INT, b INT NOT NULL, n INT);\n");
+  assert.equal(f.run("generate", "--draft").status, 0);
+  const draft = join(f.directory, "draft.up.sql");
+  const drafted = readFileSync(draft, "utf8");
+  writeFileSync(draft, `${drafted}UPDATE app.t SET n = n + 1;\n`);
+  const refused = f.run("finalize");
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /a fraction is rounded to a whole number/);
+  assert.doesNotMatch(refused.stderr, /writes no fit guards/);
+  writeFileSync(draft, `${drafted}UPDATE app.t SET b = a;\n`);
+  // The write overwrites every row of `b`, which finalize asks to accept (ADR 0046).
+  assert.equal(f.run("finalize", "--write-decisions").status, 0);
+  const decisions = join(f.directory, "draft.decisions.json");
+  const accepted = readFileSync(decisions, "utf8").replaceAll(
+    '{"action":"pending"}',
+    '{"action":"accept"}',
+  );
+  writeFileSync(decisions, accepted);
+  const finalized = f.run("finalize");
+  assert.equal(finalized.status, 0, finalized.stderr);
+});

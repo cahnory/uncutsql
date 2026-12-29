@@ -48,6 +48,7 @@ import {
   readExternalCatalog,
 } from "./native/externals.ts";
 import { registerExtractProbes } from "./native/extract.ts";
+import { registerFitDifferential } from "./native/fit-differential.ts";
 import { registerFoundationProbes } from "./native/foundations.ts";
 import { registerInsertGate0Probes } from "./native/insert-gate0.ts";
 import {
@@ -1855,6 +1856,7 @@ registerTypeChangeProbes(server, defaultSqlMode);
 registerExtractProbes(server);
 registerDataFlowProbes(server, defaultSqlMode);
 registerDataFlowDifferential(server, defaultSqlMode);
+registerFitDifferential(server, defaultSqlMode);
 if (
   process.env["UNCUTSQL_MYF05_GATE0"] === "1" ||
   process.env["UNCUTSQL_MYF05_GATE0_CLEANUP"] === "1"

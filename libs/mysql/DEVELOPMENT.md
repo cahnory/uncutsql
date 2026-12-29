@@ -774,14 +774,19 @@ target, column, condition or version changes them (ADR 0048 Decision 9).
   its base was assigned still holds the value from before the statement (native probe, 8.4.13.1).
   Text, `ENUM` and `SET` compare only under `utf8mb4_0900_bin` or `binary`.
 - A conversion fails or keeps the value (`error`) when it is lossless or from an integer to a
-  number; every other one is `garbage`.
+  number; every other one is `garbage`, as is a `SET` assigned to one that declares the same
+  members in another order. A `TIMESTAMP` is lossless into no other type, and a `YEAR` is not into
+  `CHAR` or `VARCHAR`, which write 0000 as 0.
+- A date or date-time literal without an offset proves no fit into a `TIMESTAMP`, which reads it in
+  the session `time_zone`; one with an offset from -14:00 to +14:00 (not -00:00) does. A column
+  default was converted when declared, and fits. `DATETIME` domains are labelled `datetime`.
 - A domain has a `class` where a column does not keep every value of its kind (byte bound, narrow
   charset, `CHAR`, `TIMESTAMP`, `TIME`, `YEAR`, `SET`, binary types), so only a value proven to fit
   does.
 - `identity` (also `NULL` or 0 in `AUTO_INCREMENT`) and `now` in a temporal column have no target
   domain: the server generates them in the column's type.
 - Side writes: `CASCADE` and `SET NULL` actions, transitively; `TRUNCATE` has none.
-- There is no `fitGuard` yet, so the CLI refuses a write that may not fit.
+- A write that may not fit is answered by the [fit guard hook](#fit-guard-answers-adr-0049-decision-2).
 
 Type changes are described below.
 
@@ -789,6 +794,52 @@ Type changes are described below.
 `migrations`, `down.recreated` or a type change answered `migrate` fails with `SchemaDiffError`
 (`NotModelledYet`, `<table>[.<column>]: the "migrate" answer is not supported yet: answer the
 question another way`): there is no expand, fill and contract lowering.
+
+## Fit guard answers (ADR 0049 Decision 2)
+
+`src/fit-guard.ts` (ADR 0065 Decision 7). **No reason gets `Guard`**: the strict server keeps a
+value, refuses it, or alters it without a trace, so no fit guard or temporary table is written. A
+write is `NoGuardPossible` when any value it may hold is altered. The answers assume
+`explicit_defaults_for_timestamp = 1`, the server's default.
+
+| Value into column                                                | Answer   | Server (8.4.13.1)                               |
+| ---------------------------------------------------------------- | -------- | ----------------------------------------------- |
+| NULL into `NOT NULL`                                             | needed   | refuses                                         |
+| integer or `DECIMAL` out of range                                | needed   | refuses                                         |
+| text too long by other than spaces, or too long for `TEXT` types | needed   | refuses                                         |
+| a character the column's charset does not hold                   | needed   | refuses                                         |
+| integer or `DECIMAL` as text                                     | needed   | keeps or refuses                                |
+| number, date or time into `JSON`                                 | needed   | refuses                                         |
+| a fraction into an integer type or a smaller `DECIMAL` scale     | possible | rounds                                          |
+| integer or `DECIMAL` past exact range, or `DOUBLE`, into `FLOAT` | possible | rounds; also into `DOUBLE`                      |
+| `FLOAT`/`DOUBLE` into text or binary under 24 characters         | possible | writes fewer digits                             |
+| `FLOAT` into a `TEXT` or blob type                               | possible | writes 6 digits                                 |
+| text or bytes into a number                                      | possible | `' 012 '` is 12; an `ENUM` is its index         |
+| excess trailing spaces into `CHAR`/`VARCHAR`; any into `CHAR`    | possible | cuts them (`TEXT` types refuse)                 |
+| fewer fractional seconds                                         | possible | rounds                                          |
+| `DATETIME` into `DATE` or `TIME`, `DATE` into `TIME`             | possible | drops a part                                    |
+| text to a date, time or `YEAR`                                   | possible | rewrites other spellings                        |
+| 1 to 99, or a fraction, into `YEAR`                              | possible | 1970 to 2069                                    |
+| `YEAR` into `CHAR`, `VARCHAR`, `BINARY` or `VARBINARY`           | possible | writes 0000 as 0                                |
+| numbers and dates or times, either way; `TIME` into `YEAR`       | possible | reads the digits                                |
+| number, text or bytes into `ENUM` or `SET`                       | possible | matches under the collation, or index / bitmask |
+| text into `JSON`                                                 | possible | drops duplicate keys, reorders keys             |
+| a shorter value into `BINARY(n)`                                 | possible | pads with zero bytes                            |
+| `TIMESTAMP` to or from another type; text into `TIMESTAMP`       | possible | reads the session's `time_zone`                 |
+| `TIME` into `DATE`, `DATETIME` or `TIMESTAMP`                    | possible | adds the current date                           |
+| any value under the table option `mysql:statement IGNORE`        | possible | stores a clipped value                          |
+| a column the flow does not state                                 | possible | unknown                                         |
+
+- A value of which nothing is known gets every silent row that some type family reaches in the
+  column's type: the author writes `CAST(n + 1 AS SIGNED)`.
+- Writes differ from `MODIFY`: the answers rest on `INSERT` and `UPDATE` probes only.
+- `IGNORE` is refused by the parser; the queries roadmap sets the option.
+- A literal with an offset and more fraction digits than the column is refused as altered. When it
+  rounds up, the server also drops the offset.
+- Known false refusals: an omitted column with an expression default is an unknown value; a
+  non-literal value cannot be written into a `TIMESTAMP`.
+- `tests/native/fit-differential.ts` runs every ordered pair of type families under two
+  `time_zone`s; a `NoGuardPossible` pair no seed alters states why.
 
 ## Type changes
 

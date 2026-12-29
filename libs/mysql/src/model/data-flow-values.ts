@@ -24,7 +24,7 @@ import {
   typeLabel,
   typeOf,
 } from "./data-flow-domains.ts";
-import type { Constant } from "./data-flow-domains.ts";
+import type { Constant, Stored } from "./data-flow-domains.ts";
 import type { DataType } from "./data-type.ts";
 import { foldKey } from "./names.ts";
 
@@ -101,12 +101,50 @@ const converted = (
   };
 };
 
-/** A constant as a column of `type` stores it. */
-const literal = (constant: Constant, type: DataType): ValueExpression => {
+const offsetSpelling =
+  /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)([+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)$/;
+
+/**
+ * What a `TIMESTAMP` column stores for a date-time with its UTC offset, which names one instant;
+ * `undefined` for another constant. MySQL accepts offsets from -14:00 to +14:00, and no -00:00.
+ */
+const offsetStored = (type: DataType, constant: Constant): Stored | undefined => {
+  const match =
+    constant.kind === "string" || constant.kind === "typed"
+      ? offsetSpelling.exec(constant.text)
+      : null;
+  if (!match || match[2] === "-00:00") {
+    return undefined;
+  }
+  const [, local, offset] = match;
+  const found = storedConstant(type, {
+    ...(constant as Exclude<Constant, { kind: "null" }>),
+    text: local!,
+  });
+  const { altered } = found;
+  return altered
+    ? {
+        altered: {
+          stored: altered.stored.replace(/'$/, `${offset}'`),
+          written: altered.written.replace(local!, `${local}${offset}`),
+        },
+      }
+    : found;
+};
+
+/**
+ * A constant as a column of `type` stores it. A `TIMESTAMP` reads a date or date-time without an
+ * offset in the session time_zone, so no fit is proven, except for a `declared` default, which the
+ * server converted when the column was declared.
+ */
+const literal = (constant: Constant, type: DataType, declared = false): ValueExpression => {
   if (constant.kind === "null") {
     return { _tag: "Null" };
   }
-  const found = storedConstant(type, constant);
+  const zoned = type.name === "timestamp";
+  const offset = zoned ? offsetStored(type, constant) : undefined;
+  const stored = offset ?? storedConstant(type, constant);
+  const found = zoned && !offset && !declared && stored.domain ? {} : stored;
   const asNumber = Number(constant.text);
   const value: SchemaValue =
     constant.kind === "number" && String(asNumber) === constant.text ? asNumber : constant.text;
@@ -384,6 +422,10 @@ const typed = (value: Expression, context: ValueContext): Typed | undefined => {
   }
 };
 
+/** What a declared literal default stores in `column`. */
+export const declaredValue = (value: Expression, column: DatabaseColumn): ValueExpression =>
+  literal(constantOf(value)!, typeOf(column), true);
+
 /** What an assignment of `value` stores in `column`; `undefined` when not modeled. */
 export const assignedValue = (
   value: Expression,
@@ -466,7 +508,8 @@ const operand = (
   if (!constant) {
     return undefined;
   }
-  const found = literal(constant, typeOf(column));
+  // A comparison reads both sides in the same session.
+  const found = literal(constant, typeOf(column), true);
   return found._tag === "Literal" && !found.domain ? undefined : found;
 };
 

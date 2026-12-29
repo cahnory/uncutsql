@@ -6,6 +6,7 @@ import type { Statement } from "./codecs/schema.ts";
 import { normalizeSchema, toDatabaseSchema, toDataFlow } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { carryStatements, editStatements } from "./edit-statements.ts";
+import { fitGuard } from "./fit-guard.ts";
 import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
@@ -37,6 +38,7 @@ export const dialect: Dialect<
   encodeMigration,
   // A proof of concept: the CLI loads it only when the project accepts it (ADR 0040).
   experimental: true,
+  fitGuard,
   format: schemaDocument.encode,
   lowerMigration,
   managedSchemaRules: { noun: "Database", predefined: [] },
