@@ -41,6 +41,13 @@ const project = () => {
 const run = (cwd: string, args: string[], input = "") =>
   spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", input });
 
+/** `run` for a command that must succeed. */
+const succeed = (cwd: string, args: string[], input = "") => {
+  const result = run(cwd, args, input);
+  assert.equal(result.status, 0, result.stderr);
+  return result;
+};
+
 const table = (columns: string) =>
   `CREATE TABLE t (id INT PRIMARY KEY, name VARCHAR(100)${columns});`;
 
@@ -259,6 +266,24 @@ CREATE TABLE books (
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE VIEW prices AS SELECT books.id AS id, books.price AS price FROM books;`;
 
+/** Empties `database`, so that extracted files keep their paths, and builds it from `files` in the
+ * project `cwd`: `generate` then finds no change and `extract` writes the same files. */
+const rebuildFrom = async (
+  client: { query(sql: string): Promise<unknown> },
+  database: string,
+  cwd: string,
+  files: string,
+) => {
+  const target = await server.target(database);
+  await client.query(`DROP DATABASE \`${database}\``);
+  await client.query(`CREATE DATABASE \`${database}\``);
+  succeed(cwd, ["generate", files]);
+  succeed(cwd, ["apply", target]);
+  assert.match(succeed(cwd, ["generate", files]).stdout, /^No schema changes\.$/m);
+  succeed(cwd, ["extract", target, "extracted"]);
+  assert.deepEqual(filesOf(join(cwd, "extracted")), filesOf(files));
+};
+
 test("CLI extracts a MySQL database that generate and apply rebuild", { skip: server.skip }, () =>
   server.withDatabase(async (client) => {
     const [rows] = await client.query("SELECT DATABASE() AS db");
@@ -266,22 +291,17 @@ test("CLI extracts a MySQL database that generate and apply rebuild", { skip: se
     const target = await server.target(database);
     const source = project();
     const rebuilt = project();
-    const ok = (cwd: string, args: string[], input = "") => {
-      const result = run(cwd, args, input);
-      assert.equal(result.status, 0, result.stderr);
-      return result;
-    };
     try {
-      ok(source, ["generate", "-"], spelled);
-      ok(source, ["apply", target]);
-      ok(source, ["extract", target, "extracted"]);
+      succeed(source, ["generate", "-"], spelled);
+      succeed(source, ["apply", target]);
+      succeed(source, ["extract", target, "extracted"]);
       const extracted = filesOf(join(source, "extracted"));
       assert.deepEqual(Object.keys(extracted), [
         join("2-tables", database, "authors.uncut.sql"),
         join("2-tables", database, "books.uncut.sql"),
         join("3-views", database, "prices.uncut.sql"),
       ]);
-      assert.match(ok(source, ["generate", "extracted"]).stdout, /^No schema changes\.$/m);
+      assert.match(succeed(source, ["generate", "extracted"]).stdout, /^No schema changes\.$/m);
 
       await client.query("CREATE PROCEDURE untouched() SELECT 1");
       const omission = `unsupported procedure ${database}.untouched`;
@@ -289,22 +309,61 @@ test("CLI extracts a MySQL database that generate and apply rebuild", { skip: se
       assert.equal(refused.status, 1, refused.stdout);
       assert.ok(refused.stderr.includes(`Cannot extract 1 objects:\n${omission}`), refused.stderr);
       assert.ok(!existsSync(join(source, "refused")));
-      const partial = ok(source, ["extract", target, "partial", "--allow-omissions"]);
+      const partial = succeed(source, ["extract", target, "partial", "--allow-omissions"]);
       assert.ok(partial.stderr.includes(`Omitted 1 objects:\n${omission}`), partial.stderr);
       assert.deepEqual(filesOf(join(source, "partial")), extracted);
 
-      // The same database, emptied, so that the files have the same paths.
-      await client.query(`DROP DATABASE \`${database}\``);
-      await client.query(`CREATE DATABASE \`${database}\``);
-      ok(rebuilt, ["generate", join(source, "extracted")]);
-      ok(rebuilt, ["apply", target]);
-      ok(rebuilt, ["extract", target, "extracted"]);
-      assert.deepEqual(filesOf(join(rebuilt, "extracted")), extracted);
+      await rebuildFrom(client, database, rebuilt, join(source, "extracted"));
     } finally {
       rmSync(source, { recursive: true });
       rmSync(rebuilt, { recursive: true });
     }
   }),
+);
+
+test(
+  "CLI extracts the MySQL demo schema, whose migrations declare no charset",
+  { skip: server.skip },
+  () =>
+    server.withDatabase(async (client) => {
+      const [rows] = await client.query("SELECT DATABASE() AS db");
+      const database = String((rows as unknown as Record<string, unknown>[])[0]!["db"]);
+      const target = await server.target(database);
+      const source = project();
+      const rebuilt = project();
+      const schema = fileURLToPath(new URL("../examples/codegen-mysql/schema", import.meta.url));
+      try {
+        succeed(source, ["generate", schema]);
+        succeed(source, ["apply", target]);
+        const extraction = succeed(source, ["extract", target, "extracted"]);
+        assert.doesNotMatch(extraction.stderr, /Omitted/);
+        assert.deepEqual(Object.keys(filesOf(join(source, "extracted"))), [
+          join("2-tables", database, "accounts.uncut.sql"),
+          join("2-tables", database, "orders.uncut.sql"),
+          join("3-views", database, "order_totals.uncut.sql"),
+        ]);
+
+        // The extracted files write the charsets that these migrations leave out, and `generate`
+        // cannot write a migration for that difference on a string column.
+        const migrations = filesOf(join(source, "migrations"));
+        const differing = run(source, ["generate", "extracted"]);
+        assert.equal(differing.status, 1, differing.stdout);
+        assert.match(
+          differing.stderr,
+          /Generator bug: the migration it produced does not pass validation, nothing was written/,
+        );
+        assert.match(
+          differing.stderr,
+          /statement \d+ changes accounts\.public_id, which the schema change keeps/,
+        );
+        assert.deepEqual(filesOf(join(source, "migrations")), migrations);
+
+        await rebuildFrom(client, database, rebuilt, join(source, "extracted"));
+      } finally {
+        rmSync(source, { recursive: true });
+        rmSync(rebuilt, { recursive: true });
+      }
+    }),
 );
 
 test("the CLI package has no MySQL dependency", () => {

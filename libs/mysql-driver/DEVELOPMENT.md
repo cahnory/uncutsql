@@ -299,6 +299,10 @@ Limits:
   with a join, are omissions.
 - The server stores a view in its own spelling, so `generate` from extracted files, against
   migrations that wrote the view otherwise, recreates it.
+- Extract writes every charset and collation (ADR 0065 Decision 11 Precision d), so tables and
+  string columns whose migrations declare none differ from the extracted files. With string
+  columns, `generate` from the extracted files against those migrations fails with a generator
+  bug and writes nothing (`apps/demo/tests/mysql.test.ts`).
 - A refused column or constraint is reported under its own name; the line does not say that its
   table is left out.
 

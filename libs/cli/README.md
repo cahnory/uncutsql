@@ -1113,7 +1113,12 @@ directory destination gets one file per object, in a folder named after its data
 The database of the URL has no `0-databases` file, and its objects are written unqualified. A name
 that is not a portable file name, or that differs from another only by case, becomes `~` and a hash
 of the name. MySQL stores a view in its own spelling, so migrations that wrote it otherwise differ
-from the extracted file, and `generate` recreates the view. The
+from the extracted file, and `generate` recreates the view.
+
+The extracted files always name the character set and collation of tables and string columns.
+Migrations that declare none therefore differ from them. When string columns differ this way,
+`generate` on the extracted files stops with a `Generator bug` message and writes nothing. A
+project whose migrations are generated from the extracted files has no such difference. The
 [MySQL driver](../mysql-driver/README.md#extract-an-existing-database) lists what is extracted,
 ignored and reported.
 
