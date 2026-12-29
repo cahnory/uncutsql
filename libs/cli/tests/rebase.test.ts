@@ -170,7 +170,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
   });
 }
 
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${dialect}: a pending rebase decision stops rebase`, (t) => {
     const f = renamedColumn(t, dialect);
     f.branch();
@@ -201,7 +201,8 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.write("--write-decisions");
     assert.deepEqual(
       f.decisions().decisions.map((item: { code: string }) => item.code),
-      ["UndeclaredColumn"],
+      // MySQL reports a missing index key column as unknown.
+      [dialect === "mysql" ? "UnknownColumn" : "UndeclaredColumn"],
     );
   });
 
@@ -237,7 +238,9 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.refusesWith(() => f.interact("2\nmissing\n"), /retargeted statement still fails/);
     f.rebased(f.interact("1\n"), "skipped");
   });
+}
 
+for (const dialect of ["sqlite", "postgresql"] as const) {
   test(`${dialect}: rebase regenerates a statement on a renamed column`, (t) => {
     const f = renamedColumn(t, dialect);
     // The branch adds a table and writes into x, then adds another table.

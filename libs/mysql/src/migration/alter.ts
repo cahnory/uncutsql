@@ -21,6 +21,7 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
+import { mapColumnReferences } from "../model/column-references.ts";
 import { expressionColumns, indexSyntax, tableConstraintSyntax } from "../model/constraints.ts";
 import {
   charsetOption,
@@ -262,24 +263,11 @@ export interface LiveConstraint {
 export const constraintName = (item: Constraint): string => String(item.properties["name"]);
 
 /** An expression with its column references renamed through `columns` (folded key → name). */
-const renameColumns = (value: SchemaValue, columns: ReadonlyMap<string, string>): SchemaValue => {
-  if (Array.isArray(value)) {
-    return value.map((item) => renameColumns(item, columns));
-  }
-  if (!isRecord(value)) {
-    return value;
-  }
-  const entries = Object.entries(value).map(([key, item]) => [
-    key,
-    renameColumns(item as SchemaValue, columns),
-  ]);
-  const result = Object.fromEntries(entries) as Properties;
-  return result["_tag"] === "ColumnReference" &&
-    typeof result["column"] === "string" &&
-    columns.has(foldKey(result["column"]))
-    ? { ...result, column: columns.get(foldKey(result["column"]))! }
-    : result;
-};
+const renameColumns = (value: SchemaValue, columns: ReadonlyMap<string, string>): SchemaValue =>
+  mapColumnReferences(value, (reference) => {
+    const column = columns.get(foldKey(reference.column));
+    return column === undefined ? reference : { ...reference, column };
+  });
 
 /**
  * The physical constraints of `before` as the server holds them after the migration's renames

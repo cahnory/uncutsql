@@ -90,7 +90,7 @@ const expressionsOf = (statement: DataStatement): unknown => {
 };
 
 /** Whether a qualifier names the written table: its alias, or without one its written name. */
-const qualifies = (
+export const qualifies = (
   statement: DataStatement,
   { database, table }: { readonly database?: string; readonly table?: string },
 ): boolean => {

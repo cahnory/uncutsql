@@ -605,3 +605,79 @@ describe("editStatements retarget refusals", () => {
     });
   });
 });
+
+describe("editStatements retarget of a data statement's table", () => {
+  const base = "CREATE TABLE renamed (id INT, x INT);";
+
+  for (const [statement, expected] of [
+    ["INSERT INTO old (x) VALUES (1);", "INSERT INTO renamed (x) VALUES (1);"],
+    ["INSERT INTO old VALUES (1, 2);", "INSERT INTO renamed VALUES (1, 2);"],
+    [
+      "UPDATE old SET old.x = old.id WHERE old.id > 0;",
+      "UPDATE renamed SET renamed.x = renamed.id WHERE renamed.id > 0;",
+    ],
+    [
+      "UPDATE old AS o SET o.x = 1 WHERE o.id > 0;",
+      "UPDATE renamed AS o SET o.x = 1 WHERE o.id > 0;",
+    ],
+    ["DELETE FROM old WHERE old.x = 1;", "DELETE FROM renamed WHERE renamed.x = 1;"],
+    ["TRUNCATE TABLE old;", "TRUNCATE TABLE renamed;"],
+  ] as const) {
+    it(`renames the missing table in ${statement}`, () => {
+      assert.equal(retarget(base, statement, "renamed"), expected);
+    });
+  }
+
+  it("keeps the database of a qualified table and of its qualified columns", () => {
+    const base = "CREATE DATABASE db; CREATE TABLE db.renamed (id INT);";
+    assert.equal(
+      retarget(base, "DELETE FROM db.old WHERE db.old.id = 1;", "renamed"),
+      "DELETE FROM db.renamed WHERE db.renamed.id = 1;",
+    );
+  });
+
+  it("refuses a qualifier that names another relation", () => {
+    for (const statement of [
+      "UPDATE t SET b.a = 1;",
+      "UPDATE t SET a = 1 WHERE b.a = 1;",
+      "DELETE FROM t WHERE b.a = 1;",
+    ]) {
+      assert.partialDeepStrictEqual(
+        refused("CREATE TABLE t (a INT); CREATE TABLE b (a INT);", statement, "b"),
+        { reason: "UnsupportedRetarget" },
+        statement,
+      );
+    }
+  });
+});
+
+describe("editStatements retarget of a data statement's column", () => {
+  const base = "CREATE TABLE t (id INT, renamed INT);";
+
+  for (const [statement, expected] of [
+    ["INSERT INTO t (id, Old) VALUES (1, 2);", "INSERT INTO t (id, renamed) VALUES (1, 2);"],
+    [
+      "UPDATE t SET old = old + 1 WHERE t.old > 0;",
+      "UPDATE t SET renamed = renamed + 1 WHERE t.renamed > 0;",
+    ],
+    [
+      "UPDATE t AS a SET a.old = 1 WHERE a.old = 2;",
+      "UPDATE t AS a SET a.renamed = 1 WHERE a.renamed = 2;",
+    ],
+    ["DELETE FROM t WHERE old = 1;", "DELETE FROM t WHERE renamed = 1;"],
+  ] as const) {
+    it(`renames the missing column in ${statement}`, () => {
+      assert.equal(retarget(base, statement, "renamed"), expected);
+    });
+  }
+
+  it("refuses a column of another statement's table", () => {
+    const diagnostic = failureOf(base, "DELETE FROM t WHERE old = 1;");
+    assert.partialDeepStrictEqual(
+      refusal("DELETE FROM u WHERE old = 1;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+});

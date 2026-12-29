@@ -720,6 +720,15 @@ Every MySQL completion site is within ADR 0025 Decision 6 on the Apple M1 Pro, 2
 - Limits (`NotModelledYet`): `INSERT` into a table with a `CHECK`; a database-qualified column of an
   unqualified table.
 
+### Statement retarget
+
+`model/retarget.ts` (ADR 0037 Decision 3) renames, in a data statement:
+
+- a missing table: the target of `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE`, and without an alias
+  the column qualifiers that name it. A statement with a qualifier that names another relation is
+  refused, as that failure is reported like a missing target.
+- a missing column of the target: the `INSERT` column list, `SET` targets and expressions.
+
 ### Data flows
 
 `toDataFlow` is the replay of `toDatabaseSchema` with a listener (`model/data-flow.ts`).

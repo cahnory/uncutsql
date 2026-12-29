@@ -27,10 +27,10 @@ import {
   parse,
   preamble,
 } from "./mysql-externals-helpers.ts";
-import { body, project } from "./rebase-fixtures.ts";
+import { a, b, body, dataMigration, project, renamedColumn, verified } from "./rebase-fixtures.ts";
 
-// MYF-04: the static DDL end-to-end slice of the MySQL editStatements/carryStatements hooks. The
-// MySQL Statement union is DDL only in this slice, so no data statement is carried or regenerated.
+// MYF-04: the MySQL editStatements/carryStatements hooks end to end: skip and retarget of DDL and
+// data statements. `rebase.test.ts` runs the scenarios shared with PostgreSQL and SQLite.
 
 /** The fixed first comment line of a MySQL migration script. */
 const H =
@@ -164,12 +164,65 @@ test("mysql: rebase retargets a statement on a renamed table", (t) => {
   rebased(f, `${H}\nALTER TABLE z ADD COLUMN x INT AFTER id;\nCREATE TABLE b (id INT);\n`);
 });
 
+/** A retargeted write has other findings than the authored one (ADR 0050): keeps it. */
+const keepRetargeted = (f: ReturnType<typeof project>) => {
+  const merged = f.rebase("--merge-decisions");
+  assert.equal(merged.status, 0, merged.stderr);
+  const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+  assert.equal(document.decisions.at(-1).code, "Analysis");
+  document.decisions.at(-1).resolution = { action: "keep" };
+  writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+};
+
+test("mysql: rebase retargets an UPDATE with WHERE on a renamed column", (t) => {
+  const f = renamedColumn(t, "mysql");
+  dataMigration(f, [f.before, b], { up: "UPDATE a SET x = 2 WHERE x = 1;" });
+  f.writeSchema(f.renamed, b);
+  f.write("--write-decisions");
+  f.answer({ action: "retarget", target: "y" });
+  keepRetargeted(f);
+  const result = f.apply();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Edited 000002\.up\.sql as 000003\.up\.sql: retargeted statement/);
+  assert.match(f.read("migrations", "000003.up.sql"), /^UPDATE a SET y = 2 WHERE y = 1;$/m);
+  verified(f);
+  assert.equal(f.run("generate").stdout, "No schema changes.\n");
+});
+
+test("mysql: rebase retargets a DELETE on a renamed table", (t) => {
+  const f = project(t, "mysql");
+  f.generate("migrations", [a]);
+  f.fork();
+  f.writeSchema("CREATE TABLE z (id integer);");
+  const generate = ["generate", "schema.sql", "target"];
+  const review = f.run(...generate, "--write-decisions=review.json");
+  assert.equal(review.status, 0, review.stderr);
+  const asked = JSON.parse(f.read(".", "review.json"));
+  asked.decisions[0].resolution = { action: "rename", target: "z" };
+  writeFileSync(f.path("review.json"), JSON.stringify(asked));
+  const generated = f.run(...generate, "--decisions", "review.json");
+  assert.equal(generated.status, 0, generated.stderr);
+  dataMigration(f, [a, b], { up: "DELETE FROM a WHERE a.id = 1;" });
+  f.writeSchema("CREATE TABLE z (id integer);", b);
+  const written = f.rebase("--write-decisions");
+  assert.equal(written.status, 0, written.stderr);
+  const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+  document.decisions[0].resolution = { action: "retarget", target: "z" };
+  writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+  keepRetargeted(f);
+  const result = f.rebase("--decisions", "uncutsql.rebase.json");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(f.read("migrations", "000003.up.sql"), /^DELETE FROM z WHERE z\.id = 1;$/m);
+  verified(f);
+  assert.equal(f.run("generate").stdout, "No schema changes.\n");
+});
+
 // MYF-03: external-aware rebase coverage. Every graph below manages two databases (app, audit)
 // and declares auth.users external, referenced by the managed foreign keys of app.child and
 // app.message. Initial files and locks come from real CLI generate runs through the shared
 // helper; the rebase commands run on the production dialect, which reports supportsExternals and
 // replays the external references seeded from the schema declarations. DDL only: no data statement
-// is carried or regenerated here (MYF-04 authored-DML acceptance stays open).
+// is carried or regenerated here.
 
 const declarations =
   "DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, email VARCHAR(10) NOT NULL, PRIMARY KEY (id), UNIQUE (email));\n";

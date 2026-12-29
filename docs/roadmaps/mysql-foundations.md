@@ -47,7 +47,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 decided) |
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | ✅ Done                     |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ✅ Done                     |
-| MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | 🟨 Active                   |
+| MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | ✅ Done                     |
 | MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ✅ Done                     |
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ✅ Done                     |
 | MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                     |
@@ -79,8 +79,8 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F2,F3,F5,F6,F10 done
-    class F0,F4 active
+    class F1,F2,F3,F4,F5,F6,F10 done
+    class F0 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -349,7 +349,9 @@ Identity-matrix activation totals:
 - [x] Move `fillPoint` and `temporaryName` to core next to `statementCarrier`; PostgreSQL and SQLite import them (ADR 0065 Decision 2.3).
 - [x] `libs/mysql/src/model/retarget.ts` for the `Undeclared<Kind>` failures MySQL reports, following PostgreSQL's.
 - [x] `editStatements` and `carryStatements` through core's `statementEditor` and `statementCarrier`, with MySQL's trivia skipper and statement codec.
-- [ ] `rebase` with a skip and a retarget on MySQL migrations, end to end.
+- [x] `rebase` with a skip and a retarget on MySQL migrations, end to end.
+
+**Done (2026-12-29):** skip and retarget pass end to end on DDL and data statements ([retargeted forms](../../libs/mysql/DEVELOPMENT.md#statement-retarget)); `regenerate` and stale drafts with data stay in MYF-09.
 
 **Progress (2026-12-19): shared constants done.** Core exports `fillPoint` and `temporaryName` beside `statementCarrier`; PostgreSQL and SQLite only changed their imports, with byte-identical values and output. Reviewer verdict: APPROVE with no findings. Parent-run pure proof: core 427/427; the named PostgreSQL carry/edit/migration/enum/package files 191/191; the named SQLite carry/edit/migration/lowering/rename files 80/80; D1 44/44 and libSQL 254/254; typechecks and scoped lint/format green. No package-wide PostgreSQL suite and no native suite was run. CLI-local `fillPoint` copies are outside ADR 0065 Decision 2.3's PostgreSQL/SQLite extraction.
 

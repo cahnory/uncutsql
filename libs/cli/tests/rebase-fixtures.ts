@@ -202,7 +202,9 @@ export const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) =>
         [tip, "DROP TABLE moved;"],
       ]);
     } else {
-      append("INSERT INTO a (x) SELECT id FROM b;", before, b);
+      // MySQL reads no INSERT … SELECT yet.
+      const insert = dialect === "mysql" ? "VALUES (1)" : "SELECT id FROM b";
+      append(`INSERT INTO a (x) ${insert};`, before, b);
     }
   };
   const decisions = () => JSON.parse(f.read(".", "uncutsql.rebase.json"));

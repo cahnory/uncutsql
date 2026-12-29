@@ -15,8 +15,12 @@ import type { DiffDiagnostic, MissingObject, TableIdentity } from "@uncutsql/cor
 import type { AlterTable, AlterTableAction } from "../codecs/alter-table.ts";
 import type { TableName } from "../codecs/create-table/clauses.ts";
 import type { ForeignKeyElement } from "../codecs/create-table/types.ts";
+import type { DataStatement } from "../codecs/data-statements.ts";
+import type { ColumnReference } from "../codecs/expression/types.ts";
 import type { Statement } from "../codecs/schema.ts";
+import { mapColumnReferences } from "./column-references.ts";
 import { foreignKeyTargetDatabase } from "./constraints.ts";
+import { qualifies } from "./data-resolution.ts";
 import { relationIdentity } from "./identity.ts";
 import { foldKey } from "./names.ts";
 
@@ -261,6 +265,99 @@ const retargetConstraint = (
   }
 };
 
+const isDataStatement = (statement: Statement): statement is DataStatement =>
+  statement._tag === "Delete" ||
+  statement._tag === "Insert" ||
+  statement._tag === "Truncate" ||
+  statement._tag === "Update";
+
+/** `statement` with every column reference of its expressions replaced by `map`'s result. */
+const mapExpressions = (
+  statement: DataStatement,
+  map: (reference: ColumnReference) => ColumnReference,
+): DataStatement => {
+  switch (statement._tag) {
+    case "Delete":
+      return statement.where === undefined
+        ? statement
+        : { ...statement, where: mapColumnReferences(statement.where, map) };
+    case "Insert":
+      return { ...statement, values: mapColumnReferences(statement.values, map) };
+    case "Update":
+      return {
+        ...statement,
+        assignments: statement.assignments.map((item) => ({
+          ...item,
+          value: mapColumnReferences(item.value, map),
+        })),
+        ...(statement.where === undefined
+          ? {}
+          : { where: mapColumnReferences(statement.where, map) }),
+      };
+    case "Truncate":
+      return statement;
+  }
+};
+
+/**
+ * A data statement with its missing target table renamed, and the qualifiers that name it when it
+ * has no alias. A qualifier that names another relation is reported as `UndeclaredTable` on the
+ * target too, so a statement that has one is ambiguous (`undefined`).
+ */
+const retargetDataTable = (
+  statement: DataStatement,
+  missing: Missing,
+  to: string,
+): Statement | undefined => {
+  let foreign = false;
+  const requalified = <A extends { readonly database?: string; readonly table?: string }>(
+    written: A,
+  ): A => {
+    if (!qualifies(statement, written)) {
+      foreign = true;
+      return written;
+    }
+    const aliased = statement._tag === "Update" && statement.alias !== undefined;
+    return written.table === undefined || aliased ? written : { ...written, table: to };
+  };
+  const mapped = mapExpressions(statement, requalified);
+  const next =
+    mapped._tag === "Update"
+      ? { ...mapped, assignments: mapped.assignments.map(requalified) }
+      : mapped;
+  if (!denotes(missing, statement.table)) {
+    return statement;
+  }
+  return foreign ? undefined : { ...next, table: { ...next.table, name: to } };
+};
+
+/** A data statement with the missing column of its target renamed wherever it names it. */
+const retargetDataColumn = (
+  statement: DataStatement,
+  missing: Missing & { readonly column: string },
+  to: string,
+): Statement => {
+  if (!denotes(missing, statement.table)) {
+    return statement;
+  }
+  const renamed = <A extends { readonly column: string }>(written: A): A =>
+    foldKey(written.column) === missing.column ? { ...written, column: to } : written;
+  const next = mapExpressions(statement, renamed);
+  switch (next._tag) {
+    case "Insert":
+      return next.columns === undefined
+        ? next
+        : {
+            ...next,
+            columns: next.columns.map((column) => renamed({ column }).column),
+          };
+    case "Update":
+      return { ...next, assignments: next.assignments.map(renamed) };
+    default:
+      return next;
+  }
+};
+
 /**
  * `statement` with the names that denote the object `diagnostic` misses renamed to `to`;
  * `undefined` when the failure's kind cannot be retargeted. A statement that names the object in
@@ -292,12 +389,18 @@ export const retargetStatement = (
   switch (diagnostic.code) {
     case "UndeclaredTable":
     case "UndeclaredView":
-      return retargetRelation(statement, missing, to, referenced);
+      return isDataStatement(statement)
+        ? retargetDataTable(statement, missing, to)
+        : retargetRelation(statement, missing, to, referenced);
     case "UndeclaredColumn": {
       const column = diagnostic.missing?.column ?? diagnostic.column;
-      return column === undefined
-        ? undefined
-        : retargetColumn(statement, { ...missing, column: foldKey(column) }, to, referenced);
+      if (column === undefined) {
+        return undefined;
+      }
+      const absent = { ...missing, column: foldKey(column) };
+      return isDataStatement(statement)
+        ? retargetDataColumn(statement, absent, to)
+        : retargetColumn(statement, absent, to, referenced);
     }
     case "UndeclaredIndex":
       return retargetIndex(statement, missing, to);
