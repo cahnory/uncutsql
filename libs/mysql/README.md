@@ -157,7 +157,21 @@ ends up exactly as described.
 > failed statement on the next `apply`. See
 > [When a migration fails](../mysql-driver/README.md#when-a-migration-fails).
 
-Changing a column's type is not supported yet: `generate` refuses it and writes nothing.
+Changing a column's type asks what to do with values that cannot convert and values that would
+lose information, when the change can do either. The script checks them with `CHECK` constraints
+before any change, so a failing check applies nothing. Number types (integers, `BOOLEAN`,
+`DECIMAL`, `FLOAT`, `DOUBLE`) convert in every direction. `generate` refuses, and writes nothing:
+
+- a change that can fail or lose on an `AUTO_INCREMENT` column, or on a foreign-key column with
+  `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE CASCADE | SET NULL | SET DEFAULT`, where MySQL
+  accepts no `CHECK`;
+- conversions that depend on the session: `TIMESTAMP` to or from another type, `TIME` to `DATE`
+  or `DATETIME`;
+- other changes that may fail or lose, such as shortening a string or changing a number to text:
+  not supported yet. A fallback value is not supported yet either.
+
+For a refused change, add a column of the new type, fill it with an `UPDATE` in a draft, then drop
+the old one.
 
 Warnings at the top of the generated file flag data loss, rows that may fail a new constraint,
 and `AUTO_INCREMENT` effects. Removing or renaming a table or

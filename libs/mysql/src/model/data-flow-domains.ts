@@ -112,9 +112,19 @@ const characters = (type: DataType): number | undefined => {
 };
 
 /** Whether every value of `from` is stored unchanged, and without error, in `to`. */
-const lossless = (from: DataType, to: DataType): boolean => {
+export const lossless = (from: DataType, to: DataType): boolean => {
   const charset = narrowCharset(to);
   if (charset !== undefined && charset !== narrowCharset(from)) {
+    return false;
+  }
+  // A character of a wider charset can take more bytes than a bounded TEXT type holds.
+  const previous = narrowCharset(from);
+  if (
+    previous !== undefined &&
+    previous !== "ascii" &&
+    previous !== charset &&
+    to.name in textBytes
+  ) {
     return false;
   }
   if (isInteger(from) && isInteger(to)) {

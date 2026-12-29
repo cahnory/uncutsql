@@ -32,14 +32,23 @@ const setup = (t: TestContext, schema: string) => {
   return { ...f, change, run };
 };
 
-test("mysql: generate refuses a migration that changes a column type", (t) => {
+test("mysql: a type change asks its question, generates its guard and verifies", (t) => {
+  const f = setup(t, "CREATE TABLE app.t (id INT PRIMARY KEY, a BIGINT);\n");
+  const result = f.change("CREATE TABLE app.t (id INT PRIMARY KEY, a INT);\n", () => ({
+    action: "accept_failure",
+  }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(f.up(2), /ADD CONSTRAINT __uncutsql_guard_1 CHECK/);
+  assert.match(f.up(2), /DROP CHECK __uncutsql_guard_1, MODIFY COLUMN a INT/);
+  const verified = f.run("verify");
+  assert.equal(verified.status, 0, verified.stderr);
+});
+
+test("mysql: generate refuses a type change without predicates", (t) => {
   const f = setup(t, "CREATE TABLE app.t (id INT PRIMARY KEY, a INT);\n");
-  const result = f.generate(`${preamble}CREATE TABLE app.t (id INT PRIMARY KEY, a BIGINT);\n`);
+  const result = f.generate(`${preamble}CREATE TABLE app.t (id INT PRIMARY KEY, a VARCHAR(20));\n`);
   assert.notEqual(result.status, 0);
-  assert.match(
-    result.stderr,
-    /converts app\.t\.a \(no answer\), but no surviving column's content reads it/,
-  );
+  assert.match(result.stderr, /changing INT to VARCHAR\(20\).* is not supported yet/);
   assert.throws(() => f.up(2));
 });
 

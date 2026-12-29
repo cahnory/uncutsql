@@ -1,7 +1,7 @@
 CREATE TABLE t (
   id INT PRIMARY KEY,
   n BIGINT,
-  s VARCHAR(10),
+  s VARCHAR(20),
   r INT NOT NULL,
   d INT DEFAULT 5,
   e INT,

@@ -68,6 +68,8 @@ const mariadbLoweringProfile: LoweringProfile = Object.freeze({
   omittedAction: "RESTRICT",
   renameRule: mariadbRenameRule,
   scriptHeader: mariadbScriptHeader,
+  // MariaDB has no type-change question: a conversion is written unguarded, with a warning.
+  typeChanges: "warned",
 });
 
 const lowering: MysqlLowering = mysqlLowering(mariadbLoweringProfile);

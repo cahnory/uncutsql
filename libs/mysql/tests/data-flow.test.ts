@@ -152,30 +152,35 @@ test("mysql: an added NOT NULL column without default holds the implicit default
 test("mysql: MODIFY and CHANGE convert a column whose data type changes", () => {
   const base = "CREATE TABLE t (a INT, b VARCHAR(10), c BOOLEAN);";
   const read = (name: string) => ({ _tag: "Column", ...column(name) });
-  const converted = (name: string, value: unknown) => ({
+  const converted = (name: string, value: unknown, classification?: string) => ({
     _tag: "ColumnConverted",
+    ...(classification ? { classification } : {}),
     column: name,
     table: table("t"),
     value,
   });
   assert.deepEqual(steps(`${base} ALTER TABLE t CHANGE COLUMN a d BIGINT;`), [
     { _tag: "ColumnRenamed", from: "a", table: table("t"), to: "d" },
-    converted("d", {
-      _tag: "Convert",
-      failure: "garbage",
-      from: "INT",
-      kind: "implicit",
-      mayError: true,
-      to: "BIGINT",
-      value: read("d"),
-    }),
+    converted(
+      "d",
+      {
+        _tag: "Convert",
+        failure: "garbage",
+        from: "INT",
+        kind: "implicit",
+        mayError: true,
+        to: "BIGINT",
+        value: read("d"),
+      },
+      "lossless",
+    ),
   ]);
   assert.deepEqual(
     steps(`${base} ALTER TABLE t MODIFY COLUMN b VARCHAR(10) CHARACTER SET latin1;`),
     [converted("b", read("b"))],
   );
   assert.deepEqual(steps(`${base} ALTER TABLE t MODIFY COLUMN c TINYINT;`), [
-    converted("c", read("c")),
+    converted("c", read("c"), "lossless"),
   ]);
   assert.deepEqual(steps(`${base} ALTER TABLE t MODIFY COLUMN a INT NOT NULL FIRST;`), []);
 });

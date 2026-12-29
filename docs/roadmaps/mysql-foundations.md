@@ -427,6 +427,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 **Status (MYF-07-2):** the driver accepts the type-change guard and its `DROP CHECK` under MySQL's protocol, and fails a leading one with the type-change message ([record](../../libs/mysql-driver/DEVELOPMENT.md#script-protocol)); `generate` does not write them yet.
 
+**Progress (MYF-07-3):** `typeChange` is wired for number types, with guards, refusals and flows; fallbacks and the other types remain ([record](../../libs/mysql/DEVELOPMENT.md#type-changes)).
+
 **Acceptance:** for each `may_lose` and `may_fail` pair, a native test shows the guard aborting before any loss and the fallback writing the literal; no generated `MODIFY` changes a type without its question.
 **Depends on:** MYF-05
 **Design:** ADR 0065 Decision 6; ADR 0042.
@@ -476,7 +478,7 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] Invariant 7 on the syntax coverage setups and the demo schemas: extract, replay, compare.
 
 **Planning (2026-12-29):** ADR 0065 Decision 11 "Precisions" records the scope, units, spelling, omissions and external declarations of extract.
-**Status (2026-12-29):** done; `extract` loses nothing on the coverage setups, the valid fixtures and the demo schema. A view whose literal has a charset introducer, read from `SHOW CREATE VIEW`, is an omission. "No change" holds for a project generated from the extracted files, as the demo schema test shows; migrations that leave charsets out differ from them (Decision 11 Precision d writes the charsets), and `generate` with the extracted files then fails with a generator bug. Records: [dialect](../../libs/mysql/DEVELOPMENT.md#extract), [driver](../../libs/mysql-driver/DEVELOPMENT.md#extract).
+**Status (2026-12-29):** done; `extract` loses nothing on the coverage setups, the valid fixtures and the demo schema. A view whose literal has a charset introducer, read from `SHOW CREATE VIEW`, is an omission. "No change" holds for a project generated from the extracted files, as the demo schema test shows; migrations that leave charsets out differ from them (Decision 11 Precision d writes the charsets). Records: [dialect](../../libs/mysql/DEVELOPMENT.md#extract), [driver](../../libs/mysql-driver/DEVELOPMENT.md#extract).
 **Acceptance:** `extract` on a database built by the demo's MySQL migrations writes files from which a project generates and applies with no change on the next `generate` and `extract`; each omission kind has a test.
 **Depends on:** MYF-03
 **Design:** ADR 0065 Decision 11; ADRs 0031 and 0062 Decision 5. Reuses PGA-11 and SLO-04.

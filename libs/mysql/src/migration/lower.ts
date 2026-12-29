@@ -61,6 +61,7 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import { constraintNames } from "../model/constraint-names.ts";
 import { indexSyntax } from "../model/constraints.ts";
+import { typeLabel, typeOf } from "../model/data-flow-domains.ts";
 import { guardName, reservedPrefix } from "../model/drop-guard.ts";
 import {
   externalReferencePartKey,
@@ -109,6 +110,7 @@ import type {
 } from "./plan.ts";
 import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
+import { guardPredicates, typeChangeRefusal, typeConversion } from "./type-change.ts";
 
 /*
  * Lowering of ADR 0010 Decisions 1, 2 and 4: drop guards, databases, whole tables, views, table
@@ -760,6 +762,87 @@ const migrateRefusals = ({
     };
   });
 
+/**
+ * The guards of the retyped columns of a guarded profile, in the order of the `after` model, and
+ * the changes that are refused or lack an answer (ADR 0065 Decision 6).
+ */
+const typeChangeGuards = (
+  rules: LoweringRules,
+  migration: DatabaseMigration,
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  altered: ReadonlyMap<string, AlteredTable>,
+) => {
+  const diagnostics: MigrationDiagnostic[] = [];
+  const guards: { key: string; predicate: Expression; table: TableIdentity }[] = [];
+  if (rules.typeChanges !== "guarded") {
+    return { diagnostics, guards };
+  }
+  const answers = new Map(
+    (migration.typeChanges ?? []).map((answer) => [
+      JSON.stringify([tableKey(answer.table), answer.column]),
+      answer,
+    ]),
+  );
+  for (const { identity } of after.tables) {
+    const key = tableKey(identity);
+    const table = altered.get(key);
+    if (!table) {
+      continue;
+    }
+    const retyped = new Map(
+      table.changes.flatMap((change) =>
+        change._tag === "ColumnChanged" || change._tag === "ColumnRenamed"
+          ? [[change.after.key, change] as const]
+          : [],
+      ),
+    );
+    for (const { key: column } of table.after.columns) {
+      const pair = retyped.get(column);
+      if (!pair) {
+        continue;
+      }
+      const change = {
+        after: { column: pair.after, schema: after, table: table.after },
+        before: { column: pair.before, schema: before, table: table.before },
+      };
+      const report = (code: "UnresolvedTypeChange" | "UnsupportedTypeChange", reason: string) =>
+        diagnostics.push({
+          code,
+          column: pair.after.name,
+          message: `Column ${pair.after.name} of ${relationLabel(identity)}: ${reason}`,
+          table: identity,
+        });
+      const refusal = typeChangeRefusal(change);
+      if (refusal !== undefined) {
+        report("UnsupportedTypeChange", refusal);
+        continue;
+      }
+      const conversion = typeConversion(change);
+      if (typeof conversion !== "object") {
+        continue;
+      }
+      const answer = answers.get(
+        JSON.stringify([tableKey(table.before.identity), pair.before.key]),
+      );
+      const accepted = answer?.failure !== undefined && "action" in answer.failure;
+      if ((conversion.convertible && !accepted) || (conversion.kept && !answer?.loss)) {
+        report(
+          "UnresolvedTypeChange",
+          `cannot change ${typeLabel(typeOf(pair.before))} to ${typeLabel(typeOf(pair.after))} without a type-change decision; resolve migration decisions with dialect.typeChange (ADR 0042)`,
+        );
+        continue;
+      }
+      guards.push(
+        ...guardPredicates(conversion, { failure: true, loss: answer?.loss === "guard" }).map(
+          (predicate) => ({ key, predicate, table: table.before.identity }),
+        ),
+      );
+    }
+  }
+  return { diagnostics, guards };
+};
+
 /** `lowerMigration` under a lowering profile. */
 export const lowerMigrationOf = (
   rules: LoweringRules,
@@ -1017,6 +1100,10 @@ export const lowerMigrationOf = (
     if (derived.length) {
       return yield* fail(derived);
     }
+    const typeChanges = typeChangeGuards(rules, migration, before, after, altered);
+    if (typeChanges.diagnostics.length) {
+      return yield* fail(typeChanges.diagnostics);
+    }
 
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
     const statements: PlannedStatement[] = [];
@@ -1031,6 +1118,17 @@ export const lowerMigrationOf = (
         name: guardName(index + 1),
         table: guard.table,
       });
+    }
+
+    // Then the type-change guards, on the names before the migration, in the same sequence. The
+    // ALTER TABLE of phase 7 that converts the column drops them.
+    const typeGuards = new Map<string, string[]>();
+    let guards = migration.dropGuards?.length ?? 0;
+    for (const { key, predicate, table } of typeChanges.guards) {
+      guards += 1;
+      const name = guardName(guards);
+      typeGuards.set(key, [...(typeGuards.get(key) ?? []), name]);
+      statements.push({ _tag: "Guard", name, predicate, table });
     }
 
     // Phase 2: create and alter databases.
@@ -1285,7 +1383,10 @@ export const lowerMigrationOf = (
           : undefined);
       if (alteration !== undefined) {
         const result = yield* alterActions(rules, alteration, renames, rebuilt);
-        const statement = alterStatement(table.identity, result.actions);
+        const statement = alterStatement(table.identity, [
+          ...(typeGuards.get(key) ?? []).map((name) => ({ _tag: "DropCheck" as const, name })),
+          ...result.actions,
+        ]);
         if (statement !== undefined) {
           statements.push(statement);
         }

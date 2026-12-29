@@ -2,6 +2,8 @@
 // a replayed script does to values and rows, from the structure at the statement. Structural
 // statements give their structure steps; data statements give their assignments, rows and side
 // writes.
+import { Result } from "effect";
+
 import {
   anyOfValues,
   firedSideWrites,
@@ -25,10 +27,12 @@ import type {
 import { uniqueSorted } from "@uncutsql/core/utils";
 
 import type { AlterTable, AlterTableAction } from "../codecs/alter-table.ts";
+import type { ColumnDefinition } from "../codecs/create-table/types.ts";
 import type { DataStatement, Insert, Update } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { statementLocation } from "../documents.ts";
+import { guardPredicates, typeConversion } from "../migration/type-change.ts";
 import { referencesTable, targetOf } from "./alterations.ts";
 import { expressionColumns } from "./constraints.ts";
 import {
@@ -41,6 +45,7 @@ import {
 } from "./data-flow-domains.ts";
 import { assignedValue, isGeneratedValue, loweredCondition, now } from "./data-flow-values.ts";
 import type { ResolvedDataStatement } from "./data-resolution.ts";
+import { toDataType } from "./data-type.ts";
 import { guardCheck, isGuardName } from "./drop-guard.ts";
 import { relationIdentity } from "./identity.ts";
 import { foldKey } from "./names.ts";
@@ -185,8 +190,10 @@ const redefinitionSteps = (
     )
   ) {
     const read: ValueExpression = { _tag: "Column", column, table: identity };
+    const conversion = typeConversion({ after: { column: after }, before: { column: before } });
     steps.push({
       _tag: "ColumnConverted",
+      ...(typeof conversion === "object" ? { classification: conversion.classification } : {}),
       column,
       table: identity,
       value: schemaValueEqual(storedType(before.dataType), storedType(after.dataType))
@@ -342,6 +349,89 @@ const guardOf = ({ actions }: AlterTable, table: TableIdentity): DataFlow["guard
   )
     ? { kind: "drop", table, ...(column === undefined ? {} : { column: foldKey(column) }) }
     : undefined;
+};
+
+/** The column as a `MODIFY` or `CHANGE` of it leaves it; `undefined` for any other action. */
+const redefined = (
+  action: AlterTableAction,
+  column: DatabaseColumn,
+): DatabaseColumn | undefined => {
+  const origin =
+    action._tag === "ModifyColumn"
+      ? action.column.name
+      : action._tag === "ChangeColumn"
+        ? action.name
+        : undefined;
+  if (origin === undefined || foldKey(origin) !== column.key) {
+    return undefined;
+  }
+  const definition = (action as { readonly column: ColumnDefinition }).column;
+  return Result.getOrUndefined(
+    Result.map(toDataType(definition.type), (dataType) => ({
+      ...column,
+      constraints: definition.attributes.some((attribute) => attribute._tag === "Generated")
+        ? [{ kind: "Generated", properties: {} }]
+        : [],
+      dataType: dataType as unknown as DatabaseColumn["dataType"],
+    })),
+  );
+};
+
+/**
+ * The column a generated type-change guard protects, recognized by writing the guard again from
+ * the retype that drops it: the first `ALTER TABLE` of `following` that drops the guard's name,
+ * through the table renames before it (ADR 0065 Decision 6, Precision j).
+ */
+const typeGuardOf = (
+  { actions }: AlterTable,
+  table: DatabaseTable,
+  following: readonly Statement[],
+): DataFlow["guard"] => {
+  const [action] = actions;
+  if (actions.length !== 1 || action?._tag !== "AddCheck") {
+    return undefined;
+  }
+  const { constraint } = action.element;
+  if (constraint === undefined || !isGuardName(constraint)) {
+    return undefined;
+  }
+  let identity = table.identity;
+  const identityOf = (item: { readonly database?: string; readonly name: string }) =>
+    tableKey(relationIdentity(item.database, item.name));
+  for (const statement of following) {
+    if (statement._tag === "RenameTable") {
+      for (const { from, to } of statement.renames) {
+        if (identityOf(from) === tableKey(identity)) {
+          identity = relationIdentity(to.database, to.name);
+        }
+      }
+    }
+    if (
+      statement._tag !== "AlterTable" ||
+      identityOf(statement.table) !== tableKey(identity) ||
+      !statement.actions.some((item) => item._tag === "DropCheck" && item.name === constraint)
+    ) {
+      continue;
+    }
+    const found = table.columns.find((column) =>
+      statement.actions.some((item) => {
+        const after = redefined(item, column);
+        const conversion =
+          after && typeConversion({ after: { column: after }, before: { column } });
+        return (
+          typeof conversion === "object" &&
+          guardPredicates(conversion, { failure: true, loss: true }).some((expression) =>
+            schemaValueEqual(
+              { _tag: "Check", constraint, expression } as unknown as SchemaValue,
+              action.element as unknown as SchemaValue,
+            ),
+          )
+        );
+      }),
+    );
+    return found && { column: found.key, kind: "type_change", table: table.identity };
+  }
+  return undefined;
 };
 
 const guardFlow = (guard: NonNullable<DataFlow["guard"]>): Flow => ({
@@ -594,6 +684,14 @@ const dataFlow = (
 /** The flows of the statements a replay of `statements` walks, at least one per statement. */
 export const flowCollector = (statements: readonly Statement[]) => {
   const flows: StatementFlow[] = [];
+  /** The statements after `position` in its document. */
+  const documentRest = (position: number) => {
+    const { document } = statementLocation(statements, position);
+    const end = statements.findIndex(
+      (_, at) => at > position && statementLocation(statements, at).document !== document,
+    );
+    return statements.slice(position + 1, end < 0 ? undefined : end);
+  };
   const onStatement: StatementListener = (position, statement, structure) => {
     const location = statementLocation(statements, position);
     const structural = (
@@ -659,7 +757,10 @@ export const flowCollector = (statements: readonly Statement[]) => {
       case "AlterTable": {
         const identity = identityOf(statement.table);
         const before = structure.table(identity);
-        const guard = before && guardOf(statement, before.identity);
+        const guard =
+          before &&
+          (guardOf(statement, before.identity) ??
+            typeGuardOf(statement, before, documentRest(position)));
         if (guard) {
           return () => void flows.push({ ...guardFlow(guard), ...location });
         }

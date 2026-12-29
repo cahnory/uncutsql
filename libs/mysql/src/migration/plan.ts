@@ -15,6 +15,7 @@ import type {
   UniqueElement,
 } from "../codecs/create-table/types.ts";
 import type { CreateView } from "../codecs/create-view.ts";
+import type { Expression } from "../codecs/expression/types.ts";
 import { relationLabel } from "../model/identity.ts";
 
 /*
@@ -34,6 +35,8 @@ export type PlannedStatement =
       readonly _tag: "Guard";
       readonly column?: string;
       readonly name: string;
+      /** A type-change guard's CHECK; absent for a drop guard. */
+      readonly predicate?: Expression;
       readonly table: TableIdentity;
     }
   | { readonly _tag: "CreateDatabase"; readonly definition: CreateDatabase }
@@ -107,6 +110,7 @@ export type MigrationDiagnosticCode =
   | "RetainedForeignKey"
   | "UnprovenCaseAlias"
   | "UnresolvedCharset"
+  | "UnresolvedTypeChange"
   | "UnsupportedComment"
   | "UnsupportedEnum"
   | "UnsupportedEventTrigger"
@@ -132,6 +136,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedNamespace"
   | "UnsupportedSequence"
   | "UnsupportedTableOption"
+  | "UnsupportedTypeChange"
   | "UnsupportedTrigger"
   | "ViewCycle"
   | "ViewReferencesMissingRelation";

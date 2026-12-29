@@ -1,0 +1,4 @@
+{
+  "c.p_id:failure": { "action": "accept_failure" },
+  "p.id:failure": { "action": "accept_failure" }
+}

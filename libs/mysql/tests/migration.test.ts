@@ -17,6 +17,7 @@ import {
   grammar,
   lowerMigration,
   MigrationPlanError,
+  mysqlLowering,
   trivia,
 } from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
@@ -590,7 +591,10 @@ for (const name of pairCases) {
     const reverse = new URL("reverse.sql", directory);
     if (existsSync(reverse)) {
       assert.equal(down, undefined);
-      assert.equal(`${migrationScript(after, before)}\n`, readFileSync(reverse, "utf8"));
+      assert.equal(
+        `${migrationScript(after, before, caseResolutions(directory, "reverse-decisions.json"))}\n`,
+        readFileSync(reverse, "utf8"),
+      );
     }
   });
 }
@@ -713,7 +717,20 @@ test("alterations warn of data loss, conversions, NOT NULL and AUTO_INCREMENT", 
     }),
     ["-- WARNING: Dropping column b of t removes its data."],
   );
-  assert.deepEqual(warningsOf("CREATE TABLE t (a BIGINT)", "CREATE TABLE t (a INT)"), [
+  // A conversion asks its questions instead of warning; a profile without them warns.
+  const warned = (from: string, to: string) => {
+    const lowering = mysqlLowering({ typeChanges: "warned" });
+    const before = modelOf(`CREATE TABLE t (a ${from})`);
+    const after = modelOf(`CREATE TABLE t (a ${to})`);
+    const script = Effect.runSync(
+      Effect.flatMap(
+        lowering.lowerMigration(upMigration(before, after), before, after),
+        lowering.encodeMigration,
+      ),
+    );
+    return script.split("\n").filter((line) => line.startsWith("-- WARNING:"));
+  };
+  assert.deepEqual(warned("BIGINT", "INT"), [
     "-- WARNING: Changing the type of column a of t converts its values; the statement fails if a value does not fit.",
   ]);
   assert.deepEqual(warningsOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT NOT NULL)"), [
@@ -731,8 +748,8 @@ test("alterations warn of data loss, conversions, NOT NULL and AUTO_INCREMENT", 
   // Widening needs no warning, nor does a new NOT NULL column without a default.
   assert.deepEqual(
     warningsOf(
-      "CREATE TABLE t (a TINYINT, b VARCHAR(5), c DECIMAL(5, 2), d ENUM('x'), e TEXT, f DATETIME)",
-      "CREATE TABLE t (a BIGINT, b VARCHAR(9), c DECIMAL(8, 3), d ENUM('x', 'y'), e LONGTEXT, f DATETIME(3), g INT NOT NULL)",
+      "CREATE TABLE t (a TINYINT, b VARCHAR(5), c DECIMAL(5, 2), e TEXT, f DATETIME)",
+      "CREATE TABLE t (a BIGINT, b VARCHAR(9), c DECIMAL(8, 3), e LONGTEXT, f DATETIME(3), g INT NOT NULL)",
     ),
     [],
   );
@@ -740,14 +757,9 @@ test("alterations warn of data loss, conversions, NOT NULL and AUTO_INCREMENT", 
     ["INT", "INT UNSIGNED"],
     ["VARCHAR(5)", "TEXT"],
     ["DECIMAL(5, 2)", "DECIMAL(5, 3)"],
-    ["ENUM('x', 'y')", "ENUM('y', 'x')"],
     ["DOUBLE", "FLOAT"],
   ] as const) {
-    assert.equal(
-      warningsOf(`CREATE TABLE t (a ${from})`, `CREATE TABLE t (a ${to})`).length,
-      1,
-      `${from} → ${to}`,
-    );
+    assert.equal(warned(from, to).length, 1, `${from} → ${to}`);
   }
 });
 
@@ -866,26 +878,19 @@ test("charset changes write both names explicitly and never CONVERT TO", () => {
     scriptStatements(
       sqlOf(
         "CREATE TABLE t (a VARCHAR(5) CHARACTER SET latin1, b INT)",
-        "CREATE TABLE t (a VARCHAR(5) CHARACTER SET ascii, b INT)",
+        "CREATE TABLE t (a VARCHAR(5) CHARACTER SET utf8mb4, b INT)",
       ),
     ),
-    ["ALTER TABLE t MODIFY COLUMN a VARCHAR(5) CHARACTER SET ascii COLLATE ascii_general_ci"],
+    ["ALTER TABLE t MODIFY COLUMN a VARCHAR(5) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"],
   );
   const table = sqlOf(
-    "CREATE TABLE t (a INT, b TEXT) CHARACTER SET latin1",
-    "CREATE TABLE t (a INT, b TEXT) CHARACTER SET ascii",
+    "CREATE TABLE t (a INT, b LONGTEXT) CHARACTER SET latin1",
+    "CREATE TABLE t (a INT, b LONGTEXT) CHARACTER SET utf8mb4",
   );
   assert.deepEqual(scriptStatements(table), [
-    "ALTER TABLE t MODIFY COLUMN b TEXT CHARACTER SET ascii COLLATE ascii_general_ci, DEFAULT CHARACTER SET = ascii COLLATE = ascii_general_ci",
+    "ALTER TABLE t MODIFY COLUMN b LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci, DEFAULT CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci",
   ]);
   assert.ok(!/CONVERT TO/i.test(table), table);
-  // latin1 does not fit ascii.
-  assert.deepEqual(
-    table.split("\n").filter((line) => line.startsWith("-- WARNING:")),
-    [
-      "-- WARNING: Changing the type of column b of t converts its values; the statement fails if a value does not fit.",
-    ],
-  );
   // A table gaining a pair it had not resolved before only sets its default.
   assert.deepEqual(
     scriptStatements(sqlOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT) COLLATE latin1_bin")),
@@ -1009,7 +1014,9 @@ test("IncompatibleForeignKey follows the proven server type alignment (MYF-03 na
     ["DECIMAL(10, 3)", "DECIMAL(10, 2)"],
     ["VARCHAR(5)", "VARCHAR(9)"],
   ] as const) {
-    const script = sqlOf(pair(parent, parent), pair(parent, child));
+    const script = migrationScript(modelOf(pair(parent, parent)), modelOf(pair(parent, child)), {
+      "c.p_id:loss": { action: "guard" },
+    });
     assert.ok(script.includes("FOREIGN KEY"), `${parent} / ${child}:\n${script}`);
   }
   // String lengths may differ, with the exact retyped-child statements.

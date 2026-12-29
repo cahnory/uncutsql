@@ -429,6 +429,7 @@ unchanged signatures and behavior. Instances share no state.
 | `dropTables`     | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                                   |
 | `omittedAction`  | `"NO ACTION" \| "RESTRICT"`                               | `"NO ACTION"`: an omitted foreign-key action reads as `NO ACTION`       |
 | `dataStatements` | `boolean`                                                 | `true`: an empty plan is the header line; a `migrate` answer is refused |
+| `typeChanges`    | `"guarded" \| "warned"`                                   | `"guarded"`: questions and `CHECK` guards; `"warned"`: a warning        |
 | `scriptHeader`   | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                        |
 | `model`          | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                     |
 
@@ -782,16 +783,51 @@ target, column, condition or version changes them (ADR 0048 Decision 9).
 - Side writes: `CASCADE` and `SET NULL` actions, transitively; `TRUNCATE` has none.
 - There is no `fitGuard` yet, so the CLI refuses a write that may not fit.
 
-Decision, until MYF-07 adds `typeChange`: core refuses a kept column whose type changed when the
-dialect has flows but no `typeChange`, so `generate` refuses a MySQL migration that changes a
-column's type instead of writing an unguarded `MODIFY`. It is never silent (roadmap invariant 3),
-it is what ADR 0065 "Consequences" announces for type changes, and nothing is released before
-MYF-07. The message is core's `UncarriedConversion`, which `generate` reports as a generator bug.
+Type changes are described below.
 
 **Refused `migrate` answers.** Under a profile with `dataStatements`, a migration holding
 `migrations`, `down.recreated` or a type change answered `migrate` fails with `SchemaDiffError`
 (`NotModelledYet`, `<table>[.<column>]: the "migrate" answer is not supported yet: answer the
 question another way`): there is no expand, fill and contract lowering.
+
+## Type changes
+
+ADR 0065 Decision 6. `src/migration/type-change.ts` holds the classification, the predicates, the
+refusals and `dialect.typeChange`. `conversionKind` is `implicit`; `validateFallback` refuses every
+literal.
+
+**Pairs.** Predicates exist between all number types (integers, `BOOLEAN`, `DECIMAL`, `FLOAT`,
+`DOUBLE`), in every direction. Any other pair is allowed only when it is lossless (`lossless` in
+`model/data-flow-domains.ts`; a collation alone and `BOOLEAN` ↔ `TINYINT` are lossless) and is
+refused otherwise, including `ENUM` and `SET` label changes. No number pair is refused for want of
+a predicate.
+
+**Predicates** (`tests/native/type-changes.ts`, MySQL 8.4.13.1). `convertible` is a range test;
+`kept` holds when converting back recovers the value. A predicate is left out when the source type
+proves it true. The server facts they rest on:
+
+- `DECIMAL` rounds half away from zero; `FLOAT` and `DOUBLE` to integer round half to even.
+- To `BIGINT` or `BIGINT UNSIGNED`, a `DOUBLE` is refused from 2^63 - 1024 and at -2^63, a
+  `DECIMAL` from 9223372036854775807.5. A `FLOAT` of 2^63 or more is stored as 2^63 - 1.
+- A `DOUBLE` becomes a `DECIMAL` through its shortest decimal spelling.
+- An integer is a `FLOAT` or `DOUBLE` when its magnitude is below the power of two that its lowest
+  set bit and the mantissa reach (`BIN`, `REGEXP_REPLACE`, `POW`; the subset has no bit operators).
+- Negative zero to an integer or `DECIMAL` is a loss.
+- A `CHECK` expression that warns fails as violated, so casts that can overflow are reached through
+  `CASE`. A bare `CASE` is not a `CHECK` expression (errno 3812): it is written `(CASE …) IS NOT
+  FALSE`.
+
+**Refusals** (`UnsupportedTypeChange`): a conversion that is not lossless on an `AUTO_INCREMENT`
+column or on a child foreign-key column with `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE
+CASCADE | SET NULL | SET DEFAULT`; `TIMESTAMP` to or from another type and `TIME` to `DATE` or
+`DATETIME`; a pair without predicates. A change without its answer is `UnresolvedTypeChange`.
+
+**Layout.** After the drop guards, one `CHECK` per guard (failure, then loss) on the names before
+the migration, numbered in the same sequence; the `ALTER TABLE` of phase 7 starts with their
+`DROP CHECK`. A profile with `typeChanges: "warned"` writes none of this.
+
+**Flows.** `ColumnConverted` carries `classification`. A guard is `type_change` when writing it
+again from the retype that drops it gives the same AST.
 
 ## Migration script format
 
@@ -800,7 +836,7 @@ Decision 2); under a profile without `dataStatements` it is `""`. Otherwise the 
 
 1. the line `-- MySQL commits each statement: a failed apply keeps the statements before it and
    resumes at the failed one.` (a lowering profile's `scriptHeader` replaces it);
-2. one `-- WARNING: …` line per warning (`TableDataLoss`, `ColumnDataLoss`, `TypeConversion`,
+2. one `-- WARNING: …` line per warning (`TableDataLoss`, `ColumnDataLoss`, `TypeConversion` under `typeChanges: "warned"`,
    `RowsMayFail`, `AutoIncrementValues`, `ConstraintRecreated`);
 3. one statement per line, each ending with `;`.
 
@@ -810,6 +846,8 @@ Statements come in the phase order of ADR 0010 Decision 2, in these forms:
   table, `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (col IS NULL)` for a column,
   with `n` counted from 1 per script. A guard fails with `Check constraint '…' is violated` on a
   row or a non-NULL value, before any other statement; the drop that follows removes it;
+- then type-change guards: `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (…)`, dropped
+  by the `ALTER TABLE` that converts the column ([Type changes](#type-changes));
 - `CREATE DATABASE`, `ALTER DATABASE name CHARACTER SET = x COLLATE = y`, `DROP DATABASE`;
 - `DROP VIEW a, b` and `CREATE VIEW`;
 - `DROP TABLE a, b` (children first; one `DROP TABLE` per table under `dropTables: "perTable"`)
@@ -878,6 +916,12 @@ MySQL 8.4.13.1:
   applies it, not of the session that created the view.
 
 ## Breaking changes
+
+- MYF-07-3: the dialect record gains `typeChange`, and `LoweringProfile` the required
+  `typeChanges`. A MySQL type change asks the ADR 0042 questions and is written with guards
+  instead of being refused with `UncarriedConversion`; `lowerMigration` writes no
+  `TypeConversion` warning, refuses a change it cannot guard (`UnsupportedTypeChange`) and one
+  without its answer (`UnresolvedTypeChange`). `ColumnConverted` flows carry `classification`.
 
 - MYF-05-2: the dialect record gains `toDataFlow`. `generate` refuses a column type change, and
   `rebase` carries data statements of files as for other dialects with data flows.

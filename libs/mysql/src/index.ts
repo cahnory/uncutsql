@@ -67,6 +67,7 @@ export type {
   IncompatibleTypes,
   LoweringProfile,
   OmittedActionForm,
+  TypeChangeForm,
 } from "./migration/profile.ts";
 export {
   derivedNameCollisions,

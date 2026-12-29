@@ -343,20 +343,11 @@ test(
           join("3-views", database, "order_totals.uncut.sql"),
         ]);
 
-        // The extracted files write the charsets that these migrations leave out, and `generate`
-        // cannot write a migration for that difference on a string column.
-        const migrations = filesOf(join(source, "migrations"));
-        const differing = run(source, ["generate", "extracted"]);
-        assert.equal(differing.status, 1, differing.stdout);
-        assert.match(
-          differing.stderr,
-          /Generator bug: the migration it produced does not pass validation, nothing was written/,
-        );
-        assert.match(
-          differing.stderr,
-          /statement \d+ changes accounts\.public_id, which the schema change keeps/,
-        );
-        assert.deepEqual(filesOf(join(source, "migrations")), migrations);
+        // The extracted files write the charsets that these migrations leave out: a column that
+        // gains utf8mb4 keeps every value, so the migration asks nothing.
+        succeed(source, ["generate", "extracted"]);
+        succeed(source, ["apply", target]);
+        assert.match(succeed(source, ["generate", "extracted"]).stdout, /^No schema changes\.$/m);
 
         await rebuildFrom(client, database, rebuilt, join(source, "extracted"));
       } finally {

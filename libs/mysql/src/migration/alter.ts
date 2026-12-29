@@ -152,7 +152,7 @@ const ranks: readonly (readonly string[])[] = [
  * Whether every value of `before` fits `after` unchanged: a larger integer, text or blob type of
  * the same sign, a longer string, a wider decimal, a finer time, or enum and set members
  * appended, in a charset that holds every character of the previous one. Anything else is a
- * `TypeConversion`.
+ * `TypeConversion` under a profile that warns.
  */
 const widens = (before: SchemaValue, after: SchemaValue): boolean => {
   if (schemaValueEqual(before, after)) {
@@ -728,7 +728,7 @@ export const alterActions = (
       if (!changed) {
         continue;
       }
-      if (!widens(source.dataType, column.dataType)) {
+      if (rules.typeChanges === "warned" && !widens(source.dataType, column.dataType)) {
         warn(
           "TypeConversion",
           column.name,

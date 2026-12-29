@@ -83,7 +83,9 @@ const encodeStatement = (
     switch (statement._tag) {
       case "Guard": {
         const check = yield* grammar.tableElement.encode(
-          guardCheck(statement.name, statement.column),
+          statement.predicate === undefined
+            ? guardCheck(statement.name, statement.column)
+            : { _tag: "Check", constraint: statement.name, expression: statement.predicate },
         );
         return `ALTER TABLE ${yield* relation(statement.table)} ADD ${check}`;
       }

@@ -89,6 +89,7 @@ import {
   serverUnavailable,
   startEmbedded,
 } from "./native/server.ts";
+import { registerTypeChangeProbes } from "./native/type-changes.ts";
 
 const server = nativeServer();
 
@@ -1850,6 +1851,7 @@ native("a replayed key and constraint script is the live structure (S6-4)", asyn
 
 // Keep the version and settings check first and share this file's one native server.
 registerFoundationProbes(server, defaultSqlMode);
+registerTypeChangeProbes(server, defaultSqlMode);
 registerExtractProbes(server);
 registerDataFlowProbes(server, defaultSqlMode);
 registerDataFlowDifferential(server, defaultSqlMode);

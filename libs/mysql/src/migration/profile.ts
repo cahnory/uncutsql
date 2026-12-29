@@ -35,6 +35,13 @@ export type DropCheckForm = "dropCheck" | "dropConstraint";
  */
 export type OmittedActionForm = "NO ACTION" | "RESTRICT";
 
+/**
+ * How lowering writes a type change: `guarded` asks the ADR 0042 questions, writes `CHECK` guards
+ * and refuses a change it cannot guard (ADR 0065 Decision 6); `warned` writes the conversion with
+ * a `TypeConversion` warning.
+ */
+export type TypeChangeForm = "guarded" | "warned";
+
 /** Whether two column data types cannot be joined by a foreign key under a server. */
 export type IncompatibleTypes = (left: unknown, right: unknown) => boolean;
 
@@ -102,6 +109,8 @@ export interface LoweringProfile {
   readonly renameRule: RenameRule;
   /** The first line of every script: a `--` comment on one line. */
   readonly scriptHeader: string;
+  /** Whether a type change is guarded or only warned about. */
+  readonly typeChanges: TypeChangeForm;
 }
 
 /** The first line of MySQL's scripts. */
@@ -119,6 +128,7 @@ export const mysqlLoweringProfile: LoweringProfile = Object.freeze({
   omittedAction: "NO ACTION",
   renameRule: renamedConstraintName,
   scriptHeader: mysqlScriptHeader,
+  typeChanges: "guarded",
 });
 
 /** A profile with its model rules built once, as the lowering functions take it. */
@@ -133,6 +143,7 @@ export interface LoweringRules {
   readonly omittedAction: OmittedActionForm;
   readonly renameRule: RenameRule;
   readonly scriptHeader: string;
+  readonly typeChanges: TypeChangeForm;
 }
 
 export const loweringRules = (profile: LoweringProfile): LoweringRules => ({
@@ -146,6 +157,7 @@ export const loweringRules = (profile: LoweringProfile): LoweringRules => ({
   omittedAction: profile.omittedAction,
   renameRule: profile.renameRule,
   scriptHeader: profile.scriptHeader,
+  typeChanges: profile.typeChanges,
 });
 
 /** The rules of MySQL's profile. */
