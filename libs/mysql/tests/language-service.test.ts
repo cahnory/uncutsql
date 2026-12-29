@@ -1047,7 +1047,10 @@ const rename = (sources: readonly string[], at: string, input: string) => {
   const [declaration, ...others] = analyses.flatMap((analysis) =>
     analysis.declarations.filter((candidate) => candidate.key === site.key),
   );
-  assert.ok(declaration?.nameKey !== undefined && others.length === 0);
+  assert.ok(declaration?.nameKey !== undefined);
+  if (others.length > 0) {
+    return { refused: "declared twice" };
+  }
   const target = languageService.name!(input, declaration.nameKey);
   assert.ok(target);
   if (target.nameKey !== declaration.nameKey) {
@@ -1117,6 +1120,31 @@ test("a case-only rename skips the refusal for a column and not for a table", ()
     view,
   ]);
   assert.deepEqual(rename([users, view], "users", "Users"), { refused: "view" });
+});
+
+test("rename refuses a column another document drops and adds again", () => {
+  const sources = [
+    "CREATE TABLE t (a INT, b INT);",
+    "ALTER TABLE t DROP COLUMN a; ALTER TABLE t ADD COLUMN a INT; CREATE INDEX i ON t (a);",
+  ];
+  assert.deepEqual(rename(sources, "a INT", "z"), { refused: "declared twice" });
+});
+
+test("a foreign key finds a column another document adds, and its rename edits it", () => {
+  const sources = [
+    "ALTER TABLE t ADD COLUMN nick INT, ADD INDEX by_nick (nick);",
+    "CREATE TABLE t (id INT);",
+    "CREATE TABLE u (nick INT, FOREIGN KEY (nick) REFERENCES t (nick));",
+  ];
+  const analyses = sources.map((source) => languageService.analyze(source));
+  const reference = referenceAt(analyses[2]!, nth(sources[2]!, "nick", 3));
+  assert.ok(reference);
+  assert.equal(analyses.flatMap((analysis) => definitions(reference, analysis)).length, 1);
+  assert.deepEqual(rename(sources, "nick", "alias_"), [
+    sources[0]!.replaceAll("nick INT", "alias_ INT").replace("(nick)", "(alias_)"),
+    sources[1],
+    sources[2]!.replace("t (nick)", "t (alias_)"),
+  ]);
 });
 
 test("renaming a table edits a RENAME and DROP of it in another document", () => {

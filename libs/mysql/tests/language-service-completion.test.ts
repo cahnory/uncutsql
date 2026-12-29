@@ -598,9 +598,11 @@ test("revalidates every declaration visible at the site against its final owner"
   const selfParent = `CREATE TABLE t (a INT, FOREIGN KEY (a) REFERENCES ▮); RENAME TABLE t TO ${over};`;
   assert.deepEqual(candidates(selfParent), []);
   assert.ok(declarationRows(selfParent).every((row) => row[0] === null));
+  // Without the typed statement the RENAME's source is declared nowhere, so the document declares
+  // its destination too.
   assert.deepEqual(
     candidates(`CREATE TABLE t (a INT, FOREIGN KEY (a) REFERENCES ▮); RENAME TABLE t TO ${ok};`),
-    ["t"],
+    ["t", ok],
   );
 });
 

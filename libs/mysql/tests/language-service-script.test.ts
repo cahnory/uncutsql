@@ -544,7 +544,7 @@ test("RENAME TABLE applies pairs left to right, so a swap through a third name w
 });
 
 test("a refused or invalid RENAME TABLE changes no lifetime", () => {
-  // A destination that is live, a direct swap, and a source that is not live all apply nothing:
+  // A destination that is live, a direct swap, and an external source all apply nothing:
   // every declaration keeps its plain key and its subject.
   const cases: [string, [string, boolean][]][] = [
     [
@@ -566,7 +566,7 @@ test("a refused or invalid RENAME TABLE changes no lifetime", () => {
       ],
     ],
     [
-      "CREATE TABLE a (x INT); RENAME TABLE a TO b, missing TO c;",
+      "DECLARE EXTERNAL TABLE e (id INT); CREATE TABLE a (x INT); RENAME TABLE a TO b, e TO c;",
       [
         ['[null,null,"a"]', true],
         ['[null,null,"a","x"]', true],

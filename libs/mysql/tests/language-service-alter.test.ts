@@ -485,15 +485,20 @@ test("context-declared targets use the external placeholder: plain keys, no mana
     [60, 61, "b", two.declarations[0]!.key],
   ]);
 
-  // A rename of the placeholder is refused, atomically: no phantom managed destination subject.
+  // A rename of the placeholder declares its destination and columns, without managed subjects.
   const renameSource = "ALTER TABLE t ADD COLUMN b INT; RENAME TABLE t TO u;";
   const renamed = analyze(renameSource, context);
   assert.deepEqual(renamed.diagnostics, []);
-  assert.equal(renamed.declarations.length, 1);
-  assert.equal("subject" in renamed.declarations[0]!, false);
-  assert.equal(
-    renamed.declarations.some((declaration) => declaration.key.includes('"u"')),
-    false,
+  assert.deepEqual(
+    renamed.declarations.map((declaration) => [
+      declaration.key,
+      declaration.kind,
+      "subject" in declaration,
+    ]),
+    [
+      ['[null,null,"u","b"]', "column", false],
+      ['[null,null,"u"]', "table", false],
+    ],
   );
   // The source token still names the context relation, so a rename of it edits both.
   assert.deepEqual(occ(renameSource, renamed.occurrences), [
@@ -511,17 +516,73 @@ test("context-declared targets use the external placeholder: plain keys, no mana
   assert.equal("subject" in ended, false);
 });
 
-test("nowhere-declared targets read plain-key uses only; the selected mode gate decides", () => {
+/** Each declaration as [span text, key, kind, has a subject]. */
+const rows = (source: string) =>
+  analyze(source).declarations.map((declaration) => [
+    text(source, declaration.selection),
+    declaration.key,
+    declaration.kind,
+    "subject" in declaration,
+  ]);
+
+test("without a context, CHANGE and RENAME COLUMN of another document's table declare the name", () => {
+  for (const action of ["CHANGE COLUMN a c BIGINT", "RENAME COLUMN a TO c"]) {
+    const source = `ALTER TABLE t ${action};`;
+    assert.deepEqual(rows(source), [["c", '[null,null,"t","c"]', "column", false]], action);
+  }
+});
+
+test("RENAME TABLE of a table declared nowhere declares the destination without subjects", () => {
+  const source = "RENAME TABLE t TO u; ALTER TABLE u ADD COLUMN b INT;";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(rows(source), [
+    ["u", '[null,null,"u"]', "table", false],
+    ["b", '[null,null,"u","b"]', "column", false],
+  ]);
+  assert.deepEqual(occ(source, analysis.occurrences), [
+    [13, 14, "t", analysis.occurrences![0]!.key],
+    [33, 34, "u", '[null,null,"u"]'],
+  ]);
+  assert.equal(analysis.occurrences![0]!.key, '[null,null,"t"]');
+});
+
+test("rename of a column of a table another document declares", () => {
+  const source = "ALTER TABLE t ADD COLUMN c INT; CREATE INDEX i ON t (c); RENAME TABLE t TO u;";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    renamed(source, analysis.declarations[0]!.key).map(([, at]) => at),
+    offsets(source, "c").map(([, at]) => at),
+  );
+  assert.deepEqual(
+    analysis.declarations.filter((item) => item.kind !== undefined).map((item) => item.key),
+    ['[null,null,"u","c"]', '[null,null,"u"]'],
+  );
+});
+
+test("one RENAME TABLE gives a subject to the local destination only", () => {
+  const source = "CREATE TABLE a (x INT); RENAME TABLE a TO b, t TO u;";
+  assert.deepEqual(
+    rows(source).filter(([name]) => name === "b" || name === "u"),
+    [
+      ["b", '[null,null,"b"]', "table", true],
+      ["u", '[null,null,"u"]', "table", false],
+    ],
+  );
+});
+
+test("nowhere-declared targets declare on a placeholder; the selected mode gate decides", () => {
   const source = "ALTER TABLE t ADD COLUMN b INT AFTER a;";
   // No context: the local diagnostics suppress the absence (another document may declare t), so
-  // the statement reads plain-key uses — no placeholder, no declaration, no mutation.
+  // the statement declares on a placeholder, with plain keys and no subject.
   const local = analyze(source);
   assert.deepEqual(local.diagnostics, []);
   assert.deepEqual(occ(source, local.occurrences), [
     [12, 13, "t", '[null,null,"t"]'],
     [37, 38, "a", '[null,null,"t","a"]'],
   ]);
-  assert.deepEqual(local.declarations, []);
+  assert.deepEqual(rows(source), [["b", '[null,null,"t","b"]', "column", false]]);
   assert.deepEqual(local.references, []);
 
   // Explicit documents: [] runs the raw combined replay: the absence is a visible diagnostic and

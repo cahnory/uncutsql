@@ -365,13 +365,13 @@ const walk = (
    */
   const views = new Set<Relation>();
   /**
-   * The external placeholders this document's ALTERs created for relations other
-   * documents declare. `names.dropDatabase` skips external lifetimes by design — another
-   * document's relations stay live — but a placeholder is THIS document's own change to such a
-   * relation, so an applied DROP DATABASE ends it too (the DropDatabase case reads this set),
-   * leaving no live kind, subject or completion candidate behind.
+   * The external placeholders this document's ALTER and RENAME TABLE statements created for
+   * relations it declares nowhere, by relation identity: a placeholder stays one across renames, so
+   * nothing on it has a managed subject. `names.dropDatabase` skips external lifetimes by design —
+   * another document's relations stay live — but a placeholder is THIS document's own change to
+   * such a relation, so an applied DROP DATABASE ends it too.
    */
-  const placeholders = new Set<RelationName>();
+  const placeholders = new Map<Relation, RelationName>();
 
   const result = (): Walked => ({
     analysis: {
@@ -439,19 +439,21 @@ const walk = (
   };
 
   /**
-   * The relation an ALTER TABLE target changes, or `undefined` when refused. A lifetime of this
-   * document wins and keeps its origin. A name the document declares otherwise (external,
-   * dropped, renamed away, later, or case variant) is refused. With a context, exactly one
-   * document must declare the target, with no collision or case diagnostic naming it; it becomes
-   * an external placeholder, with no managed subject. Without one, only plain-key uses are read.
+   * The relation an ALTER TABLE target or RENAME TABLE source changes, or `undefined` when
+   * refused. A lifetime of this document wins and keeps its origin. A name the document declares
+   * otherwise (external, dropped, renamed away, later, or case variant) is refused. Any other name
+   * becomes an external placeholder, with no managed subject; with a context, exactly one document
+   * must declare it, with no collision or case diagnostic naming it.
    */
-  const alterTarget = (database: string | undefined, name: string, statement: number) => {
+  const changedRelation = (database: string | undefined, name: string, statement: number) => {
     const written = relationKey(database, name);
     const found = names.relations.at(written, statement);
     if (found !== undefined) {
-      // Origin is preserved when resolving an existing lifetime: a placeholder an earlier ALTER
-      // created is external, so later declarations on it never gain a managed subject.
-      return { found, key: names.relationKeyOf(found, database, name), managed: !found.external };
+      return {
+        found,
+        key: names.relationKeyOf(found, database, name),
+        managed: !placeholders.has(found.relation),
+      };
     }
     if (
       externalKeys.has(written) ||
@@ -460,29 +462,23 @@ const walk = (
     ) {
       return undefined;
     }
-    if (combined === undefined) {
-      return {
-        found: undefined,
-        key: names.relationKeyOf(undefined, database, name),
-        managed: false,
-      };
-    }
-    // The combined replay applied the statement, so some context document declares the target —
+    // The combined replay applied the statement, so some context document declares the name —
     // but only when uniqueness is proven: no document's collision or case diagnostic names it
     // (extracted statement-aware, never from diagnostic.table), and no ambiguity diagnostic was
     // left unmapped — an unmapped ambiguity refuses placeholder creation document-wide rather
     // than guessing. A collision in a PRECEDING document gates no current statement, yet it
-    // disproves the target's uniqueness.
+    // disproves the name's uniqueness.
     if (
-      combined.unmappedAmbiguity ||
-      combined.ambiguousRelations.has(written) ||
-      combined.ambiguousRelations.has(foldedRelationKey(database, name)) ||
-      (database !== undefined && combined.ambiguousDatabases.has(foldKey(database)))
+      combined !== undefined &&
+      (combined.unmappedAmbiguity ||
+        combined.ambiguousRelations.has(written) ||
+        combined.ambiguousRelations.has(foldedRelationKey(database, name)) ||
+        (database !== undefined && combined.ambiguousDatabases.has(foldKey(database))))
     ) {
       return undefined;
     }
     const placeholder = names.external(database, name);
-    placeholders.add(placeholder);
+    placeholders.set(placeholder.relation, placeholder);
     return {
       found: placeholder,
       key: names.relationKeyOf(placeholder, database, name),
@@ -1052,19 +1048,22 @@ const walk = (
           break;
         }
         const targets = node.children.filter((child) => child.kind === "QualifiedName");
-        // An external placeholder — a relation another document declares that an ALTER changed
-        // here — is never a rename source: renaming it would manufacture a managed destination
-        // subject for a relation this document does not own.
-        const externalSource = statement.renames.some((pair) => {
-          const source = names.relations.live(relationKey(pair.from.database, pair.from.name));
-          return source !== undefined && source.external;
-        });
+        const produced = new Set<string>();
+        // A source that no earlier pair of the statement produces and that no lifetime names
+        // becomes a placeholder, as an ALTER target does.
+        for (const { from, to } of statement.renames) {
+          const written = relationKey(from.database, from.name);
+          if (!produced.has(written) && names.relations.live(written) === undefined) {
+            changedRelation(from.database, from.name, index);
+          }
+          produced.add(relationKey(to.database, to.name));
+        }
         // Pairs apply left to right and atomically; a refused or invalid rename changes nothing.
-        const applied = externalSource ? undefined : names.renameTable(statement.renames, index);
+        const applied = names.renameTable(statement.renames, index);
         if (applied === undefined) {
-          // Typically another document declares a source. Each source that no earlier pair of the
+          // A source is refused or a destination is live. Each source that no earlier pair of the
           // statement produces stays an occurrence, keyed as DROP TABLE keys its targets.
-          const produced = new Set<string>();
+          produced.clear();
           for (const [order, { from, to }] of statement.renames.entries()) {
             const written = relationKey(from.database, from.name);
             const found = names.relations.live(written);
@@ -1105,12 +1104,16 @@ const walk = (
                   ...base,
                   fields: relationFields(to.database, to.name, selection),
                   scope: () => databaseScope(to.database),
-                  subject: () => ({
-                    table: relationIdentity(
-                      pair.created.relation.database,
-                      pair.created.relation.name,
-                    ),
-                  }),
+                  ...(placeholders.has(pair.created.relation)
+                    ? {}
+                    : {
+                        subject: () => ({
+                          table: relationIdentity(
+                            pair.created.relation.database,
+                            pair.created.relation.name,
+                          ),
+                        }),
+                      }),
                 }
               : { ...base, fields: { selection } },
           );
@@ -1182,7 +1185,7 @@ const walk = (
         // `names.dropDatabase` skips external lifetimes by design, but a placeholder is this
         // document's own change to another document's relation: an applied DROP DATABASE ends it
         // too, with ended key and scope suffixes and no live kind, subject or completion candidate.
-        for (const placeholder of placeholders) {
+        for (const placeholder of placeholders.values()) {
           if (
             placeholder.endedAt === undefined &&
             placeholder.relation.database === statement.name
@@ -1204,7 +1207,7 @@ const walk = (
         if (target === undefined || actionNodes.length !== statement.actions.length) {
           break;
         }
-        const resolution = alterTarget(statement.table.database, statement.table.name, index);
+        const resolution = changedRelation(statement.table.database, statement.table.name, index);
         if (resolution === undefined) {
           // Refused target: external-declared, case-ambiguous, or locally declared but not live.
           break;
@@ -1219,12 +1222,9 @@ const walk = (
         occur(token, key);
         site(token, index, "table", () => databaseScope(database), target.start === token.start);
         // The scope the target relation's columns are read in at the proven completion sites: the
-        // relation's own lifetime-aware scope when this document resolves it, plain otherwise, so
+        // relation's own lifetime-aware scope, which is plain for a running placeholder, so
         // another document's columns still match through equal opaque keys.
-        const targetColumnScope: Key =
-          found === undefined
-            ? () => relationKey(database, name)
-            : names.relationScope(found.relation);
+        const targetColumnScope = names.relationScope(found.relation);
         // MySQL reads every target column in the table as it is before the statement: all targets
         // resolve, then all dropped and replaced names end, before any action declares one, so a
         // statement can swap names or add a column under a name it frees.
@@ -1236,15 +1236,15 @@ const walk = (
         });
         for (const action of statement.actions) {
           const released = releasedColumn(action);
-          if (found !== undefined && released !== undefined) {
+          if (released !== undefined) {
             names.endColumn(found.relation, released, index);
           }
         }
-        // An added or new name declares into the target relation: managed, with its subject; the
-        // external placeholder of a context-declared relation, with plain keys and no subject;
-        // nowhere declared, no declaration at all. A column already live is not declared twice.
+        // An added or new name declares into the target relation: managed, with its subject; an
+        // external placeholder, with plain keys and no subject. A column already live is not
+        // declared twice.
         const addColumn = (column: string, node: SourceNode): void => {
-          if (found !== undefined && !found.relation.columns.live(column)) {
+          if (!found.relation.columns.live(column)) {
             declareColumn(found.relation, { database, name }, column, span(node), index, managed);
           }
         };

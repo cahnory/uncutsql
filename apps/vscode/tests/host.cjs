@@ -1011,9 +1011,14 @@ async function mysqlFolder(workspaceRoot) {
   const accountsPath = "schema/accounts.uncut.sql";
   const ordersPath = "schema/orders.uncut.sql";
   const tagsPath = "schema/tags.uncut.sql";
+  // `nickname` is added to `accounts` by another file, and referenced by a third one.
+  const nicknamePath = "schema/accounts-nickname.uncut.sql";
+  const badgesPath = "schema/badges.uncut.sql";
   const accounts = await open(accountsPath);
   const orders = await open(ordersPath);
   const tags = await open(tagsPath);
+  const nickname = await open(nicknamePath);
+  const badges = await open(badgesPath);
   const accountsText = accounts.getText();
   const ordersText = orders.getText();
 
@@ -1063,7 +1068,9 @@ async function mysqlFolder(workspaceRoot) {
     [column, column + 2],
     [`${accountsPath}:2`, "id int NOT NULL PRIMARY KEY"],
   );
+  const badgesText = badges.getText();
   await expectReferences(orders, fk, [
+    spot(badgesPath, badgesText, badgesText.indexOf("accounts")),
     spot(ordersPath, ordersText, fk),
     spot(accountsPath, accountsText, table),
   ]);
@@ -1123,23 +1130,36 @@ async function mysqlFolder(workspaceRoot) {
   // Completion of a table and of a column.
   const tables = [
     ["accounts", accountsPath],
+    ["badges", badgesPath],
     ["orders", ordersPath],
     ["tags", tagsPath],
   ];
   await expectCompletion(orders, "CREATE INDEX i ON ▮", "Struct", tables);
-  await expectCompletion(
-    orders,
-    "CREATE INDEX i ON accounts (▮",
-    "Field",
-    ["email", "id", "nickname"].map((name) => [name, accountsPath]),
-  );
+  await expectCompletion(orders, "CREATE INDEX i ON accounts (▮", "Field", [
+    ["email", accountsPath],
+    ["id", accountsPath],
+    ["nickname", nicknamePath],
+  ]);
+
+  // The column another file adds: its foreign key resolves, and its rename edits both files.
+  assert.deepEqual(severityOf(badges.uri, vscode.DiagnosticSeverity.Warning), []);
+  await renameRoundTrip({
+    at: nickname.getText().indexOf("nickname"),
+    back: "nickname",
+    doc: nickname,
+    expected: { [nicknamePath]: 2, [badgesPath]: 1 },
+    name: "handle",
+    resolves: { token: "handle)", uri: badges.uri },
+    text: "handle",
+  });
 
   // Rename of a table, then of a column, across files.
   await renameRoundTrip({
     at: table,
     back: "accounts",
     doc: accounts,
-    expected: { [accountsPath]: 2, [ordersPath]: 1 },
+    // In path order, as the extension emits the files.
+    expected: { [nicknamePath]: 1, [accountsPath]: 1, [badgesPath]: 1, [ordersPath]: 1 },
     name: "members",
     resolves: { token: "members (id)", uri: orders.uri },
     text: "members",

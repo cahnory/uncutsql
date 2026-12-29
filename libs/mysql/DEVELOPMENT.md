@@ -569,8 +569,11 @@ Every MySQL completion site is within ADR 0025 Decision 6 on the Apple M1 Pro, 2
   `AFTER` and key lists name the table it produces.
 - `CHANGE COLUMN` to a name that differs only by case declares nothing new. Index and constraint
   names are not renamable.
-- A `RENAME TABLE` this document cannot apply (another document declares a source) still records
-  its sources as occurrences.
+- `ALTER TABLE` and `RENAME TABLE` of a relation that no statement of the document declares work
+  on a placeholder, with or without a context: plain keys, declarations without subject. A refused
+  source (external, a name the document declares otherwise, ambiguous in the context) stays an
+  occurrence. A column that only another document declares keeps the key of the names written with
+  it, also after a rename.
 - `unresolvedNames` (ADR 0018 Decision 5) lists the identifiers of `CHECK` (`check`), `DEFAULT`
   and `ON UPDATE` (`default`), generated column (`generated`) and functional key part (`index`)
   expressions, and of a view's column list and query (`view`), in refused statements too.

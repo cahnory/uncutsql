@@ -165,7 +165,7 @@ User decisions of 2026-12-28: no compatibility layer; code with no production ca
 
 ### MYF-02 — Language service
 
-**Status (2026-12-29): done.** Every checkbox is ticked, and completion and analyze latency are recorded in [dialects-baseline.md](../dialects-baseline.md#mysql-completion-myf-02) and [libs/mysql/DEVELOPMENT.md](../../libs/mysql/DEVELOPMENT.md#language-service-analyze-speed-budget-myf-01-amendment-myf-02). A review fix is still to come: `ALTER` and `RENAME TABLE` of a table created in another file must declare their names without a context.
+**Status (2026-12-29): done.** Every checkbox is ticked, and completion and analyze latency are recorded in [dialects-baseline.md](../dialects-baseline.md#mysql-completion-myf-02) and [libs/mysql/DEVELOPMENT.md](../../libs/mysql/DEVELOPMENT.md#language-service-analyze-speed-budget-myf-01-amendment-myf-02). The review fix is done: `ALTER` and `RENAME TABLE` of a table created in another file declare their names without a context.
 
 - [x] Move PostgreSQL's `Lifetime`, `Space` and `space` from `libs/postgresql/src/script-lifetimes.ts` to core, with the key fold as a parameter; adapt SQLite's distinct lifetime walk (which has no `Space` or `space`) to it with `uppercaseAscii`, keeping both dialects' keys and output unchanged (ADR 0065 Decision 2.1).
 - [x] Define the script diagnostics frame in core with explicit adapters for PostgreSQL's precondition/outcome filters and `hasLocalFailure`, and SQLite's `undeclared`/`atEnd` handling and result shape; each dialect gives its codes and `declaredNames`, with diagnostics unchanged (Decision 2.2).
