@@ -84,6 +84,34 @@ test("mysql: the classification of type changes", () => {
     ["TINYTEXT CHARACTER SET utf8mb3", "TINYTEXT CHARACTER SET utf8mb4", "lossless"],
     ["VARCHAR(9)", "VARCHAR(9) CHARACTER SET latin1", "may_fail"],
     ["VARCHAR(9) CHARACTER SET latin1", "VARCHAR(9) CHARACTER SET ascii", "may_fail"],
+    ["ENUM('a','b')", "ENUM('b','a','c')", "lossless"],
+    ["ENUM('a','b')", "ENUM('a')", "may_fail"],
+    ["ENUM('a','b')", "ENUM('a','B')", "may_fail"],
+    ["ENUM('é') CHARACTER SET latin1", "ENUM('é') CHARACTER SET utf8mb4", "lossless"],
+    ["SET('a','b')", "SET('b','a','c')", "lossless"],
+    ["SET('a','b')", "SET('a')", "may_fail"],
+    ["ENUM('a','')", "SET('a')", "lossless"],
+    ["ENUM('a','b')", "SET('a')", "may_fail"],
+    ["SET('a','b')", "ENUM('a','b')", "may_fail"],
+    ["VARCHAR(9)", "ENUM('a')", "may_fail"],
+    ["TEXT", "SET('a','b')", "both"],
+    ["ENUM('a','bcd')", "VARCHAR(3)", "lossless"],
+    ["ENUM('a','bcd')", "CHAR(3)", "lossless"],
+    ["ENUM('a','bcd')", "VARCHAR(2)", "may_fail"],
+    ["ENUM('é')", "VARCHAR(3) CHARACTER SET ascii", "may_fail"],
+    ["ENUM('é')", "VARCHAR(3) CHARACTER SET latin1", "lossless"],
+    [
+      "ENUM('éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé')",
+      "TINYTEXT",
+      "may_fail",
+    ],
+    ["SET('ab','cd')", "VARCHAR(5)", "lossless"],
+    ["SET('ab','cd')", "VARCHAR(4)", "may_fail"],
+    ["SET('a','é')", "TEXT CHARACTER SET ascii", "may_fail"],
+    ["INT", "ENUM('1')", undefined],
+    ["ENUM('1')", "INT", undefined],
+    ["SET('1')", "BIGINT", undefined],
+    ["ENUM('a')", "VARBINARY(9)", undefined],
     // Refused: no predicates yet, or a conversion that reads the session.
     ["INT", "VARCHAR(20)", undefined],
     ["TIMESTAMP", "DATETIME", undefined],
@@ -464,6 +492,108 @@ test("mysql: an edited predicate, or one no retype drops, is not a guard", () =>
     assert.ok(
       flows.every((flow) => flow._tag !== "DataFlow" || flow.guard === undefined),
       edited,
+    );
+  }
+});
+
+test("mysql: ENUM and SET changes guard the exact text, and their guards are plumbing", () => {
+  const exact = "CAST(CAST(c AS CHAR) AS BINARY)";
+  for (const [from, to, first] of [
+    ["ENUM('a','b')", "ENUM('a','x')", `${exact} IN ('a', 'x')`],
+    ["ENUM('a','b')", "VARCHAR(0)", `${exact} NOT IN ('a', 'b')`],
+    ["SET('a','b')", "SET('a')", undefined],
+    ["VARCHAR(9)", "SET('a','')", undefined],
+    ["SET('a','b')", "VARCHAR(2)", "CHAR_LENGTH(c) <= 2"],
+  ] as const) {
+    const before = `CREATE TABLE t (c ${from})`;
+    for (const failure of [
+      { action: "accept_failure" },
+      { fallback: { literal: to === "VARCHAR(0)" ? null : "a" } },
+    ] as const) {
+      if (to === "VARCHAR(0)" && "fallback" in failure) {
+        continue;
+      }
+      const resolutions: Resolutions = {
+        "t.c:failure": failure,
+        ...(classify(from, to) === "both" ? { "t.c:loss": { action: "guard" } } : {}),
+      };
+      const script = migrationScript(
+        modelOf(before),
+        modelOf(`CREATE TABLE t (c ${to})`),
+        resolutions,
+      );
+      if (first !== undefined && "action" in failure) {
+        assert.equal(
+          scriptStatements(script)[0],
+          `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (${first})`,
+        );
+      }
+      for (const line of scriptStatements(script)) {
+        const parsed = Effect.runSync(document(schema, trivia).decode(`${line};`));
+        assert.equal(Effect.runSync(grammar.statement.encode(parsed[0]!)), line);
+      }
+      const flows = flowsOf(`${before};\n${script}`);
+      assert.ok(
+        flows.some((flow) => flow._tag === "DataFlow" && flow.guard?.kind === "type_change"),
+        script,
+      );
+      assert.deepEqual(
+        reviewed(before, `CREATE TABLE t (c ${to})`, resolutions, script),
+        { authored: 0, refusals: [] },
+        script,
+      );
+    }
+  }
+});
+
+test("mysql: appended and reordered labels ask nothing", () => {
+  for (const type of ["ENUM", "SET"]) {
+    assert.deepEqual(
+      scriptStatements(
+        migrationScript(
+          modelOf(`CREATE TABLE t (c ${type}('a','b'))`),
+          modelOf(`CREATE TABLE t (c ${type}('b','a','c'))`),
+        ),
+      ),
+      [`ALTER TABLE t MODIFY COLUMN c ${type}('b', 'a', 'c')`],
+    );
+  }
+});
+
+test("mysql: a fallback of an ENUM or SET change is a label of both types", () => {
+  for (const [from, to, value] of [
+    ["ENUM('a','b')", "ENUM('a')", "a"],
+    ["SET('a','x','b')", "SET('a','b')", "a,b"],
+    ["SET('a','x')", "SET('a')", ""],
+    ["VARCHAR(9)", "ENUM('a')", "a"],
+    ["ENUM('a','bcd')", "VARCHAR(2)", "a"],
+  ] as const) {
+    assert.equal(reasonOf(from, to, value), undefined, `${from} → ${to}: ${value}`);
+  }
+  const target = /does not fit the target type/;
+  const source = /not a value of the source type .*accept_failure/;
+  for (const [from, to, value, reason] of [
+    ["ENUM('a','b')", "ENUM('a')", "b", /violates a CHECK|does not fit/],
+    ["ENUM('a','b')", "ENUM('a')", "A", target],
+    ["ENUM('a','b')", "ENUM('a')", "a ", target],
+    ["ENUM('a','b')", "ENUM('a')", "1", target],
+    ["SET('a','b','x')", "SET('a','b')", "b,a", target],
+    ["SET('a','x')", "SET('a')", "x", target],
+    ["ENUM('b')", "ENUM('a')", "a", source],
+    ["ENUM('a','b')", "ENUM('a')", 1, target],
+  ] as const) {
+    assert.match(reasonOf(from, to, value) ?? "", reason, `${from} → ${to}: ${value}`);
+  }
+});
+
+test("mysql: a number is not converted to or from an ENUM or SET", () => {
+  for (const [from, to, through] of [
+    ["INT", "ENUM('a')", "index of an ENUM"],
+    ["SET('a')", "INT", "bitmask of a SET"],
+  ] as const) {
+    assert.match(
+      refusalsOf(`CREATE TABLE t (c ${from})`, `CREATE TABLE t (c ${to})`)[0]!,
+      new RegExp(`MySQL converts through the ${through} label, not its text`),
     );
   }
 });

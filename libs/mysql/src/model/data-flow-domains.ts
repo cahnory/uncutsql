@@ -132,6 +132,41 @@ const byteGrowth = (from: string | undefined, to: string | undefined): number =>
   return same ? 1 : 3;
 };
 
+export type MemberType = Extract<DataType, { readonly name: "enum" | "set" }>;
+
+export const isMemberType = (type: DataType): type is MemberType =>
+  type.name === "enum" || type.name === "set";
+
+/**
+ * The characters MySQL's latin1 holds beyond ASCII: it is cp1252 with the bytes cp1252 leaves
+ * undefined read as the C1 controls of the same number.
+ */
+const latin1Characters = "\u0081\u008d\u008f\u0090\u009d\u00a0-\u00ff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+const latin1Beyond = new RegExp(`[${latin1Characters}]`, "u");
+
+/** A character that each narrower charset does not hold, as a pattern of MySQL. */
+export const unrepresentable: Readonly<Record<string, string>> = {
+  ascii: "[^[:ascii:]]",
+  latin1: `[^[:ascii:]${latin1Characters}]`,
+  utf8mb3: "[\u{10000}-\u{10ffff}]",
+};
+
+const holdsCharacter = (charset: string, character: string): boolean => {
+  const code = character.codePointAt(0)!;
+  if (charset === "utf8mb3") {
+    return code <= 0xff_ff;
+  }
+  return code <= 0x7f || (charset === "latin1" && latin1Beyond.test(character));
+};
+
+/** Whether the target of a change of charset is one whose characters and widths are not known. */
+export const unknownCharset = (from: DataType, to: DataType): boolean => {
+  const charset = charsetOf(to);
+  return (
+    charset !== undefined && charset !== charsetOf(from) && !Object.hasOwn(charWidths, charset)
+  );
+};
+
 /** What a value of a text column must satisfy to be stored in another text column. */
 export interface TextChecks {
   /** The bytes the target holds, when a source value can take more. */
@@ -162,7 +197,7 @@ export const textChecks = (
   const source = from as TextType;
   const own = charsetOf(from);
   const charset = charsetOf(to);
-  if (charset !== undefined && charset !== own && !Object.hasOwn(charWidths, charset)) {
+  if (unknownCharset(from, to)) {
     return "unsupported";
   }
   const length = "length" in source ? source.length : undefined;
@@ -190,6 +225,61 @@ export const textChecks = (
   };
 };
 
+/** The checks of a text column that `value` fails: none when the column stores it unchanged. */
+export const failedChecks = (to: DataType, value: string): TextChecks => {
+  const charset = charsetOf(to);
+  const characters = [...value];
+  const bytes =
+    charset === "ascii" || charset === "latin1"
+      ? characters.length
+      : new TextEncoder().encode(value).length;
+  const limit = textBytes[to.name];
+  return {
+    ...("length" in to && characters.length > to.length ? { characters: to.length } : {}),
+    ...(limit !== undefined && bytes > limit ? { bytes: limit } : {}),
+    ...(charset !== undefined &&
+    Object.hasOwn(unrepresentable, charset) &&
+    !characters.every((character) => holdsCharacter(charset, character))
+      ? { repertoire: charset }
+      : {}),
+  };
+};
+
+const fitsText = (to: DataType, value: string): boolean =>
+  Object.keys(failedChecks(to, value)).length === 0;
+
+/**
+ * The labels of an `ENUM`, or the members of a `SET`, that a column of `to` does not store as the
+ * same text. Labels match by exact text (ADR 0065 Decision 6, Precision n).
+ */
+export const droppedLabels = (from: MemberType, to: DataType): readonly string[] => {
+  if (isMemberType(to)) {
+    // The empty text of an ENUM is the empty SET.
+    const empty = from.name === "enum" && to.name === "set";
+    return from.values.filter((label) => !to.values.includes(label) && !(empty && label === ""));
+  }
+  return from.values.filter((label) => !fitsText(to, label));
+};
+
+/** Whether every stored value of an `ENUM` or `SET` column is stored as the same text in `to`. */
+const keepsLabels = (from: MemberType, to: DataType): boolean => {
+  if (textTypes.has(to.name)) {
+    if (unknownCharset(from, to)) {
+      return false;
+    }
+    // The longest value of a SET joins all its members.
+    return from.name === "enum"
+      ? droppedLabels(from, to).length === 0
+      : fitsText(to, from.values.join(","));
+  }
+  // The whole text of a SET is rarely one label.
+  return (
+    isMemberType(to) &&
+    !(from.name === "set" && to.name === "enum") &&
+    droppedLabels(from, to).length === 0
+  );
+};
+
 /**
  * Whether the two types hold the same values, so that no conversion happens between them. A column
  * without a declared charset may hold characters that take more bytes in `utf8mb4`.
@@ -213,6 +303,10 @@ export const lossless = (from: DataType, to: DataType): boolean => {
       checks.repertoire === undefined &&
       checks.spaces !== "stripped"
     );
+  }
+  // The labels of an ENUM or SET decide, charsets included.
+  if (isMemberType(from)) {
+    return keepsLabels(from, to);
   }
   const charset = narrowCharset(to);
   if (charset !== undefined && charset !== narrowCharset(from)) {
@@ -253,17 +347,7 @@ export const lossless = (from: DataType, to: DataType): boolean => {
   if ((from.name === "datetime" || from.name === "timestamp") && to.name === "datetime") {
     return from.fsp <= to.fsp;
   }
-  if (from.name !== "enum") {
-    return false;
-  }
-  const length = Math.max(...from.values.map((value) => [...value].length));
-  if (to.name === "varchar") {
-    return length <= to.length;
-  }
-  // A character takes at most four bytes.
-  return (
-    textRanks.includes(to.name) && length * 4 <= (textBytes[to.name] ?? Number.POSITIVE_INFINITY)
-  );
+  return false;
 };
 
 /** How MySQL converts a value of `from` to `to` when it assigns it. */

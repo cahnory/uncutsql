@@ -19,6 +19,9 @@ import type { CastType } from "../codecs/expression/cast-type.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import {
   domainOfType,
+  droppedLabels,
+  failedChecks,
+  isMemberType,
   lossless,
   sameType,
   storedConstant,
@@ -26,6 +29,8 @@ import {
   textTypes,
   typeLabel,
   typeOf,
+  unknownCharset,
+  unrepresentable,
 } from "../model/data-flow-domains.ts";
 import type { Constant, TextChecks } from "../model/data-flow-domains.ts";
 import { loweredCondition } from "../model/data-flow-values.ts";
@@ -346,16 +351,6 @@ const keptNumber = (
 // ---------------------------------------------------------------------------
 // Text types.
 
-/**
- * A character that each narrower charset does not hold. MySQL's latin1 is cp1252 with the bytes
- * cp1252 leaves undefined read as the C1 controls of the same number.
- */
-const unrepresentable: Readonly<Record<string, string>> = {
-  ascii: "[^[:ascii:]]",
-  latin1: "[^[:ascii:]\u0081\u008d\u008f\u0090\u009d\u00a0-\u00ff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]",
-  utf8mb3: "[\u{10000}-\u{10ffff}]",
-};
-
 const textConversion = (
   checks: TextChecks,
   from: DataType,
@@ -409,6 +404,86 @@ const textConversion = (
 };
 
 // ---------------------------------------------------------------------------
+// ENUM and SET.
+
+/** `value` as the bytes of its text, whatever the charset and collation of the column. */
+const exactText = (value: Expression): Expression =>
+  cast(cast(value, { name: "char" }), { name: "binary" });
+
+/** Whether the exact text of `value` is one of `labels`, or with `negated` none of them. */
+const oneOf = (value: Expression, labels: readonly string[], negated = false): Expression => ({
+  _tag: "InExpression",
+  expression: exactText(value),
+  list: [...new Set(labels)].map(text),
+  negated,
+});
+
+/**
+ * Whether every member of `value` is exactly one of `labels`. Each member is wrapped in its own
+ * commas and each label removed, so that nothing is left; a regular expression would exceed its
+ * stack limit on a long text.
+ */
+const membersOf = (value: Expression, labels: readonly string[]): Expression => {
+  const exact = exactText(value);
+  const wrapped = call(
+    "CONCAT",
+    text(","),
+    call("REPLACE", exact, text(","), text(",,")),
+    text(","),
+  );
+  // The empty label last: removed earlier, it would join the members around a boundary.
+  const left = [...new Set(labels)]
+    .toSorted((first, second) => Number(first === "") - Number(second === ""))
+    .reduce((rest, label) => call("REPLACE", rest, text(`,${label},`), text("")), wrapped);
+  return {
+    _tag: "LogicalExpression",
+    left: binary(exact, "=", text("")),
+    operator: "OR",
+    right: binary(left, "=", text("")),
+  };
+};
+
+/** Whether the members of `value`, all of them labels, follow their order and appear once. */
+const inOrder = (value: Expression, labels: readonly string[]): Expression => {
+  const exact = exactText(value);
+  const ordered = [...new Set(labels)].map((label) =>
+    call("IF", call("FIND_IN_SET", text(label), exact), text(label), { _tag: "NullLiteral" }),
+  );
+  return binary(call("CONCAT_WS", text(","), ...ordered), "=", exact);
+};
+
+/** The predicates of a conversion from or to an `ENUM` or `SET` that is not lossless. */
+const memberConversion = (
+  from: DataType,
+  to: DataType,
+  value: Expression,
+): ReturnType<typeof textConversion> | "unsupported" => {
+  const none = { convertible: undefined, kept: undefined };
+  const textual = textTypes.has(from.name);
+  if (isMemberType(to)) {
+    if (!textual && !isMemberType(from)) {
+      return "unsupported";
+    }
+    if (to.name === "enum") {
+      return { ...none, convertible: oneOf(value, to.values) };
+    }
+    if (from.name === "enum") {
+      return { ...none, convertible: oneOf(value, [...to.values, ""]) };
+    }
+    return {
+      convertible: membersOf(value, to.values),
+      kept: textual ? inOrder(value, to.values) : undefined,
+    };
+  }
+  if (!isMemberType(from) || !textTypes.has(to.name) || unknownCharset(from, to)) {
+    return "unsupported";
+  }
+  return from.name === "enum"
+    ? { ...none, convertible: oneOf(value, droppedLabels(from, to), true) }
+    : textConversion(failedChecks(to, from.values.join(",")), from, to, value);
+};
+
+// ---------------------------------------------------------------------------
 // Conversions.
 
 const generation = (column: DatabaseColumn) =>
@@ -446,6 +521,12 @@ export const typeConversion = ({
     kept = keptNumber(source, target, value);
   } else if (typeof checks === "object") {
     ({ convertible, kept } = textConversion(checks, from, to, value));
+  } else if ((isMemberType(from) || isMemberType(to)) && !lossless(from, to)) {
+    const found = memberConversion(from, to, value);
+    if (found === "unsupported") {
+      return found;
+    }
+    ({ convertible, kept } = found);
   } else {
     return lossless(from, to) ? { classification: "lossless" } : "unsupported";
   }
@@ -519,6 +600,11 @@ export const typeChangeRefusal = (change: TypeChange): string | undefined => {
   const pair = `changing ${typeLabel(from)} to ${typeLabel(to)}`;
   if (readsSession(from, to)) {
     return `${pair} is not supported, because the result depends on the session time_zone or the current date; ${addColumn}, converting with CONVERT_TZ`;
+  }
+  const members = [from, to].find(isMemberType);
+  if (members && (numberOf(from) || numberOf(to))) {
+    const through = members.name === "enum" ? "index of an ENUM" : "bitmask of a SET";
+    return `${pair} is not supported, because MySQL converts through the ${through} label, not its text; ${addColumn}`;
   }
   if (conversion === "unsupported") {
     return `${pair} is not supported yet; ${addColumn}`;
@@ -620,6 +706,10 @@ const storedUnchanged = (
     return undefined;
   }
   const stored: ValueDomain = { null: "never", values: [domain] };
+  // The domain of a SET lists its members, not the sets of them that `storedConstant` proves.
+  if (type.name === "set") {
+    return stored;
+  }
   const column = { nullable: false, values: [domainOfType(type)!] };
   return fitsInto(stored, column)._tag === "Fits" ? stored : undefined;
 };
@@ -647,7 +737,8 @@ const validateFallback = (
   } else {
     const source = numberOf(from);
     const target = numberOf(to);
-    const textual = textTypes.has(to.name);
+    const string = (type: DataType) => textTypes.has(type.name) || isMemberType(type);
+    const textual = string(to);
     const form = textual ? "string" : to.name === "boolean" ? "boolean" : "number";
     const fits =
       (target !== undefined || textual) && typeof value === form
@@ -658,7 +749,7 @@ const validateFallback = (
     }
     stored = fits;
     if (
-      !(textual ? textTypes.has(from.name) : source) ||
+      !(textual ? string(from) : source) ||
       storedUnchanged(from, value as number | boolean | string) === undefined ||
       // A decimal or floating value of 2^63 or more does not convert to an integer unchanged.
       (source &&
@@ -669,7 +760,7 @@ const validateFallback = (
       return `The fallback literal is not a value of the source type ${typeLabel(from)}, in which the UPDATE writes it before the conversion; answer accept_failure.`;
     }
   }
-  const accepted = domainOfType(to);
+  const accepted = to.name === "set" ? undefined : domainOfType(to);
   return fitsInto(stored, {
     checks: checksOf(after),
     nullable: nullable(after.column),

@@ -545,6 +545,254 @@ const registerTextProbes = (
   );
 };
 
+// ---------------------------------------------------------------------------
+// ENUM and SET.
+
+const labels = ["a", "b", "2", "é", "ss", "x.(|'", "日本"];
+const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+const list = (values: readonly string[]) => values.map(quote).join(", ");
+const enumOf = (...values: readonly string[]) => `ENUM(${list(values)})`;
+const setOf = (...values: readonly string[]) => `SET(${list(values)})`;
+
+/** A value no strict session writes: the empty error value of an ENUM. */
+const errorValue = "error value";
+
+const memberValues = [
+  ...[
+    ...labels,
+    "",
+    "A",
+    "a ",
+    "e",
+    "ß",
+    "0",
+    "1",
+    "3",
+    "02",
+    " 2",
+    "2 ",
+    "abc",
+    "a,b",
+    "b,a",
+    "a,a",
+    "a ,b",
+    "A,b",
+    "a,",
+    "a\n",
+    "a,2,é,ss,x.(|',日本",
+    "é,日本",
+    "é".repeat(128),
+  ].map(quote),
+  "REPEAT('a,', 200000)",
+  "CONCAT(REPEAT('a,', 200000), 'b')",
+  "CONCAT(REPEAT('a,', 200000), 'z')",
+  "NULL",
+  errorValue,
+];
+
+const memberShapes = [
+  enumOf(...labels),
+  enumOf("日本", "new", ...labels.slice(0, -1)),
+  enumOf("a", "x"),
+  enumOf("A", "b", "e", "ß", "x"),
+  enumOf("a", "b", ""),
+  `${enumOf("a", "b", "é")} CHARACTER SET latin1`,
+  `${enumOf("a", "A", "e")} COLLATE utf8mb4_bin`,
+  enumOf("é".repeat(128), "a"),
+  setOf(...labels),
+  setOf("", "a", "b"),
+  setOf(...labels, ...Array.from({ length: 57 }, (_, index) => `m${index}`)),
+  setOf("日本", "new", ...labels.slice(0, -1)),
+  setOf("a", "x"),
+  setOf("A", "b", "e", "ß", "x"),
+  setOf("b", "a"),
+  `${setOf("a", "b", "é")} CHARACTER SET latin1`,
+  setOf("é".repeat(128), "a"),
+];
+
+const memberTextShapes = [
+  "CHAR(1)",
+  "CHAR(20)",
+  "VARCHAR(1)",
+  "VARCHAR(20)",
+  "VARCHAR(20) CHARACTER SET latin1",
+  "VARCHAR(200) CHARACTER SET ascii",
+  "TINYTEXT",
+  "TEXT",
+  "LONGTEXT",
+];
+
+const isSet = (type: string) => type.startsWith("SET");
+const isEnum = (type: string) => type.startsWith("ENUM");
+// An empty member says nothing, even where the empty text is a label.
+const members = (value: string) =>
+  JSON.stringify([...new Set(value.split(",").filter(Boolean))].toSorted());
+
+/** Stores `value` in `t`, or reports that the column type does not take it. */
+const store = async (client: Connection, value: string): Promise<boolean> =>
+  (await errnoOf(
+    client,
+    value === errorValue
+      ? "INSERT IGNORE INTO t VALUES ('zzz')"
+      : `INSERT INTO t VALUES (${value})`,
+  )) === undefined;
+
+const checkMemberPair = async (
+  client: Connection,
+  from: string,
+  to: string,
+  failures: Failure[],
+) => {
+  const conversion = typeConversion({
+    after: { column: columnOf(to) },
+    before: { column: columnOf(from) },
+  });
+  if (conversion === undefined) {
+    return;
+  }
+  assert.ok(conversion !== "unsupported", `${from} → ${to} is unsupported`);
+  const guards = encodedGuards(conversion);
+  for (const value of memberValues) {
+    if (value === errorValue && !isEnum(from)) {
+      continue;
+    }
+    await client.query("DROP TABLE IF EXISTS t");
+    await client.query(`CREATE TABLE t (c ${from})`);
+    if (!(await store(client, value))) {
+      continue;
+    }
+    const source = await valueOf(client, textRead);
+    const label = `${from} → ${to}: ${value.slice(0, 60)}`;
+    const passed = await passing(client, guards, label, failures);
+    const refused = (await errnoOf(client, `ALTER TABLE t MODIFY c ${to}`)) !== undefined;
+    const stored = refused ? "" : await valueOf(client, textRead);
+    // Between SET types, and from a text to a SET, the order and repetition of members are no
+    // failure.
+    let convertible =
+      !refused &&
+      (isSet(to) && !isEnum(from) ? members(stored) === members(source) : stored === source);
+    const kept = !refused && (isSet(from) && isSet(to) ? convertible : stored === source);
+    // Stricter than the server: the empty value of an ENUM or SET that is no label of the target
+    // ENUM is the error value, which the server stores without an error.
+    if (
+      convertible &&
+      conversion.convertible !== undefined &&
+      source === "" &&
+      (isEnum(from) || isSet(from)) &&
+      isEnum(to) &&
+      !(columnOf(to).dataType as unknown as { values: readonly string[] }).values.includes("")
+    ) {
+      convertible = false;
+    }
+    if (!agrees(conversion, { convertible, kept, passed })) {
+      failures.push({ case: label, found: { convertible, kept, passed, refused, source } });
+    }
+  }
+};
+
+const registerMemberProbes = (
+  native: (name: string, body: (client: Connection) => Promise<void>) => void,
+): void => {
+  const assertNone = (failures: readonly Failure[]) =>
+    assert.deepEqual(failures.slice(0, 40), [], `${failures.length} mismatches`);
+
+  for (const from of memberShapes) {
+    native(`MYF-07: guard predicates match MODIFY from ${from.slice(0, 60)}`, async (client) => {
+      const failures: Failure[] = [];
+      for (const to of [...memberShapes, ...memberTextShapes]) {
+        await checkMemberPair(client, from, to, failures);
+      }
+      assertNone(failures);
+    });
+  }
+
+  for (const from of ["CHAR(20)", "VARCHAR(20)", "VARCHAR(20) CHARACTER SET latin1", "LONGTEXT"]) {
+    native(`MYF-07: guard predicates match MODIFY from ${from} to ENUM and SET`, async (client) => {
+      const failures: Failure[] = [];
+      for (const to of memberShapes) {
+        await checkMemberPair(client, from, to, failures);
+      }
+      assertNone(failures);
+    });
+  }
+
+  native("MYF-07: the guard rejects what the server matches loosely", async (client) => {
+    const target = ["a", "e", "ß", "x"];
+    for (const [from, value, to, stored] of [
+      // Letter case, accent and trailing spaces.
+      ["VARCHAR(9)", "A", enumOf(...target), "a"],
+      ["VARCHAR(9)", "é", enumOf(...target), "e"],
+      ["VARCHAR(9)", "ss", enumOf(...target), "ß"],
+      ["VARCHAR(9)", "a ", enumOf(...target), "a"],
+      // A text read as an index, a removed numeric label included.
+      ["VARCHAR(9)", "2", enumOf("a", "x"), "x"],
+      ["VARCHAR(9)", "02", enumOf("a", "x"), "x"],
+      [enumOf("a", "2"), "2", enumOf("a", "x"), "x"],
+      ["VARCHAR(9)", "0", enumOf("a", "x"), ""],
+      // Letter case, repetition, order and the bitmask of a SET.
+      ["VARCHAR(9)", "A", setOf("a", "b"), "a"],
+      ["VARCHAR(9)", "a ", setOf("a", "b"), "a"],
+      ["VARCHAR(9)", "3", setOf("a", "b"), "a,b"],
+      [setOf("a", "3"), "3", setOf("a", "b"), "a,b"],
+    ] as const) {
+      const label = `${from} '${value}' → ${to}`;
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(`CREATE TABLE t (c ${from})`);
+      await client.query("INSERT INTO t VALUES (?)", [value]);
+      const conversion = typeConversion({
+        after: { column: columnOf(to) },
+        before: { column: columnOf(from) },
+      });
+      assert.ok(typeof conversion === "object" && conversion.convertible, label);
+      const check = encode("__uncutsql_guard_1", conversion.convertible);
+      assert.equal(await errnoOf(client, `ALTER TABLE t ADD ${check}`), 3819, label);
+      await client.query(`ALTER TABLE t MODIFY c ${to}`);
+      assert.equal(await valueOf(client, textRead), stored, label);
+    }
+  });
+
+  native("MYF-07: a fallback replaces a removed label", async (client) => {
+    for (const [from, to, literal, rows, expected] of [
+      [enumOf("a", "2", "b"), enumOf("b", "a"), "a", ["a", "2", "b"], ["a", "a", "b"]],
+      [
+        setOf("a", "x", "b"),
+        setOf("a", "b"),
+        "a,b",
+        ["x", "a,x", "b", ""],
+        ["a,b", "a,b", "b", ""],
+      ],
+      [setOf("a", "x"), enumOf("a", "x"), "x", ["a", "a,x"], ["a", "x"]],
+      ["VARCHAR(9)", enumOf("a", "b"), "b", ["a", "A", "2"], ["a", "b", "b"]],
+      [enumOf("a", "abcd"), "VARCHAR(3)", "a", ["a", "abcd"], ["a", "a"]],
+    ] as const) {
+      const table = (type: string) => `CREATE TABLE t (i INT NOT NULL, c ${type}, PRIMARY KEY (i))`;
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(table(from));
+      for (const [index, value] of rows.entries()) {
+        await client.query("INSERT INTO t VALUES (?, ?)", [index, value]);
+      }
+      const conversion = typeConversion({
+        after: { column: columnOf(to) },
+        before: { column: columnOf(from) },
+      });
+      assert.ok(typeof conversion === "object");
+      const script = migrationScript(modelOf(table(from)), modelOf(table(to)), {
+        "t.c:failure": { fallback: { literal } },
+        ...(conversion.kept ? { "t.c:loss": { action: "accept_loss" } } : {}),
+      });
+      for (const statement of scriptStatements(script)) {
+        await client.query(statement);
+      }
+      const [found] = await client.query<RowDataPacket[]>("SELECT c FROM t ORDER BY i");
+      assert.deepEqual(
+        found.map(({ c }) => c),
+        expected,
+        `${from} → ${to}`,
+      );
+    }
+  });
+};
+
 export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: string): void => {
   const native = (name: string, body: (client: Connection) => Promise<void>): void => {
     test(name, { skip: server.skip }, () =>
@@ -556,6 +804,7 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
   };
 
   registerTextProbes(native);
+  registerMemberProbes(native);
 
   for (const from of numbers) {
     native(`MYF-07: guard predicates match MODIFY from ${from}`, async (client) => {

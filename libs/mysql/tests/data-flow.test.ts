@@ -403,6 +403,28 @@ test("mysql: an assignment between text charsets converts only when bytes can gr
   assert.equal(mayError("u", "w"), false);
 });
 
+test("mysql: an assignment between ENUM and SET columns errs only when a label can be lost", () => {
+  const tables = `CREATE TABLE t (
+    e ENUM('a', 'b'), f ENUM('b', 'a', 'c'), s SET('a', 'b'), r SET('b', 'a'),
+    v VARCHAR(3), w VARCHAR(1), l VARCHAR(2)
+  );`;
+  const mayError = (source: string, target: string) =>
+    (
+      bare(values(`${tables} UPDATE t SET ${target} = ${source};`)[target]) as {
+        readonly mayError: boolean;
+      }
+    ).mayError;
+  assert.equal(mayError("e", "f"), false);
+  assert.equal(mayError("f", "e"), true);
+  assert.equal(mayError("e", "s"), false);
+  assert.equal(mayError("s", "r"), false);
+  assert.equal(mayError("s", "e"), true);
+  assert.equal(mayError("s", "v"), false);
+  assert.equal(mayError("s", "l"), true);
+  assert.equal(mayError("e", "w"), false);
+  assert.equal(mayError("v", "e"), true);
+});
+
 test("mysql: a literal the column would store differently is altered", () => {
   const types = {
     a: "INT",

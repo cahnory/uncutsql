@@ -796,10 +796,11 @@ ADR 0065 Decision 6. `src/migration/type-change.ts` holds the classification, th
 refusals and `dialect.typeChange`. `conversionKind` is `implicit`.
 
 **Pairs.** Predicates exist between all number types (integers, `BOOLEAN`, `DECIMAL`, `FLOAT`,
-`DOUBLE`) and between all of `CHAR`, `VARCHAR` and the four `TEXT` types, charset changes
-included, in every direction. Any other pair is allowed only when it is lossless (`lossless` in
+`DOUBLE`), between all of `CHAR`, `VARCHAR` and the four `TEXT` types, charset changes
+included, in every direction, and between `ENUM`, `SET` and those text types. Any other pair is allowed only when it is lossless (`lossless` in
 `model/data-flow-domains.ts`; a collation alone and `BOOLEAN` ↔ `TINYINT` are lossless) and is
-refused otherwise, including `ENUM` and `SET` label changes. No number or text pair is refused for
+refused otherwise. A number to or from an `ENUM` or `SET` is refused: MySQL converts through the
+index of an `ENUM` label or the bitmask of a `SET`, not the text. No number or text pair is refused for
 want of a predicate: `ascii`, `latin1` and `utf8mb3` have a repertoire test and `utf8mb4` needs
 none. A profile's own charset as the target of a change of charset is refused
 (`UnsupportedTypeChange`).
@@ -843,6 +844,33 @@ Server facts (MySQL 8.4.13.1):
 - The strict `MODIFY` cuts excess trailing tabs and line breaks too, also where it refuses excess
   spaces. The guards count them as part of the value, so they are stricter than the server there.
 
+**`ENUM` and `SET` predicates** (Precision n). Labels match by exact text: the bytes of
+`CAST(c AS CHAR)`, whatever the collation and charset of the column. A label kept only in another
+letter case is removed. A charset change is decided from the labels.
+
+| Pair                   | Lossless when                                 | `convertible`                                     | `kept`                                   |
+| ---------------------- | --------------------------------------------- | ------------------------------------------------- | ---------------------------------------- |
+| `ENUM` → `ENUM`        | every source label is a target label          | the value is a target label                       | none                                     |
+| `SET` → `SET`          | every source member is a target member        | every member is a target member                   | none                                     |
+| `ENUM` → `SET`         | every source label is a target member or `''` | the value is a target member or `''`              | none                                     |
+| `SET` or text → `ENUM` | never                                         | the whole text is a target label                  | none                                     |
+| text → `SET`           | never                                         | every member is a target member                   | members appear once, in the target order |
+| `ENUM` → text          | the target stores every label unchanged       | the value is none of the labels it does not store | none                                     |
+| `SET` → text           | the target stores the join of all members     | the text predicates of the failing checks         | none                                     |
+
+Members are tested by removing each `,label,` from the wrapped value (`REPLACE`), and their order
+with `FIND_IN_SET` and `CONCAT_WS`. A regular expression is not used: on a long `LONGTEXT` it
+exceeds its stack limit and the `CHECK` fails.
+
+Server facts (MySQL 8.4.13.1), each rejected by the guard:
+
+- The strict `MODIFY` matches labels under the collation (letter case, `é` to `e`, `ss` to `ß`) and
+  trailing spaces.
+- A text that is no label is read as an index (`'2'`, `'02'`, a removed label `'2'`; `'0'` stores the
+  error value `''` without an error) or, for a `SET`, as a bitmask.
+- The empty value of an `ENUM` or `SET` survives a `MODIFY` to an `ENUM` without a `''` label. The
+  guard is stricter than the server there.
+
 **Refusals** (`UnsupportedTypeChange`): a conversion that is not lossless on an `AUTO_INCREMENT`
 column or on a child foreign-key column with `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE
 CASCADE | SET NULL | SET DEFAULT`; `TIMESTAMP` to or from another type and `TIME` to `DATE` or
@@ -854,7 +882,7 @@ the migration, numbered in the same sequence; the `ALTER TABLE` of phase 7 start
 
 **Fallback.** `validateFallback` accepts a literal that both the source and the target column
 store unchanged (`storedConstant` and core's `fitsInto`), of the target's JSON form (boolean for
-`BOOLEAN`, string for a text type, number otherwise; to or from a narrower charset only printable
+`BOOLEAN`, string for a text type, `ENUM` or `SET`, number otherwise; to or from a narrower charset only printable
 ASCII is proven), `NULL` only when the column is nullable on both sides, and no
 `CHECK` of the target table evaluates to false for it (`IN` and `BETWEEN` are read as comparisons;
 a part core cannot evaluate is left to the server). A decimal or floating source takes no literal of
