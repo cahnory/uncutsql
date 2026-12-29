@@ -268,6 +268,8 @@ migration lock. History tables are never extracted.
   triggers, functions, procedures and events. A refused column, constraint or engine drops its
   table; a refused index goes alone unless a foreign key needs it.
 - **Definitions** come from the profile's fingerprint statements; `restoreDefinitions` reads them.
+  Each inspected view whose `VIEW_DEFINITION` holds a `'` is also read with `SHOW CREATE VIEW`
+  (`viewStatement`), in the same snapshot, for its charset introducers.
 - **Omissions** (`src/omissions.ts`). Besides the refusals: table, column and index comments and
   table options (their table is kept); a view that reads a relation the server no longer has;
   the functions of unmanaged databases that are read; the foreign keys of a loop of tables, whose tables are dropped; and every unit that depends on an omitted one

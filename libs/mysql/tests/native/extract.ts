@@ -96,7 +96,19 @@ const catalogTexts = async (
         table: identity(row),
         text: String(row["text"]),
       })),
-      views: views.map((row) => ({ text: String(row["text"]), view: identity(row) })),
+      views: await Promise.all(
+        views.map(async (row) => {
+          const [created] = await client.query<RowDataPacket[]>("SHOW CREATE VIEW ??.??", [
+            row["db"],
+            row["tbl"],
+          ]);
+          return {
+            statement: String(created[0]!["Create View"]),
+            text: String(row["text"]),
+            view: identity(row),
+          };
+        }),
+      ),
     },
   };
 };
@@ -135,6 +147,7 @@ const source = `
   );
   CREATE VIEW v AS SELECT a, a + 1 AS n FROM t WHERE a > 0 ORDER BY a LIMIT 3;
   CREATE VIEW ${other}.w AS SELECT id FROM ${other}.p UNION SELECT id FROM t;
+  CREATE VIEW plain AS SELECT \x27z\x27 AS z, a FROM t;
 `;
 
 const refusedSource = `
@@ -174,11 +187,14 @@ export const registerExtractProbes = (server: NativeServer): void => {
 
   test("extract: catalog texts it cannot restore are refused", { skip: server.skip }, async () => {
     await server.withDatabase(async (client) => {
+      // The grammar does not read introducers, so the server creates this view from its own text.
+      await client.query("CREATE VIEW introduced AS SELECT _latin1\x27z\x27 AS a");
       // The catalog writes the enum member as "?", so the live model holds that.
       const { model, refusals } = await restored(
         client,
         refusedSource,
-        refusedSource.replace("ENUM('a', '😀')", "ENUM('a', '?')"),
+        `${refusedSource.replace("ENUM('a', '😀')", "ENUM('a', '?')")}
+          CREATE VIEW introduced AS SELECT 'z' AS a;`,
       );
       const [type] = await client.query<RowDataPacket[]>(
         "SELECT COLUMN_TYPE AS type FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'members'",
@@ -201,7 +217,11 @@ export const registerExtractProbes = (server: NativeServer): void => {
       assert.equal(reasons.get("emoji.a"), `the default holds "?", ${lost}`);
       assert.match(reasons.get("joined")!, /^definition text is not one complete query: /);
       assert.equal(reasons.get("lost"), `a string literal holds "?", ${lost}`);
-      assert.equal(refusals.length, 7);
+      assert.equal(
+        reasons.get("introduced"),
+        "SHOW CREATE VIEW writes the charset introducer _latin1, which the grammar does not read yet",
+      );
+      assert.equal(refusals.length, 8);
       assert.deepEqual(
         model.tables.map((table) => table.name),
         ["x", "z"],

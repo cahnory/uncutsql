@@ -7,7 +7,7 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { MysqlSession } from "./connection.ts";
 import type { MysqlExecutionError } from "./error.ts";
-import { databaseList, historyTables, query } from "./inspect.ts";
+import { databaseList, historyTables, query, text } from "./inspect.ts";
 
 /** The name the connection's database takes in a fingerprint. */
 export const defaultDatabase = "<default>";
@@ -18,13 +18,6 @@ export const defaultDatabase = "<default>";
  * different connection databases give equal fingerprints.
  */
 export type CatalogFingerprint = { readonly [entry: string]: string };
-
-const text = (value: unknown): string => {
-  if (value === null || value === undefined) {
-    return "";
-  }
-  return value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value);
-};
 
 /** The fingerprint statements, by entry kind. */
 export type FingerprintQuery = "check" | "column" | "expression" | "view";
@@ -79,6 +72,8 @@ export interface ExtractCatalogQueries {
    * (`function`, `table` or `view`, or NULL for a relation the server no longer has).
    */
   readonly viewReadings: (databases: string) => string;
+  /** The statement that created a view, in the `Create View` column. */
+  readonly viewStatement: (database: string, view: string) => string;
 }
 
 /** MySQL 8.4's extract statements. */
@@ -111,6 +106,10 @@ export const mysqlExtractCatalogQueries: ExtractCatalogQueries = Object.freeze({
       WHERE u.VIEW_SCHEMA IN (${databases})
     UNION ALL SELECT TABLE_SCHEMA, TABLE_NAME, SPECIFIC_SCHEMA, SPECIFIC_NAME, 'function'
       FROM INFORMATION_SCHEMA.VIEW_ROUTINE_USAGE WHERE TABLE_SCHEMA IN (${databases})`,
+  viewStatement: (database: string, view: string) => {
+    const quote = (name: string) => `\`${name.replaceAll("`", "``")}\``;
+    return `SHOW CREATE VIEW ${quote(database)}.${quote(view)}`;
+  },
 });
 
 /**

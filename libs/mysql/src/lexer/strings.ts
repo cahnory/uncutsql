@@ -25,16 +25,65 @@ export const isSurrogate = (char: string | undefined): boolean => {
   return code !== undefined && code >= 0xd800 && code <= 0xdfff;
 };
 
-/** `_word'`: a charset introducer directly before a string. */
-const opensIntroducer = (source: string, offset: number): boolean => {
-  if (source[offset] !== "_") {
-    return false;
-  }
-  let end = offset + 1;
+/** The offset after the unquoted word that starts at `offset`. */
+const wordEnd = (source: string, offset: number): number => {
+  let end = offset;
   while (identifierCharacter.test(source[end] ?? "")) {
     end++;
   }
-  return source[end] === "'";
+  return end;
+};
+
+/** `_word'`: a charset introducer directly before a string. */
+const opensIntroducer = (source: string, offset: number): boolean =>
+  source[offset] === "_" && source[wordEnd(source, offset)] === "'";
+
+/**
+ * The offset after the `'…'` string or `` `…` `` name that opens at `offset`, or the end of
+ * input. A doubled quote stays inside, and so does a backslash escape of a string.
+ */
+const quotedEnd = (source: string, offset: number): number => {
+  const quote = source[offset];
+  let end = offset + 1;
+  while (end < source.length) {
+    if (quote === "'" && source[end] === "\\") {
+      end += 2;
+    } else if (source[end] !== quote) {
+      end++;
+    } else if (source[end + 1] === quote) {
+      end += 2;
+    } else {
+      return end + 1;
+    }
+  }
+  return source.length;
+};
+
+/** The opening of a string, hexadecimal or bit literal. */
+const literalOpening = /'|[XxBb]'|0x[0-9A-Fa-f]|0b[01]/y;
+
+/**
+ * The first charset introducer of a text the server wrote: an unquoted word that starts with `_`
+ * before a string, hexadecimal or bit literal. Quoted strings and names are not searched.
+ */
+export const writtenIntroducer = (source: string): string | undefined => {
+  let offset = 0;
+  while (offset < source.length) {
+    const char = source[offset]!;
+    if (char === "'" || char === "`") {
+      offset = quotedEnd(source, offset);
+    } else if (identifierCharacter.test(char)) {
+      const end = wordEnd(source, offset);
+      literalOpening.lastIndex = skipMysqlTrivia(source, end);
+      if (char === "_" && literalOpening.test(source)) {
+        return source.slice(offset, end);
+      }
+      offset = end;
+    } else {
+      offset++;
+    }
+  }
+  return undefined;
 };
 
 /**

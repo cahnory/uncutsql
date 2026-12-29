@@ -147,6 +147,45 @@ test("extract: each object the model does not hold is an omission", { skip: serv
   }),
 );
 
+test(
+  "extract: a view whose literal has a charset introducer is omitted with its readers",
+  { skip: server.skip },
+  () =>
+    withDatabases(async ({ client, extract }) => {
+      await statements(client, [
+        "CREATE VIEW latin AS SELECT _latin1'z' AS a",
+        "CREATE VIEW `odd``name` AS SELECT _binary'z' AS a",
+        "CREATE VIEW over_latin AS SELECT a FROM latin",
+        "CREATE VIEW plain AS SELECT '_latin1' AS a",
+        "CREATE VIEW numbers AS SELECT 1 AS one",
+        "CREATE TABLE gone (a INT)",
+        "CREATE VIEW stale AS SELECT a, 'z' AS z FROM gone",
+        "DROP TABLE gone",
+      ]);
+      const shown: string[] = [];
+      const result = await interceptStatements(
+        (sql, send) => {
+          if (sql.startsWith("SHOW CREATE VIEW")) {
+            shown.push(sql.slice(sql.lastIndexOf(".") + 1));
+          }
+          return send();
+        },
+        () => extract(),
+      );
+      const introducer = (name: string) =>
+        `SHOW CREATE VIEW writes the charset introducer ${name}, which the grammar does not read yet`;
+      assert.deepEqual(omissions(result), [
+        `unsupported view definition app.latin (${introducer("_latin1")})`,
+        `unsupported view definition app.odd\`name (${introducer("_binary")})`,
+        "unsupported view app.stale (app.gone)",
+        "dependent view app.over_latin (depends on view definition app.latin)",
+      ]);
+      assert.deepEqual(names(result).toSorted(), ["numbers", "plain"]);
+      // Views without a string literal cost no statement.
+      assert.deepEqual(shown.toSorted(), ["`latin`", "`odd``name`", "`plain`", "`stale`"]);
+    }),
+);
+
 /** The external mismatches of the declarations of `result` against the server of `client`. */
 const mismatches = (client: Connection, result: ExtractResult) =>
   Effect.runPromise(

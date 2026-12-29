@@ -868,8 +868,14 @@ MySQL 8.4.13.1:
 - `COLUMN_DEFAULT` is the bare value; binary columns give hexadecimal (`0x6162`), `YEAR` zero is
   `0000`.
 - `VIEW_DEFINITION` qualifies every name and parenthesizes joins, so joined views are refused.
-- `VIEW_DEFINITION` drops a literal's introducer (`_latin1'z'` reads `'z'`). Extract cannot tell,
-  and the rebuilt view reads the literal in the session's charset.
+- `VIEW_DEFINITION` drops a literal's introducer (`_latin1'z'` and `_binary'z'` read `'z'`, as
+  `_latin1 X'7A'` and `_utf8mb4 0x7A` do). `SHOW CREATE VIEW` keeps every explicit introducer, the
+  last two as `_latin1'z'` and `_utf8mb4'z'`, and adds none to a plain literal (`N'n'` reads
+  `'n'`), also for a view created under `SET NAMES latin1`. It works on a stale view, with warning 1356.
+- So a view whose query holds a string literal is restored only when its `statement` (the
+  `SHOW CREATE VIEW` text) is given and holds no introducer (`writtenIntroducer`). A plain literal is
+  written as the server states it, and is read in the charset and collation of the session that
+  applies it, not of the session that created the view.
 
 ## Breaking changes
 

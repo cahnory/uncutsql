@@ -446,10 +446,12 @@ test("view queries are restored without the connection database's qualifier", ()
   const definitions: ExtractDefinitions = {
     views: [
       {
+        statement: "CREATE VIEW `v` AS select `t`.`a` AS `a`,'conn' AS `conn` from `t`",
         text: "select `conn`.`t`.`a` AS `a`,'conn' AS `conn` from `conn`.`t` where (`conn`.`t`.`a` > 0) union select `conn2`.`u`.`a` AS `a`,'x' AS `conn` from `conn2`.`u`",
         view: { name: "v" },
       },
       {
+        statement: "CREATE VIEW `conn2`.`w` AS select `conn2`.`u`.`a` AS `a` from `conn2`.`u`",
         text: "select `conn2`.`u`.`a` AS `a` from `conn2`.`u`",
         view: { name: "w", schema: "conn2" },
       },
@@ -483,6 +485,60 @@ test("a view whose query is missing or unreadable is dropped", () => {
     assert.equal(result.model.views, undefined);
   }
   assert.equal(restore(reduced, {}).refusals[0]!.detail, "no definition was read");
+});
+
+test("a view literal is refused when its statement holds an introducer or is missing", () => {
+  const reduced = reducedOf("CREATE TABLE t (a INT); CREATE VIEW v AS SELECT a FROM t");
+  const restoreStatement = (statement?: string) =>
+    restore(reduced, {
+      views: [
+        {
+          text: "select 'z' AS `a`",
+          view: { name: "v" },
+          ...(statement === undefined ? {} : { statement }),
+        },
+      ],
+    });
+  const written = (body: string) => `CREATE ALGORITHM=UNDEFINED VIEW \`v\` AS select ${body}`;
+
+  for (const [body, introducer] of [
+    ["_latin1'z' AS `a`", "_latin1"],
+    ["_binary'z' AS `a`", "_binary"],
+    ["_latin1 X'7A' AS `a`", "_latin1"],
+    ["_utf8mb4 0x7A AS `a`", "_utf8mb4"],
+    ["'\\\\' AS `b`,_latin1 b'01' AS `a`", "_latin1"],
+  ] as const) {
+    const result = restoreStatement(written(body));
+    assert.deepEqual(
+      summary(result),
+      [
+        [
+          "view definition",
+          "v",
+          `SHOW CREATE VIEW writes the charset introducer ${introducer}, which the grammar does not read yet`,
+          undefined,
+        ],
+      ],
+      body,
+    );
+    assert.equal(result.model.views, undefined);
+  }
+
+  for (const body of [
+    "'z' AS `a`",
+    "'it\\'s _latin1\\'x\\'' AS `a`",
+    "'a'' _latin1''x' AS `a`",
+    "'z' AS `_latin1'q'`",
+    "'z' AS `a``_latin1'q`",
+    "a_latin1 AS `a`,'z' AS `b`",
+  ]) {
+    assert.deepEqual(restoreStatement(written(body)).refusals, [], body);
+  }
+
+  assert.equal(
+    restoreStatement().refusals[0]!.detail,
+    "the charset introducers of its string literals cannot be checked without its SHOW CREATE VIEW statement",
+  );
 });
 
 test("the primary key and referential actions take their declared form", () => {

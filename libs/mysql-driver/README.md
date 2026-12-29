@@ -90,8 +90,8 @@ What it cannot write is reported, and nothing is written unless you pass `--allo
   invisible columns, `NOT ENFORCED` checks, triggers, procedures, functions and events;
 - `FULLTEXT`, `SPATIAL` and invisible indexes (the table is kept unless a foreign key needs the
   index);
-- expressions and view queries it cannot read, such as those holding a string literal in a check
-  or a view with a join;
+- expressions and view queries it cannot read, such as those holding a string literal in a check,
+  a view with a join or a view with a charset introducer (`_latin1'…'`, `_binary'…'`);
 - comments and table options (the table is kept without them);
 - foreign keys between tables that reference each other, with their tables;
 - views and functions of other databases that yours read, and tables of other databases that

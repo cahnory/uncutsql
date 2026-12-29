@@ -113,6 +113,38 @@ const readDefinitions = (
     return { checks, columns, indexes, views };
   });
 
+/**
+ * The definitions with the statement of each view of `model` whose query holds a `\x27`, which only
+ * that statement shows with its charset introducers.
+ */
+const withViewStatements = (
+  session: MysqlSession,
+  queries: ExtractCatalogQueries,
+  database: string,
+  model: DatabaseSchema,
+  definitions: ExtractDefinitions,
+): Effect.Effect<ExtractDefinitions, MysqlExecutionError> => {
+  const inspected = new Set((model.views ?? []).map(({ identity }) => tableKey(identity)));
+  return Effect.map(
+    Effect.forEach(definitions.views ?? [], (definition) => {
+      const { text: source, view } = definition;
+      if (!inspected.has(tableKey(view)) || !source.includes("\x27")) {
+        return Effect.succeed(definition);
+      }
+      const owner = view.schema ?? database;
+      return Effect.map(
+        query(
+          session,
+          queries.viewStatement(owner, view.name),
+          `Read the definition of view ${owner}.${view.name}`,
+        ),
+        ([row]) => ({ ...definition, statement: text(row?.["Create View"]) }),
+      );
+    }),
+    (views) => ({ ...definitions, views }),
+  );
+};
+
 const viewReadings = (
   session: MysqlSession,
   statement: string,
@@ -321,7 +353,13 @@ export const extractSchema = (
     const inspection = yield* inspectForExtract(session, scope, profile.introspection);
     const { database, defaults, schema } = inspection;
     const names = databaseList([database, ...scope]);
-    const definitions = yield* readDefinitions(session, profile.fingerprint(names), database);
+    const definitions = yield* withViewStatements(
+      session,
+      queries,
+      database,
+      schema,
+      yield* readDefinitions(session, profile.fingerprint(names), database),
+    );
     const readings = yield* viewReadings(session, queries.viewReadings(names));
     const restore = (model: DatabaseSchema) =>
       restoreDefinitions(model, definitions, { connectionDatabase: database });

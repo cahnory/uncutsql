@@ -16,6 +16,7 @@ import { tableKey } from "@uncutsql/core";
 import { isRecord, stringList } from "@uncutsql/core/utils";
 
 import { grammar } from "./grammar.ts";
+import { writtenIntroducer } from "./lexer/strings.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { mysqlCharsetRules } from "./model/charsets.ts";
 import { constraintNames } from "./model/constraint-names.ts";
@@ -36,7 +37,7 @@ import { withoutDatabase } from "./model/views.ts";
  * (checks, generated columns, column defaults, functional index parts and view queries) and puts
  * the primary key and referential actions in their declared form. The texts are as the catalog
  * returns them (`CHECK_CLAUSE`, `GENERATION_EXPRESSION`, `COLUMN_DEFAULT`,
- * `STATISTICS.EXPRESSION`, `VIEW_DEFINITION`), and the model says what each one is. A form that
+ * `STATISTICS.EXPRESSION`, `VIEW_DEFINITION` with `SHOW CREATE VIEW`), and the model says what each one is. A form that
  * cannot be restored exactly is refused.
  */
 
@@ -68,8 +69,11 @@ export interface ExtractDefinitions {
     readonly position: number;
     readonly table: TableIdentity;
   })[];
-  /** The query of each view. */
-  readonly views?: readonly (DeparsedDefinition & { readonly view: TableIdentity })[];
+  /** The query of each view, with its `SHOW CREATE VIEW` text as `statement`. */
+  readonly views?: readonly (DeparsedDefinition & {
+    readonly statement?: string;
+    readonly view: TableIdentity;
+  })[];
 }
 
 /** The options of `restoreDefinitions`. */
@@ -152,17 +156,17 @@ const refusal = (
   ...(definition?.unit === undefined ? {} : { unit: definition.unit }),
 });
 
-/** Whether a string literal of an AST holds a `?`. */
-const holdsLostCharacter = (node: unknown): boolean => {
+/** Whether an AST holds a string literal whose value passes `matches`. */
+const holdsString = (node: unknown, matches: (value: string) => boolean): boolean => {
   if (Array.isArray(node)) {
-    return node.some(holdsLostCharacter);
+    return node.some((item) => holdsString(item, matches));
   }
   if (!isRecord(node)) {
     return false;
   }
-  return node["_tag"] === "StringLiteral" && String(node["value"]).includes("?")
+  return node["_tag"] === "StringLiteral" && matches(String(node["value"]))
     ? true
-    : Object.values(node).some(holdsLostCharacter);
+    : Object.values(node).some((item) => holdsString(item, matches));
 };
 
 /** The AST of one complete `reader` text without a lost character; `what` names the form. */
@@ -179,7 +183,7 @@ const readText = <A>(
             `definition text is not one complete ${what}: ${parsed.failure.message}`,
           );
         }
-        return holdsLostCharacter(parsed.success)
+        return holdsString(parsed.success, (value) => value.includes("?"))
           ? Result.fail(`a string literal holds "?", which ${lost}`)
           : Result.succeed(parsed.success);
       });
@@ -414,7 +418,7 @@ interface Texts {
   readonly checks: ReadonlyMap<string, DeparsedDefinition>;
   readonly columns: ReadonlyMap<string, DeparsedDefinition>;
   readonly indexes: ReadonlyMap<string, DeparsedDefinition>;
-  readonly views: ReadonlyMap<string, DeparsedDefinition>;
+  readonly views: ReadonlyMap<string, NonNullable<ExtractDefinitions["views"]>[number]>;
 }
 
 const byKey = <T extends DeparsedDefinition>(
@@ -583,6 +587,23 @@ const restoreTable = (
     };
   });
 
+/**
+ * Why the string literals of a view query cannot be written. The query text of the catalog drops
+ * charset introducers, so the view's `statement` says whether a literal had one.
+ */
+const introducerProblem = (query: unknown, statement: string | undefined): string | undefined => {
+  if (!holdsString(query, () => true)) {
+    return undefined;
+  }
+  if (statement === undefined) {
+    return "the charset introducers of its string literals cannot be checked without its SHOW CREATE VIEW statement";
+  }
+  const introducer = writtenIntroducer(statement);
+  return introducer === undefined
+    ? undefined
+    : `SHOW CREATE VIEW writes the charset introducer ${introducer}, which the grammar does not read yet`;
+};
+
 /** A view with its query restored, without the connection database's qualifier. */
 const restoreView = (
   view: DatabaseView,
@@ -590,18 +611,22 @@ const restoreView = (
   connectionDatabase: string | undefined,
 ): Effect.Effect<Result.Result<DatabaseView, DefinitionRefusal>> => {
   const definition = texts.views.get(tableKey(view.identity));
-  return Effect.map(readText(queryDocument, "query", definition), (parsed) =>
-    Result.isFailure(parsed)
-      ? Result.fail(
-          refusal("view definition", { identity: view.identity }, parsed.failure, definition),
-        )
-      : Result.succeed({
+  const refuse = (detail: string) =>
+    Result.fail(refusal("view definition", { identity: view.identity }, detail, definition));
+  return Effect.map(readText(queryDocument, "query", definition), (parsed) => {
+    if (Result.isFailure(parsed)) {
+      return refuse(parsed.failure);
+    }
+    const problem = introducerProblem(parsed.success, definition?.statement);
+    return problem === undefined
+      ? Result.succeed({
           ...view,
           query: (connectionDatabase === undefined
             ? parsed.success
             : withoutDatabase(parsed.success, connectionDatabase)) as unknown as SchemaValue,
-        }),
-  );
+        })
+      : refuse(problem);
+  });
 };
 
 /**
