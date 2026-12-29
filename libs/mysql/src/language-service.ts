@@ -30,6 +30,7 @@ import type {
   TableElement,
 } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import type { DataStatement } from "./codecs/data-statements.ts";
 import { identifier } from "./codecs/lexical.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { combineDocuments } from "./documents.ts";
@@ -576,6 +577,44 @@ const walk = (
   };
 
   /**
+   * The target of a data statement, a reference to a relation, and the columns its column list or
+   * SET targets write, references to columns of it; each is a completion site.
+   */
+  const dataStatement = (statement: DataStatement, node: SourceNode, index: number): void => {
+    const { database, name } = statement.table;
+    const target = node.children.find((child) => child.kind === "QualifiedName")!;
+    const { external, found, read } = resolve(database, name, index);
+    if (external) {
+      return;
+    }
+    relationUse(target, database, name, index);
+    const token = finalToken(target);
+    site(token, index, "table", () => databaseScope(database), target.start === token.start);
+    const scope: Key = () => {
+      const relation = read();
+      return relation === undefined
+        ? relationKey(database, name)
+        : names.relationScope(relation.relation)();
+    };
+    const written = [
+      ...node.children
+        .filter((child) => child.kind === "InsertColumns")
+        .flatMap((list) => identifiers(list)),
+      ...node.children
+        .filter((child) => child.kind === "Assignment")
+        .map((assignment) => identifiers(assignment).at(-1)!),
+    ];
+    for (const column of written) {
+      const columnName = nameOf(column);
+      references.push({
+        ...span(column),
+        key: () => names.columnKey(found, database, name, columnName, index)(),
+      });
+      site(column, index, "column", scope);
+    }
+  };
+
+  /**
    * The semantic name of an identifier node, re-read with the identifier codec so quoted names are
    * unquoted; falls back to the written token. PostgreSQL and SQLite read occurrence names the
    * same way, so doubled backticks and reserved words read exactly as declarations read them.
@@ -732,6 +771,22 @@ const walk = (
         }
         break;
       }
+      case "Delete":
+      case "Insert":
+      case "Truncate":
+      case "Update": {
+        // The expressions, the alias and the qualifiers of SET targets: everything but the target
+        // and the columns written.
+        for (const child of node.children) {
+          if (child.kind === "Assignment") {
+            report("query", identifiers(child).slice(0, -1));
+            report("query", expressionNames(child));
+          } else if (!["InsertColumns", "QualifiedName"].includes(child.kind)) {
+            report("query", descendants(child, "Identifier"));
+          }
+        }
+        break;
+      }
       case "CreateView": {
         // The column list and the query: everything but the view's own name.
         for (const child of node.children) {
@@ -841,6 +896,16 @@ const walk = (
               }
             }
           }
+        }
+        break;
+      }
+      case "Delete":
+      case "Insert":
+      case "Truncate":
+      case "Update": {
+        // Nothing to outline: the target and the written columns are references.
+        if (!failed.has(index)) {
+          dataStatement(statement, node, index);
         }
         break;
       }
@@ -1757,6 +1822,14 @@ const ambiguityNames = (
   switch (found._tag) {
     case "CreateDatabase":
       return { databases: [found.name], relations: [] };
+    case "Delete":
+    case "Insert":
+    case "Truncate":
+    case "Update":
+      return {
+        databases: qualifier(found.table.database),
+        relations: [relation(found.table.database, found.table.name)],
+      };
     case "CreateTable":
     case "DeclareExternalTable":
       return {

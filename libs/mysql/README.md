@@ -99,6 +99,21 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
   that account's privileges. MySQL refuses `WITH CHECK OPTION` on a view it cannot update
   (error 1368 at apply).
 
+**Data statements**, checked against the tables as they are at the statement:
+
+- `UPDATE [db.]table [AS alias] SET column = expression, … [WHERE …]`;
+- `DELETE FROM [db.]table [WHERE …]`;
+- `INSERT INTO [db.]table [(columns)] VALUES (expression, …), …`;
+- `TRUNCATE [TABLE] [db.]table`.
+
+Their tables and columns must exist, and a column qualifier must name the table or its alias.
+Refused, as MySQL does: a column listed twice by `INSERT`, a row of the wrong width, a value for
+a generated column, and `TRUNCATE` of a table that a foreign key of another table references.
+Not supported yet: `INSERT` into a table with a `CHECK`, a column qualified by a database when
+the table is written without one, and every other form of these statements (several tables,
+modifiers such as `IGNORE`, `PARTITION`, `ORDER BY`, `LIMIT`, `USING`, `INSERT … SELECT` or
+`SET`, `DEFAULT` as a value, `ON DUPLICATE KEY UPDATE`, row aliases, `RETURNING`, `WITH`).
+
 **Types.** Integers (`tinyint` to `bigint`, optionally `UNSIGNED`), `boolean`, `decimal`,
 `float`, `double`, `date`, `year`, `time`, `datetime`, `timestamp`, `char`, `varchar`,
 `binary`, `varbinary`, the `text` and `blob` families, `enum`, `set` and `json`. As in MySQL,
@@ -106,7 +121,7 @@ trailing spaces of `enum` and `set` members are deleted.
 
 **Not supported yet** (rejected with a message naming the form): other `ALTER TABLE` actions
 (`DROP CONSTRAINT`, table renames and options), `ADD`, `DROP` and the like without
-`COLUMN`, other `ALTER`, `DROP` and `RENAME` statements, data statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
+`COLUMN`, other `ALTER`, `DROP` and `RENAME` statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
 renaming a view, `ALTER DATABASE` without a name, the `bit` and spatial types,
 other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
 `CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events. Every other statement

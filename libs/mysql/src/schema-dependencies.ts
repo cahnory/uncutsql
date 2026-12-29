@@ -128,6 +128,12 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
       case "DropDatabase":
         needDatabase(statement.name);
         break;
+      case "Delete":
+      case "Insert":
+      case "Truncate":
+      case "Update":
+        needTable(statement.table.database, statement.table.name);
+        break;
     }
   });
 

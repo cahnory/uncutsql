@@ -331,6 +331,9 @@ the one of `mysqlModelProfile`; the exported `toDatabaseSchema` and `fromDatabas
 | `indexTypes`          | `readonly IndexType[]`: the types kept as `mysql:using`              | `[]`                                                                                                                |
 | `impliedIndexType`    | `ImpliedIndexType`: `(index, column(key)) => IndexType \| undefined` | `() => undefined`                                                                                                   |
 
+`supportsDataStatements` and `supportsExternalTables` (both `true`) say whether the model reads data
+statements and external declarations.
+
 The static replay fields (SCR-06-5; [MariaDB's values](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5)):
 
 | Field                   | Type                                         | MySQL's value                                     |
@@ -699,6 +702,22 @@ Every MySQL completion site is within ADR 0025 Decision 6 on the Apple M1 Pro, 2
 - MariaDB inherits these actions with its own rules ([S6-5](../mariadb/DEVELOPMENT.md#static-replay-adr-0036-s6-5)).
 - Native checks: `tests/native.test.ts` (S6-4).
 
+## Data statements (ADR 0046 subset, ADR 0065 Decision 3)
+
+- Codecs: `codecs/data-statements.ts` (`Update`, `Delete`, `Insert`, `Truncate`), members of
+  `Statement`, selected by their verb alone. The `dataStatements` grammar hook replaces them
+  (MariaDB refuses all four).
+- Resolution: `model/data-resolution.ts`, against managed and external tables. `onDataStatement`
+  is told on success only; an external target is also told to `onExternalUse`. A profile with
+  `supportsDataStatements: false` (MariaDB) refuses a hand-built data statement.
+- An external declaration may leave columns out, so an `INSERT` without a column list only
+  compares the rows' widths with each other.
+- Language service: the target and the written columns are references; the names of expressions,
+  aliases and qualifiers are unresolved names (`query`). PostgreSQL's and SQLite's services report
+  no name of `UPDATE`, `DELETE`, `INSERT` or `TRUNCATE`.
+- Limits (`NotModelledYet`): `INSERT` into a table with a `CHECK`; a database-qualified column of an
+  unqualified table. No `toDataFlow` yet.
+
 ## Migration script format
 
 An empty plan is `""`. Otherwise the script is:
@@ -750,6 +769,11 @@ the server is proven to refuse fold-duplicate schema names for ASCII pairs only.
 matches more than one catalog table is refused.
 
 ## Breaking changes
+
+- MYF-05-1: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain the data statements
+  (`dataStatements`), and a member without keywords is selected by its verb. `ModelProfile` gains
+  `supportsDataStatements`. Changed message: `UPDATE`, `DELETE`, `INSERT` and `TRUNCATE` are
+  read, so a refused form names itself instead of `The <VERB> <WORD> statement`.
 
 - SCR-06-5: `ModelProfile` gains the required `addedNames`, `columnChecks`, `derivedNames`,
   `dropListOrder` and `foreignKeyReplacement`; `MysqlModel` gains `normalizeSchema`;

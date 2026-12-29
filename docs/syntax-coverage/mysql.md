@@ -6,11 +6,11 @@ Each form of the MySQL 8.4 grammar has example statements (probes) that the engi
 
 ## Summary
 
-Coverage: **18.6%**. Of 978 forms, 166 are covered, 31 partial and 781 missing; 401 of 2458 probes parse.
+Coverage: **19.1%**. Of 978 forms, 170 are covered, 33 partial and 775 missing; 412 of 2458 probes parse.
 
-Modelled: **18.1%**. Of 2458 probes, 392 are modelled, 0 refused by design, 0 not modelled yet, 3 blocked by setup and 6 defects; 2057 do not parse.
+Modelled: **18.6%**. Of 2458 probes, 403 are modelled, 0 refused by design, 0 not modelled yet, 3 blocked by setup and 6 defects; 2046 do not parse.
 
-Rejection probes: the dialect refuses 289 of 325. **36 accepted**, in [CREATE TABLE: column definitions](#create-table-column-definitions), [CREATE TABLE: constraints and indexes](#create-table-constraints-and-indexes), [ALTER TABLE: columns](#alter-table-columns), [ALTER TABLE: indexes and constraints](#alter-table-indexes-and-constraints), [RENAME TABLE and DROP TABLE](#rename-table-and-drop-table), [Databases](#databases), [Views](#views), [Lexical structure](#lexical-structure), [Data types: numeric](#data-types-numeric), [Data types: date and time](#data-types-date-and-time), [Data types: string, ENUM and SET](#data-types-string-enum-and-set).
+Rejection probes: the dialect refuses 286 of 325. **39 accepted**, in [CREATE TABLE: column definitions](#create-table-column-definitions), [CREATE TABLE: constraints and indexes](#create-table-constraints-and-indexes), [ALTER TABLE: columns](#alter-table-columns), [ALTER TABLE: indexes and constraints](#alter-table-indexes-and-constraints), [RENAME TABLE and DROP TABLE](#rename-table-and-drop-table), [Databases](#databases), [Views](#views), [INSERT](#insert), [TRUNCATE](#truncate), [Lexical structure](#lexical-structure), [Data types: numeric](#data-types-numeric), [Data types: date and time](#data-types-date-and-time), [Data types: string, ENUM and SET](#data-types-string-enum-and-set).
 
 Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, ALGORITHM and LOCK](#alter-table-options-algorithm-and-lock), [Lexical structure](#lexical-structure), [Data types: string, ENUM and SET](#data-types-string-enum-and-set).
 
@@ -58,11 +58,11 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 | [Query: WITH](#query-with) | 0.0% | 9 | 0 | 0 | 9 | 0 / 12 | 0.0% | 0 / 12 | 0 | 0 | 0 | 0 |
 | [Query: SELECT … INTO variables](#query-select--into-variables) | 0.0% | 7 | 0 | 0 | 7 | 0 / 13 | 0.0% | 0 / 13 | 0 | 0 | 0 | 0 |
 | [Optimizer hints](#optimizer-hints) | 0.0% | 38 | 0 | 0 | 38 | 0 / 52 | 0.0% | 0 / 52 | 0 | 0 | 0 | 0 |
-| [INSERT](#insert) | 0.0% | 16 | 0 | 0 | 16 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
+| [INSERT](#insert) | 2.5% | 16 | 0 | 1 | 15 | 2 / 33 | 2.5% | 2 / 33 | 0 | 0 | 0 | 0 |
 | [REPLACE](#replace) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
-| [UPDATE](#update) | 0.0% | 10 | 0 | 0 | 10 | 0 / 22 | 0.0% | 0 / 22 | 0 | 0 | 0 | 0 |
-| [DELETE](#delete) | 0.0% | 11 | 0 | 0 | 11 | 0 / 26 | 0.0% | 0 / 26 | 0 | 0 | 0 | 0 |
-| [TRUNCATE](#truncate) | 0.0% | 2 | 0 | 0 | 2 | 0 / 3 | 0.0% | 0 / 3 | 0 | 0 | 0 | 0 |
+| [UPDATE](#update) | 15.0% | 10 | 1 | 1 | 8 | 4 / 22 | 15.0% | 4 / 22 | 0 | 0 | 0 | 0 |
+| [DELETE](#delete) | 9.1% | 11 | 1 | 0 | 10 | 2 / 26 | 9.1% | 2 / 26 | 0 | 0 | 0 | 0 |
+| [TRUNCATE](#truncate) | 100.0% | 2 | 2 | 0 | 0 | 3 / 3 | 100.0% | 3 / 3 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE … SELECT](#create-table--select) | 0.0% | 10 | 0 | 0 | 10 | 0 / 19 | 0.0% | 0 / 19 | 0 | 0 | 0 | 0 |
 | [Transactions](#transactions) | 0.0% | 12 | 0 | 0 | 12 | 0 / 46 | 0.0% | 0 / 46 | 0 | 0 | 0 | 0 |
 | [XA transactions](#xa-transactions) | 0.0% | 9 | 0 | 0 | 9 | 0 / 20 | 0.0% | 0 / 20 | 0 | 0 | 0 | 0 |
@@ -100,7 +100,7 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 | [Data types: date and time](#data-types-date-and-time) | 88.9% | 9 | 8 | 0 | 1 | 11 / 12 | 88.9% | 11 / 12 | 0 | 0 | 0 | 0 |
 | [Data types: string, ENUM and SET](#data-types-string-enum-and-set) | 69.6% | 23 | 15 | 2 | 6 | 27 / 40 | 65.2% | 25 / 40 | 0 | 0 | 0 | 2 |
 | [Data types: spatial and JSON](#data-types-spatial-and-json) | 10.0% | 10 | 1 | 0 | 9 | 1 / 11 | 10.0% | 1 / 11 | 0 | 0 | 0 | 0 |
-| **All** | 18.6% | 978 | 166 | 31 | 781 | 401 / 2458 | 18.1% | 392 / 2458 | 0 | 0 | 3 | 6 |
+| **All** | 19.1% | 978 | 170 | 33 | 775 | 412 / 2458 | 18.6% | 403 / 2458 | 0 | 0 | 3 | 6 |
 
 ## CREATE TABLE
 
@@ -2287,7 +2287,7 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [INSERT [INTO] tbl_name [(col_name, ...)] {VALUES \| VALUE} (value_list) [, (value_list)] ...](https://dev.mysql.com/doc/refman/8.4/en/insert.html) | missing | 0 / 5 | not modelled | 0 / 5 |
+| [INSERT [INTO] tbl_name [(col_name, ...)] {VALUES \| VALUE} (value_list) [, (value_list)] ...](https://dev.mysql.com/doc/refman/8.4/en/insert.html) | partial | 2 / 5 | partial | 2 / 5 |
 | [INSERT ... VALUES ROW(value_list) [, ROW(value_list)] ...](https://dev.mysql.com/doc/refman/8.4/en/insert.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [INSERT ... SET assignment_list](https://dev.mysql.com/doc/refman/8.4/en/insert.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [INSERT ... SELECT ...](https://dev.mysql.com/doc/refman/8.4/en/insert.html) | missing | 0 / 2 | not modelled | 0 / 2 |
@@ -2306,10 +2306,8 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 
 <details><summary>Probes not parsed yet</summary>
 
-- INSERT [INTO] tbl_name [(col_name, ...)] {VALUES \| VALUE} (value_list) [, (value_list)] ...: `INSERT INTO cov_t (a, b) VALUES (1, 2);`
 - INSERT [INTO] tbl_name [(col_name, ...)] {VALUES \| VALUE} (value_list) [, (value_list)] ...: `INSERT cov_t (a, b) VALUES (1, 2);`
 - INSERT [INTO] tbl_name [(col_name, ...)] {VALUES \| VALUE} (value_list) [, (value_list)] ...: `INSERT INTO cov_t (a, b) VALUE (1, 2);`
-- INSERT [INTO] tbl_name [(col_name, ...)] {VALUES \| VALUE} (value_list) [, (value_list)] ...: `INSERT INTO cov_t (a, b, c) VALUES (1, 2, 10), (3, 4, 20);`
 - INSERT [INTO] tbl_name [(col_name, ...)] {VALUES \| VALUE} (value_list) [, (value_list)] ...: `INSERT INTO cov_t (a, b, c) VALUE (1, 2, 10), (3, 4, 20);`
 - INSERT ... VALUES ROW(value_list) [, ROW(value_list)] ...: `INSERT INTO cov_t (a, b, c) VALUES ROW(1, 2, 10), ROW(3, 4, 20);`
 - INSERT ... SET assignment_list: `INSERT INTO cov_t SET a = 1, b = 2;`
@@ -2339,6 +2337,12 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 - INSERT ... ON DUPLICATE KEY UPDATE with VALUES(col_name): `INSERT INTO cov_t (a, b) VALUES (1, 2) ON DUPLICATE KEY UPDATE b = VALUES(b);`
 - INSERT ... ON DUPLICATE KEY UPDATE with VALUES(col_name): `INSERT INTO cov_t (a, b, c) VALUES (1, 2, 3) ON DUPLICATE KEY UPDATE c = VALUES(a) + VALUES(b);`
 - INSERT ... ON DUPLICATE KEY UPDATE with VALUES(col_name): `INSERT INTO cov_t (a, b) SELECT a, b FROM cov_u ON DUPLICATE KEY UPDATE b = VALUES(b);`
+
+</details>
+
+<details><summary>Rejection probes accepted</summary>
+
+- INSERT ... value: DEFAULT: `INSERT INTO cov_t (a, d) VALUES (1, 5);`
 
 </details>
 
@@ -2382,8 +2386,8 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [UPDATE table_reference SET assignment_list [WHERE where_condition] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/update.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [UPDATE ... [[AS] alias] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/update.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [UPDATE table_reference SET assignment_list [WHERE where_condition] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/update.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [UPDATE ... [[AS] alias] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/update.html) | partial | 1 / 2 | partial | 1 / 2 |
 | [UPDATE ... [ORDER BY ...] [LIMIT row_count] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/update.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [UPDATE LOW_PRIORITY ...](https://dev.mysql.com/doc/refman/8.4/en/update.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [UPDATE IGNORE ...](https://dev.mysql.com/doc/refman/8.4/en/update.html) | missing | 0 / 4 | not modelled | 0 / 4 |
@@ -2395,10 +2399,6 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 
 <details><summary>Probes not parsed yet</summary>
 
-- UPDATE table_reference SET assignment_list [WHERE where_condition] (single-table): `UPDATE cov_t SET b = 1;`
-- UPDATE table_reference SET assignment_list [WHERE where_condition] (single-table): `UPDATE cov_t SET b = 1 WHERE a = 1;`
-- UPDATE table_reference SET assignment_list [WHERE where_condition] (single-table): `UPDATE cov_t SET b = 1, c = 2 WHERE a = 1;`
-- UPDATE ... [[AS] alias] (single-table): `UPDATE cov_t AS cov_x SET cov_x.b = 1 WHERE cov_x.a = 1;`
 - UPDATE ... [[AS] alias] (single-table): `UPDATE cov_t cov_x SET cov_x.b = 1;`
 - UPDATE ... [ORDER BY ...] [LIMIT row_count] (single-table): `UPDATE cov_t SET b = 1 ORDER BY a;`
 - UPDATE ... [ORDER BY ...] [LIMIT row_count] (single-table): `UPDATE cov_t SET b = 1 ORDER BY a LIMIT 1;`
@@ -2424,7 +2424,7 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [DELETE FROM tbl_name [WHERE where_condition] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/delete.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [DELETE FROM tbl_name [WHERE where_condition] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/delete.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DELETE ... [[AS] tbl_alias] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/delete.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [DELETE ... [ORDER BY ...] [LIMIT row_count] (single-table)](https://dev.mysql.com/doc/refman/8.4/en/delete.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [DELETE LOW_PRIORITY ...](https://dev.mysql.com/doc/refman/8.4/en/delete.html) | missing | 0 / 3 | not modelled | 0 / 3 |
@@ -2438,8 +2438,6 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 
 <details><summary>Probes not parsed yet</summary>
 
-- DELETE FROM tbl_name [WHERE where_condition] (single-table): `DELETE FROM cov_t;`
-- DELETE FROM tbl_name [WHERE where_condition] (single-table): `DELETE FROM cov_t WHERE a = 1;`
 - DELETE ... [[AS] tbl_alias] (single-table): `DELETE FROM cov_t AS cov_x WHERE cov_x.a = 1;`
 - DELETE ... [[AS] tbl_alias] (single-table): `DELETE FROM cov_t cov_x WHERE cov_x.a = 1;`
 - DELETE ... [ORDER BY ...] [LIMIT row_count] (single-table): `DELETE FROM cov_t ORDER BY a LIMIT 1;`
@@ -2471,14 +2469,13 @@ Model defects: **6**, in [CREATE TABLE](#create-table), [ALTER TABLE: options, A
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [TRUNCATE [TABLE] tbl_name](https://dev.mysql.com/doc/refman/8.4/en/truncate-table.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [TRUNCATE TABLE tbl_name with foreign keys](https://dev.mysql.com/doc/refman/8.4/en/truncate-table.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [TRUNCATE [TABLE] tbl_name](https://dev.mysql.com/doc/refman/8.4/en/truncate-table.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [TRUNCATE TABLE tbl_name with foreign keys](https://dev.mysql.com/doc/refman/8.4/en/truncate-table.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Rejection probes accepted</summary>
 
-- TRUNCATE [TABLE] tbl_name: `TRUNCATE cov_t;`
-- TRUNCATE [TABLE] tbl_name: `TRUNCATE TABLE cov_t;`
-- TRUNCATE TABLE tbl_name with foreign keys: `TRUNCATE TABLE cov_s;`
+- TRUNCATE [TABLE] tbl_name: `TRUNCATE TABLE cov_v;`
+- TRUNCATE TABLE tbl_name with foreign keys: `TRUNCATE TABLE cov_p;`
 
 </details>
 

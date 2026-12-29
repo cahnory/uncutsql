@@ -1853,3 +1853,60 @@ if (
 ) {
   registerInsertGate0Probes(server, defaultSqlMode);
 }
+
+// ---------------------------------------------------------------------------
+// Data statements: the replay accepts and refuses what the server does.
+
+const dataSetup = `CREATE DATABASE data_db;
+  CREATE TABLE data_db.p (id INT PRIMARY KEY);
+  CREATE TABLE data_db.c (p INT, FOREIGN KEY (p) REFERENCES data_db.p (id));
+  CREATE TABLE data_db.s (id INT PRIMARY KEY, parent INT, FOREIGN KEY (parent) REFERENCES data_db.s (id));
+  CREATE TABLE data_db.t (a INT, b INT, g INT AS (a + 1));`;
+
+/** A statement, run in `data_db`, with the server's error number when it refuses it. */
+const dataCases: readonly (readonly [string, number | undefined])[] = [
+  ["TRUNCATE TABLE data_db.p", 1701],
+  ["TRUNCATE TABLE data_db.s", undefined],
+  ["TRUNCATE TABLE data_db.c", undefined],
+  ["UPDATE data_db.t SET t.a = 1 WHERE t.b = 1", undefined],
+  ["UPDATE data_db.t SET data_db.t.a = 1 WHERE data_db.t.b = 1", undefined],
+  ["UPDATE data_db.t AS x SET x.a = 1 WHERE x.b = 1", undefined],
+  ["UPDATE data_db.t AS x SET t.a = 1", 1054],
+  ["UPDATE data_db.t AS x SET a = 1 WHERE data_db.t.b = 1", 1054],
+  ["UPDATE data_db.t SET a = 1, a = a + 1", undefined],
+  ["UPDATE data_db.t SET g = 1", 3105],
+  ["DELETE FROM data_db.t WHERE t.a = 1", undefined],
+  ["INSERT INTO data_db.t (a, b) VALUES (1, a + 1), (2, t.a)", undefined],
+  ["INSERT INTO data_db.t (a, a) VALUES (1, 2)", 1110],
+  ["INSERT INTO data_db.t (a, b) VALUES (1)", 1136],
+  ["INSERT INTO data_db.t (a, g) VALUES (1, 2)", 3105],
+  ["INSERT INTO data_db.t VALUES (1, 2, 3)", 3105],
+];
+
+test(
+  "data statements: the replay accepts and refuses what the server does",
+  {
+    skip: server.skip,
+  },
+  async () => {
+    await server.withDatabase(async (client) => {
+      await execute(client, dataSetup);
+      for (const [statement, errno] of dataCases) {
+        const run = client.query(statement);
+        if (errno === undefined) {
+          await run;
+        } else {
+          await assert.rejects(run, { errno }, statement);
+        }
+        const replayed = Effect.runSync(
+          Effect.result(
+            Effect.flatMap(document(schema, trivia).decode(`${dataSetup}\n${statement}`), (value) =>
+              toDatabaseSchema(value),
+            ),
+          ),
+        );
+        assert.equal(Result.isSuccess(replayed), errno === undefined, statement);
+      }
+    });
+  },
+);

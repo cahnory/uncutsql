@@ -80,7 +80,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1,F2,F3,F10 done
-    class F0,F4 active
+    class F0,F4,F5 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -371,11 +371,13 @@ Rebase remains DDL-only: no data statement is carried or regenerated, authored-D
 ### MYF-05 — Data statement subset and data flows
 
 - [ ] Move data-flow helpers to core only where their behavior is preserved: `opaque` is identical, but `columnRefs`, `tables`, `same` and guard recognition differ in keying, normalization and implementation. Examine a core helper for structure steps from consecutive schemas under the same rule; every extraction keeps PostgreSQL's and SQLite's flows byte-identical (ADR 0065 Decision 2.5).
-- [ ] Parse, resolve and replay the ADR 0046 subset: single-table `UPDATE … SET … [WHERE …]`, `DELETE FROM … [WHERE …]`, `INSERT INTO … [(columns)] VALUES …`, `TRUNCATE [TABLE]`. Every other form of these statements stays "not supported yet" for MYQ-04 (Decision 3.1).
-- [ ] `onDataStatement` reporting: read and write sets, `overwrites`, `print`, `condition`; canonical print checked on two spellings per form (ADR 0046 Decisions 1.4 and 3).
+- [x] Parse, resolve and replay the ADR 0046 subset: single-table `UPDATE … SET … [WHERE …]`, `DELETE FROM … [WHERE …]`, `INSERT INTO … [(columns)] VALUES …`, `TRUNCATE [TABLE]`. Every other form of these statements stays "not supported yet" for MYQ-04 (Decision 3.1).
+- [x] `onDataStatement` reporting: read and write sets, `overwrites`, `print`, `condition`; canonical print checked on two spellings per form (ADR 0046 Decisions 1.4 and 3).
 - [ ] `toDataFlow` with structure steps for every structural statement the dialect models (Decision 3.3), defaults and `AUTO_INCREMENT` content (3.4), foreign-key side writes through `firedSideWrites` (3.6), the `externals` option (3.7).
 - [ ] Core: composition, the overwrite check and the domains read `ValueExpression.Column.version`; the MySQL single-table `UPDATE` sets it for reads of columns assigned earlier in the statement (Decision 3.5). Native test: `SET a = b, b = a`.
 - [ ] Data-flow tests against the engine for each form, as ADR 0048 Decision 9.
+
+Parsing, replay and reporting of the subset are public (2026-12-29, [record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-0046-subset-adr-0065-decision-3)); an `INSERT` into a table with a `CHECK` stays `NotModelledYet`.
 
 **Progress (2026-12-26): the first shared data-flow helper and core's bounded versioned reads land; no MySQL data statement is parsed yet.**
 

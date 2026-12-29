@@ -58,6 +58,23 @@ const format = (rule: TextRule, text: string): string => {
 };
 
 /** The output of a schema codec for every fixture file. */
+const deletes = {
+  accepted: ["DELETE FROM t", "delete from db.t where a = 1"],
+  rejected: ["DELETE t FROM t", "DELETE FROM t LIMIT 1", "TRUNCATE t"],
+};
+const inserts = {
+  accepted: ["INSERT INTO t VALUES (1)", "insert into db.t (a, b) values (1, 'x'), (null, a + 1)"],
+  rejected: ["INSERT t VALUES (1)", "INSERT INTO t VALUES ()", "INSERT INTO t SET a = 1"],
+};
+const truncates = {
+  accepted: ["TRUNCATE t", "truncate table db.t"],
+  rejected: ["TRUNCATE t, u", "DELETE FROM t"],
+};
+const updates = {
+  accepted: ["UPDATE t SET a = 1", "update db.t as x set x.a = 1, b = a where b > 0"],
+  rejected: ["UPDATE t x SET a = 1", "UPDATE t SET a = DEFAULT", "DELETE FROM t"],
+};
+
 const formatCorpus = (rule: TextRule = textRule(schema)): ReadonlyMap<string, string> =>
   new Map(
     directories.flatMap((directory) =>
@@ -307,6 +324,10 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE TABLE t (a INT)",
     ],
   },
+  "dataStatements.delete": deletes,
+  "dataStatements.insert": inserts,
+  "dataStatements.truncate": truncates,
+  "dataStatements.update": updates,
   declareExternalTable: {
     accepted: [
       "DECLARE EXTERNAL TABLE app.t ()",
@@ -412,7 +433,7 @@ const mysqlCorpus: RuleCorpus = {
     rejected: [
       "CREATE",
       "DECLARE EXTERNAL VIEW app.v AS SELECT 1",
-      "TRUNCATE TABLE t",
+      "REPLACE INTO t VALUES (1)",
       "CREATE OR REPLACE VIEW v AS SELECT a FROM t",
       "CREATE ALGORITHM = UNDEFINED VIEW v AS SELECT a FROM t",
       "CREATE TRIGGER x",
@@ -438,6 +459,7 @@ const mysqlCorpus: RuleCorpus = {
     accepted: ["DECLARE EXTERNAL TABLE app.t (id INT PRIMARY KEY)"],
     rejected: ["CREATE TABLE app.t (id INT)", "DECLARE EXTERNAL TABLE app.t (UNIQUE (id DESC))"],
   },
+  "statements.DELETE.codec": deletes,
   "statements.DROP_DATABASE.codec": {
     accepted: ["DROP SCHEMA d"],
     rejected: ["DROP VIEW v"],
@@ -454,6 +476,7 @@ const mysqlCorpus: RuleCorpus = {
     accepted: ["CREATE UNIQUE INDEX u ON t (a)"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE INDEX i ON t (a) INVISIBLE"],
   },
+  "statements.INSERT.codec": inserts,
   "statements.RENAME_TABLE.codec": {
     accepted: ["RENAME TABLE a TO b"],
     rejected: ["DROP TABLE t"],
@@ -462,6 +485,8 @@ const mysqlCorpus: RuleCorpus = {
     accepted: [table],
     rejected: ["CREATE DATABASE d", "CREATE TABLE t (a INT) TABLESPACE x"],
   },
+  "statements.TRUNCATE.codec": truncates,
+  "statements.UPDATE.codec": updates,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT a FROM t"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE VIEW v AS SELECT a FROM t FOR SHARE"],

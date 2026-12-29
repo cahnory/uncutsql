@@ -81,7 +81,7 @@ test("unread statements and forms are not supported yet", () => {
   for (const [source, subject] of [
     ["ALTER VIEW v AS SELECT 1", /^The ALTER VIEW statement at 1:1/],
     ["RENAME USER a TO b", /^The RENAME USER statement/],
-    ["INSERT INTO t VALUES (1)", /^The INSERT INTO statement/],
+    ["REPLACE INTO t VALUES (1)", /^The REPLACE INTO statement/],
     ["DROP DATABASE IF EXISTS d", /^DROP DATABASE IF EXISTS at 1:15/],
     ["ALTER DATABASE CHARACTER SET latin1", /^ALTER DATABASE without a database name/],
     ["ALTER DATABASE d READ ONLY = 1", /^READ ONLY/],

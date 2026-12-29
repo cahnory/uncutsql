@@ -20,6 +20,7 @@ import type {
   CreateView,
   createView,
   DatabaseOption,
+  DataStatement,
   DeclareExternalTable,
   declareExternalTable,
   DefaultAttribute,
@@ -79,6 +80,7 @@ assertType<
     | CreateIndex
     | CreateTable
     | CreateView
+    | DataStatement
     | DeclareExternalTable
     | DropDatabase
     | DropTable

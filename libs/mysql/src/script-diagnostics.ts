@@ -172,6 +172,11 @@ const databaseCandidates = (statement: Statement): readonly string[] => {
     case "CreateIndex":
     case "DeclareExternalTable":
       return defined([statement.database]);
+    case "Delete":
+    case "Insert":
+    case "Truncate":
+    case "Update":
+      return defined([statement.table.database]);
     case "CreateView":
       return defined([
         statement.database,
@@ -245,13 +250,17 @@ const resolveTarget = (statement: Statement, diagnostic: DiffDiagnostic): Target
     case "UndeclaredTable":
     case "UndeclaredView": {
       // `table` is the missing relation itself only for the statements that target one directly
-      // (ALTER, DROP, RENAME). Any other statement reporting the code names the object it misses
+      // (ALTER, DROP, RENAME and the data statements). Any other statement reporting the code names the object it misses
       // only in the message, so the target is not identified and the diagnostic is shown.
       switch (statement._tag) {
         case "AlterTable":
+        case "Delete":
         case "DropTable":
         case "DropView":
+        case "Insert":
         case "RenameTable":
+        case "Truncate":
+        case "Update":
           return { key: tableKey(diagnostic.table), kind: "relation" };
         default:
           return undefined;

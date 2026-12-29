@@ -1,58 +1,39 @@
-import { Result } from "effect";
-
+// Name resolution and read/write sets of data statements (ADR 0046 Decisions 1.2–1.4), against the
+// structure at the statement (ADR 0036 Decision 3). A data statement changes no structure.
 import { NotModelledYet, tableKey } from "@uncutsql/core";
 import type {
   DatabaseColumn,
   DatabaseTable,
-  DataFlow,
   DataStatementUse,
   MissingObject,
-  SemanticColumn,
   TableIdentity,
-  ValueExpression,
 } from "@uncutsql/core";
+import { taggedNodes } from "@uncutsql/core/utils";
 
 import type { TableName } from "../codecs/create-table/clauses.ts";
-import { canonicalIntegerText } from "../codecs/data-statements.ts";
-import type {
-  DataStatement,
-  Delete,
-  Insert,
-  InsertValue,
-  Truncate,
-} from "../codecs/data-statements.ts";
-import { integerNames } from "../codecs/type-name.ts";
-import { fromDataType, toDataType } from "../model/data-type.ts";
-import type { DataType } from "../model/data-type.ts";
-import { resolveTableColumns } from "../semantic/columns.ts";
+import type { DataStatement, Insert } from "../codecs/data-statements.ts";
+import type { ColumnReference } from "../codecs/expression/types.ts";
 import { referencesTable } from "./alterations.ts";
-import { lowerDelete, lowerInsert, lowerTruncate } from "./data-flow.ts";
-import type { DataLocation } from "./data-flow.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
 import { foldKey } from "./names.ts";
 
-/**
- * The walk internals a data resolution reads, so it reuses the walk's resolution: the managed
- * relations, the target check and reporter, and whether any external table is present.
- */
+/** The walk internals a data resolution reads, so it reuses the walk's resolution. */
 export interface DataResolutionContext {
   /** The walk's target check, reporting why a target is not a managed table of the kind. */
-  readonly existing: (
+  readonly existing: (identity: TableIdentity, kind: "table" | "view", verb: string) => boolean;
+  /**
+   * The visible external table that `identity` denotes, when no managed relation does; `refused`
+   * after reporting why the name cannot be resolved against the externals.
+   */
+  readonly external: (
     identity: TableIdentity,
-    kind: "table" | "view",
-    verb: string,
-    action?: string,
-  ) => boolean;
-  /** Whether any external declaration or proven seed is present in the replay. */
-  readonly externalsPresent: boolean;
+    what: string,
+  ) => DatabaseTable | "refused" | undefined;
   /** The walk's name-to-identity adapter. */
   readonly identityOf: (item: TableName) => TableIdentity;
   /** The managed relations at the statement, by table key. */
   readonly relations: ReadonlyMap<string, DatabaseTable>;
-  /**
-   * The walk's diagnostic reporter, with its optional column and missing parameters, so a
-   * resolution reports the same structured diagnostics as the walk itself.
-   */
+  /** The walk's diagnostic reporter. */
   readonly report: (
     table: TableIdentity,
     code: string,
@@ -62,356 +43,242 @@ export interface DataResolutionContext {
   ) => void;
 }
 
-/** One resolved data statement, before its canonical print is encoded on success. */
-export interface DataStatementFacts {
-  readonly flow: DataFlow;
-  readonly use: Omit<DataStatementUse, "print">;
+/** What one data statement reads, writes and overwrites, without its print and location. */
+export type DataStatementFacts = Pick<
+  DataStatementUse,
+  "kind" | "overwrites" | "reads" | "target" | "writes"
+>;
+
+/** One resolved data statement. */
+export interface ResolvedDataStatement {
+  /** The external table the statement targets, with the column keys it uses. */
+  readonly external?: { readonly columns: readonly string[]; readonly table: DatabaseTable };
+  readonly facts: DataStatementFacts;
 }
 
-/** The per-tag metadata of the internal data statements, exhaustive over `DataStatement`. */
-const dataStatementMeta: Readonly<
-  Record<
-    DataStatement["_tag"],
-    {
-      readonly noun: string;
-      readonly verb: string;
-    }
-  >
-> = {
-  Delete: { noun: "deleted", verb: "DELETE FROM" },
-  Insert: { noun: "inserted", verb: "INSERT INTO" },
-  Truncate: { noun: "truncated", verb: "TRUNCATE TABLE" },
+const verbs: Readonly<Record<DataStatement["_tag"], string>> = {
+  Delete: "DELETE FROM",
+  Insert: "INSERT INTO",
+  Truncate: "TRUNCATE TABLE",
+  Update: "UPDATE",
 };
 
-/** The message prefix of a data statement: `TRUNCATE TABLE name`, `DELETE FROM name` or `INSERT INTO name`. */
+/** The message prefix of a data statement, such as `DELETE FROM name`. */
 export const dataStatementLabel = ({ _tag, table }: DataStatement): string =>
-  `${dataStatementMeta[_tag].verb} ${relationLabel(relationIdentity(table.database, table.name))}`;
+  `${verbs[_tag]} ${relationLabel(relationIdentity(table.database, table.name))}`;
+
+const isGenerated = (column: DatabaseColumn): boolean =>
+  column.constraints.some((item) => item.kind === "Generated");
+
+const hasCheck = (table: DatabaseTable): boolean =>
+  [...table.constraints, ...table.columns.flatMap((column) => column.constraints)].some(
+    (item) => item.kind === "Check",
+  );
+
+/** The expressions of a statement, in written order. */
+const expressionsOf = (statement: DataStatement): unknown => {
+  switch (statement._tag) {
+    case "Insert":
+      return statement.values;
+    case "Update":
+      return [statement.assignments.map((item) => item.value), statement.where];
+    case "Delete":
+      return statement.where;
+    case "Truncate":
+      return undefined;
+  }
+};
+
+/** Whether a qualifier names the written table: its alias, or without one its written name. */
+const qualifies = (
+  statement: DataStatement,
+  { database, table }: { readonly database?: string; readonly table?: string },
+): boolean => {
+  const alias = statement._tag === "Update" ? statement.alias : undefined;
+  if (table === undefined) {
+    return true;
+  }
+  if (database === undefined) {
+    return table === (alias ?? statement.table.name);
+  }
+  return (
+    alias === undefined && table === statement.table.name && database === statement.table.database
+  );
+};
 
 /**
- * The guards of one managed data statement: the walk's target check, then NotModelledYet when the
- * target has or is referenced by a foreign key, or any external table is present. Returns the
- * target identity, or undefined after reporting.
+ * Whether a column is qualified by a database while its table is not: the server accepts it when
+ * that is the connection database, which the document does not name.
  */
-const managedDataTarget = (
+const namesConnectionDatabase = (
+  statement: DataStatement,
+  { database, table }: { readonly database?: string; readonly table?: string },
+): boolean =>
+  database !== undefined &&
+  statement.table.database === undefined &&
+  table === statement.table.name &&
+  (statement._tag !== "Update" || statement.alias === undefined);
+
+/** The row widths of an `INSERT` that differ from the number of columns it writes. */
+const wrongWidth = (
+  statement: Insert,
+  target: DatabaseTable,
+  external: boolean,
+): { readonly expected: number; readonly found: number } | undefined => {
+  // An external declaration may leave columns out, so only the rows' own widths can be compared.
+  const expected =
+    statement.columns?.length ?? (external ? statement.values[0]!.length : target.columns.length);
+  const found = statement.values.find((row) => row.length !== expected);
+  return found === undefined ? undefined : { expected, found: found.length };
+};
+
+/**
+ * Resolves one data statement: its target, a table; every column it names, with its qualifier; and
+ * the forms the server refuses whatever the rows. Returns undefined after reporting.
+ */
+export const resolveDataStatement = (
   statement: DataStatement,
   context: DataResolutionContext,
-): TableIdentity | undefined => {
-  const meta = dataStatementMeta[statement._tag];
+): ResolvedDataStatement | undefined => {
   const what = dataStatementLabel(statement);
   const identity = context.identityOf(statement.table);
-  if (!context.existing(identity, "table", meta.verb)) {
+  const external = context.external(identity, what);
+  if (external === "refused") {
     return undefined;
   }
-  const target = context.relations.get(tableKey(identity))!;
-  if (target.constraints.some((item) => item.kind === "ForeignKey")) {
-    context.report(
-      identity,
-      NotModelledYet,
-      `${what}: foreign keys of the ${meta.noun} table are not supported yet`,
-    );
+  if (external === undefined && !context.existing(identity, "table", verbs[statement._tag])) {
     return undefined;
   }
-  if (
-    [...context.relations.values()].some((other) =>
-      other.constraints.some((item) => referencesTable(item, target)),
-    )
-  ) {
-    context.report(
-      identity,
-      NotModelledYet,
-      `${what}: foreign keys referencing the ${meta.noun} table are not supported yet`,
-    );
-    return undefined;
-  }
-  if (context.externalsPresent) {
-    context.report(
-      identity,
-      NotModelledYet,
-      `${what}: external tables in the replay are not supported yet`,
-    );
-    return undefined;
-  }
-  return identity;
-};
-
-/**
- * Resolves one Truncate of the internal replay: the shared managed-statement guards, then the
- * TRUNCATE flow and use. Returns the facts without the
- * canonical print on success, and undefined after reporting on any refusal.
- */
-export const resolveTruncate = (
-  statement: Truncate,
-  location: DataLocation,
-  context: DataResolutionContext,
-): DataStatementFacts | undefined => {
-  const identity = managedDataTarget(statement, context);
-  if (identity === undefined) {
-    return undefined;
-  }
-  return {
-    flow: lowerTruncate(identity, location),
-    use: {
-      kind: "truncate",
-      overwrites: [],
-      reads: { columns: [], tables: [] },
-      ...location,
-      target: identity,
-      writes: { columns: [], tables: [identity] },
-    },
-  };
-};
-
-/**
- * Resolves one Delete of the internal replay: the same shared guards, then the DELETE flow and
- * use. The use deliberately reports the target in `reads.tables`, like PostgreSQL and unlike
- * TRUNCATE; the flow's own `reads` stays empty.
- */
-export const resolveDelete = (
-  statement: Delete,
-  location: DataLocation,
-  context: DataResolutionContext,
-): DataStatementFacts | undefined => {
-  const identity = managedDataTarget(statement, context);
-  if (identity === undefined) {
-    return undefined;
-  }
-  return {
-    flow: lowerDelete(identity, location),
-    use: {
-      kind: "delete",
-      overwrites: [],
-      reads: { columns: [], tables: [identity] },
-      ...location,
-      target: identity,
-      writes: { columns: [], tables: [identity] },
-    },
-  };
-};
-
-/**
- * The canonical model type of a column `dataType`, or undefined when it does not round-trip.
- * The proof is the `fromDataType`/`toDataType` round-trip the semantic column-type resolver uses.
- */
-const canonicalType = (value: unknown): DataType | undefined => {
-  const syntax = fromDataType(value);
-  if (Result.isFailure(syntax)) {
-    return undefined;
-  }
-  const model = toDataType(syntax.success);
-  return Result.isSuccess(model) ? model.success : undefined;
-};
-
-/**
- * The proven ValueExpression of one cell for one column, or undefined after reporting a
- * conservative NotModelledYet refusal. The proof uses the canonical type-name
- * whitelist, the enforced singleton integer domain from `resolveTableColumns`, the exact BigInt
- * against its bounds and the JS-safe bounds before the number conversion, and the known
- * insert.allowed / explicitNull facts. No domain is attached to the lowered literal.
- */
-const provenValue = (
-  cell: InsertValue,
-  column: DatabaseColumn,
-  semantic: SemanticColumn | undefined,
-  what: string,
-  context: DataResolutionContext,
-  target: TableIdentity,
-): ValueExpression | undefined => {
-  const refuse = (message: string): undefined => {
-    context.report(target, NotModelledYet, `${what}: ${message}`);
-    return undefined;
-  };
-  const type = canonicalType(column.dataType);
-  if (type === undefined) {
-    return refuse(`the type of column ${column.name} is not proven, which is not supported yet`);
-  }
-  if (!integerNames.has(type.name)) {
-    return refuse(`column ${column.name} of type ${type.name.toUpperCase()} is not supported yet`);
-  }
-  if (semantic === undefined) {
-    return refuse(`the column facts of ${column.name} are not proven, which is not supported yet`);
-  }
-  const allowed = semantic.insert.allowed;
-  if (allowed.status !== "known" || allowed.value !== true) {
-    return refuse(`column ${column.name} has no proven insert policy, which is not supported yet`);
-  }
-  const enforcement = semantic.type.enforcement;
-  if (enforcement.status !== "known" || enforcement.value !== "enforced") {
-    return refuse(`column ${column.name} has no enforced domain, which is not supported yet`);
-  }
-  const possible = semantic.type.possibleValues;
-  const domain = possible.status === "known" ? possible.value[0] : undefined;
-  if (
-    possible.status !== "known" ||
-    possible.value.length !== 1 ||
-    domain === undefined ||
-    domain.kind !== "integer"
-  ) {
-    return refuse(`column ${column.name} has no proven integer domain, which is not supported yet`);
-  }
-  if (cell._tag === "Null") {
-    const explicitNull = semantic.insert.explicitNull;
-    if (explicitNull.status !== "known" || explicitNull.value !== "accepted") {
-      return refuse(`NULL for column ${column.name} is not supported yet`);
-    }
-    return { _tag: "Null" };
-  }
-  // Integer cell: re-validate the canonical text, then prove the exact BigInt against the domain
-  // bounds and the JS-safe bounds before converting to number.
-  if (!canonicalIntegerText(cell.text)) {
-    return refuse(`value ${cell.text} for column ${column.name} is not supported yet`);
-  }
-  const exact = BigInt(cell.text);
-  const minimum = domain.minimum === undefined ? undefined : BigInt(domain.minimum);
-  const maximum = domain.maximum === undefined ? undefined : BigInt(domain.maximum);
-  if ((minimum !== undefined && exact < minimum) || (maximum !== undefined && exact > maximum)) {
-    return refuse(
-      `value ${cell.text} for column ${column.name} is out of range, which is not supported yet`,
-    );
-  }
-  const value = Number(exact);
-  if (!Number.isSafeInteger(value) || BigInt(value) !== exact) {
-    return refuse(
-      `value ${cell.text} for column ${column.name} is not a safe integer, which is not supported yet`,
-    );
-  }
-  return { _tag: "Literal", value };
-};
-
-/**
- * Resolves one Insert of the internal replay. Unknown columns are reported before any other
- * column check, so NotModelledYet never masks them. Tables with a default, AUTO_INCREMENT,
- * generated column or CHECK are refused. Assignments and writes keep the written column order, or
- * the model's when the list is omitted. Returns undefined after reporting a refusal.
- */
-export const resolveInsert = (
-  statement: Insert,
-  location: DataLocation,
-  context: DataResolutionContext,
-): DataStatementFacts | undefined => {
-  const what = dataStatementLabel(statement);
-  const identity = managedDataTarget(statement, context);
-  if (identity === undefined) {
-    return undefined;
-  }
-  const target = context.relations.get(tableKey(identity))!;
+  const target = external ?? context.relations.get(tableKey(identity))!;
   const label = relationLabel(identity);
-  const listed = statement.columns;
-  const names = listed ?? target.columns.map((column) => column.name);
   const byKey = new Map(target.columns.map((column) => [column.key, column]));
-  const pairs: { readonly column: DatabaseColumn; readonly written: string }[] = [];
-  for (const name of names) {
-    const key = foldKey(name);
+  let refused = false;
+  const refuse = (code: string, message: string, column?: string, missing?: MissingObject) => {
+    refused = true;
+    context.report(identity, code, `${what}: ${message}`, column, missing);
+  };
+  const columnOf = (written: {
+    readonly column: string;
+    readonly database?: string;
+    readonly table?: string;
+  }): DatabaseColumn | undefined => {
+    if (namesConnectionDatabase(statement, written)) {
+      refuse(
+        NotModelledYet,
+        "a database-qualified column of an unqualified table is not supported yet",
+      );
+      return undefined;
+    }
+    if (!qualifies(statement, written)) {
+      const qualifier = [written.database, written.table]
+        .filter((part) => part !== undefined)
+        .join(".");
+      refuse("UndeclaredTable", `${qualifier} does not name the table of the statement`);
+      return undefined;
+    }
+    const key = foldKey(written.column);
     const column = byKey.get(key);
     if (column === undefined) {
-      context.report(
-        identity,
-        "UndeclaredColumn",
-        `column ${name} is not a column of ${label}`,
-        key,
-        { column: key, table: identity },
-      );
-      return undefined;
+      refuse("UndeclaredColumn", `column ${written.column} is not a column of ${label}`, key, {
+        column: key,
+        table: identity,
+      });
     }
-    pairs.push({ column, written: name });
+    return column;
+  };
+
+  // The written columns, in written order; an INSERT without a list writes every column.
+  const written: DatabaseColumn[] = [];
+  if (statement._tag === "Insert") {
+    if (statement.columns === undefined) {
+      written.push(...target.columns);
+    } else {
+      for (const name of statement.columns) {
+        const column = columnOf({ column: name });
+        if (column === undefined) {
+          continue;
+        }
+        if (written.includes(column)) {
+          refuse("DuplicateColumn", `column ${name} is specified twice`, column.key);
+        }
+        written.push(column);
+      }
+    }
+  } else if (statement._tag === "Update") {
+    for (const assignment of statement.assignments) {
+      const column = columnOf(assignment);
+      // MySQL accepts a column assigned twice: the assignments apply left to right.
+      if (column !== undefined && !written.includes(column)) {
+        written.push(column);
+      }
+    }
   }
-  // Any Default, AutoIncrement, Generated or Check constraint in the table refuses the insert,
-  // even when every value is explicit: none of them is evaluated.
-  const policy = [
-    ...target.constraints,
-    ...target.columns.flatMap((column) => column.constraints),
-  ].find(
-    (item) =>
-      item.kind === "Default" ||
-      item.kind === "AutoIncrement" ||
-      item.kind === "Generated" ||
-      item.kind === "Check",
-  );
-  if (policy !== undefined) {
-    context.report(
-      identity,
-      NotModelledYet,
-      `${what}: tables with ${policy.kind} constraints are not supported yet`,
-    );
+  const read = new Set<string>();
+  for (const node of taggedNodes(expressionsOf(statement), "ColumnReference")) {
+    const column = columnOf(node as unknown as ColumnReference);
+    if (column !== undefined) {
+      read.add(column.key);
+    }
+  }
+  if (refused) {
     return undefined;
   }
-  const seen = new Set<string>();
-  for (const { column, written } of pairs) {
-    if (seen.has(column.key)) {
-      context.report(
-        identity,
-        NotModelledYet,
-        `${what}: column ${written} is listed more than once, which is not supported yet`,
-      );
-      return undefined;
-    }
-    seen.add(column.key);
-  }
-  if (listed !== undefined) {
-    if (pairs.length !== statement.values.length) {
-      context.report(
-        identity,
-        NotModelledYet,
-        `${what}: ${statement.values.length} values for ${pairs.length} listed columns, which is not supported yet`,
-      );
-      return undefined;
-    }
-    if (pairs.length !== target.columns.length) {
-      context.report(
-        identity,
-        NotModelledYet,
-        `${what}: the column list does not cover every column of ${label}, which is not supported yet`,
-      );
-      return undefined;
-    }
-  } else if (statement.values.length !== target.columns.length) {
-    context.report(
-      identity,
-      NotModelledYet,
-      `${what}: ${statement.values.length} values for the ${target.columns.length} columns of ${label}, which is not supported yet`,
+  // DEFAULT is not read, so every written value of a generated column is explicit.
+  for (const column of written.filter(isGenerated)) {
+    refuse(
+      "IncompatibleChange",
+      `the value of generated column ${column.name} cannot be written`,
+      column.key,
     );
+  }
+  if (statement._tag === "Insert") {
+    const width = wrongWidth(statement, target, external !== undefined);
+    if (width !== undefined) {
+      refuse("IncompatibleChange", `a row has ${width.found} values for ${width.expected} columns`);
+    } else if (hasCheck(target)) {
+      refuse(NotModelledYet, "tables with Check constraints are not supported yet");
+    }
+  }
+  if (statement._tag === "Truncate") {
+    // The server refuses it even when both tables are empty; a self-reference is allowed.
+    const child = [...context.relations.values()].find(
+      (other) =>
+        tableKey(other.identity) !== tableKey(identity) &&
+        other.constraints.some((item) => referencesTable(item, target)),
+    );
+    if (child !== undefined) {
+      refuse(
+        "DependentObject",
+        `a foreign key of table ${relationLabel(child.identity)} references it`,
+      );
+    }
+  }
+  if (refused) {
     return undefined;
   }
-  // The semantic facts, conservatively mapped: any diagnostic refuses. Production relations are
-  // walk-produced and primary-key columns already carry NotNull, so the unused keys parameter is
-  // passed as [] and no key fact is invented here.
-  const resolution = resolveTableColumns(target, []);
-  if (resolution.diagnostics.length > 0) {
-    context.report(
-      identity,
-      NotModelledYet,
-      `${what}: the column facts of ${label} are not fully proven, which is not supported yet`,
-    );
-    return undefined;
-  }
-  const semantic = new Map(resolution.columns.map((column) => [column.identity.key, column]));
-  const assignments: { readonly column: string; readonly value: ValueExpression }[] = [];
-  for (const [index, { column }] of pairs.entries()) {
-    const value = provenValue(
-      statement.values[index]!,
-      column,
-      semantic.get(column.key),
-      what,
-      context,
-      identity,
-    );
-    if (value === undefined) {
-      return undefined;
-    }
-    assignments.push({ column: column.key, value });
-  }
-  return {
-    flow: lowerInsert(identity, assignments, location),
-    use: {
-      kind: "insert",
-      overwrites: [],
-      reads: { columns: [], tables: [] },
-      ...location,
-      target: identity,
-      writes: {
-        columns: assignments.map(({ column }) => ({ column, table: identity })),
-        tables: [identity],
-      },
+
+  const reference = (column: string) => ({ column, table: identity });
+  const columns = written.map((column) => column.key);
+  const reads = [...read].map(reference);
+  const facts: DataStatementFacts = {
+    kind: statement._tag.toLowerCase() as "delete" | "insert" | "truncate" | "update",
+    overwrites: statement._tag === "Update" ? columns : [],
+    reads: {
+      columns: reads,
+      // UPDATE and DELETE read the rows they match; an INSERT reads only through a column.
+      tables:
+        statement._tag === "Update" || statement._tag === "Delete" || reads.length > 0
+          ? [identity]
+          : [],
     },
+    target: identity,
+    writes: { columns: columns.map(reference), tables: [identity] },
+  };
+  return {
+    ...(external === undefined
+      ? {}
+      : { external: { columns: [...new Set([...columns, ...read])], table: external } }),
+    facts,
   };
 };
 

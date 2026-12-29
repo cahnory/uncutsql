@@ -43,6 +43,8 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import { deleteRule, insertRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
+import type { MysqlDataStatementCodecs } from "./codecs/data-statements.ts";
 import { alterDatabaseRule, dropDatabaseRule } from "./codecs/database-changes.ts";
 import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 import { declareExternalTableRule } from "./codecs/declare-external.ts";
@@ -95,6 +97,8 @@ export interface MysqlGrammar {
   readonly createTable: Codec<CreateTable>;
   /** `CREATE VIEW [db.]name [(column, …)] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** The data statements: single-table UPDATE and DELETE, INSERT … VALUES and TRUNCATE. */
+  readonly dataStatements: MysqlDataStatementCodecs;
   /** `DECLARE EXTERNAL TABLE [db.]name ( [element, …] )`. */
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   /** `DROP {DATABASE | SCHEMA} name`. */
@@ -155,6 +159,8 @@ export interface MysqlGrammarOverrides {
    * encode. `base` holds MySQL's (`GENERATED ALWAYS AS` directly after the type).
    */
   readonly columnCombinations?: (base: MysqlColumnCombinations) => MysqlColumnCombinations;
+  /** Replaces the data statement codecs, for a derived dialect that refuses them. */
+  readonly dataStatements?: (base: MysqlDataStatementCodecs) => MysqlDataStatementCodecs;
   /** Whether `ALTER TABLE` reads `DROP CONSTRAINT name` (MySQL's grammar does not yet). */
   readonly dropConstraint?: boolean;
   /** Replaces the external-table codec, for a derived dialect that refuses the declaration. */
@@ -304,8 +310,19 @@ export const assembleMysqlGrammar = (
   const baseDeclareExternalTable = declareExternalTableRule({ names, syntax, typeName: type });
   const declareExternalTable =
     overrides.externalTable?.(baseDeclareExternalTable) ?? baseDeclareExternalTable;
+  const dataRules = { expression, names, syntax };
+  const baseDataStatements = Object.freeze({
+    delete: deleteRule(dataRules),
+    insert: insertRule(dataRules),
+    truncate: truncateRule(dataRules),
+    update: updateRule(dataRules),
+  });
+  const dataStatements = Object.freeze({
+    ...(overrides.dataStatements?.(baseDataStatements) ?? baseDataStatements),
+  });
   const statements = Object.freeze(
     mysqlStatementMembers({
+      ...dataStatements,
       alterDatabase,
       alterTable,
       createDatabase,
@@ -332,6 +349,7 @@ export const assembleMysqlGrammar = (
     createIndex,
     createTable,
     createView,
+    dataStatements,
     declareExternalTable,
     dropDatabase,
     dropTable,

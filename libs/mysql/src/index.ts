@@ -105,6 +105,15 @@ export type {
 } from "./codecs/query/types.ts";
 export type { MysqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
 export type {
+  Assignment,
+  DataStatement,
+  Delete,
+  Insert,
+  MysqlDataStatementCodecs,
+  Truncate,
+  Update,
+} from "./codecs/data-statements.ts";
+export type {
   MysqlColumnAttributeMembers,
   MysqlColumnCombination,
   MysqlColumnCombinations,

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
-import { attempt, encodeError, located, make, parseError, read } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { located, make, parseError } from "@uncutsql/codec";
+import type { Codec, ParseError } from "@uncutsql/codec";
 
 import {
   encodeTableName,
@@ -11,231 +11,322 @@ import {
   peek,
   reader,
   take,
+  wrapNodes,
 } from "./create-table/clauses.ts";
-import type { TableName } from "./create-table/clauses.ts";
+import type { Reader, TableName } from "./create-table/clauses.ts";
+import type { Expression } from "./expression/types.ts";
 import type { MysqlNames } from "./lexical.ts";
 import type { MysqlSyntax } from "./syntax.ts";
 import { notSupportedYet, refuseUnread } from "./unsupported.ts";
 
-/**
- * `TRUNCATE [TABLE] name`, read only by the internal replay of `data-replay.ts`. It is not part
- * of the public `Statement` union, and the public grammar rejects TRUNCATE.
- */
+/** `[[database.]table.]column = value` of `UPDATE … SET`. `database` requires `table`. */
+export interface Assignment {
+  readonly column: string;
+  readonly database?: string;
+  readonly table?: string;
+  readonly value: Expression;
+}
+
+/** `UPDATE [db.]name [AS alias] SET assignment, … [WHERE condition]`. */
+export interface Update {
+  readonly _tag: "Update";
+  readonly alias?: string;
+  readonly assignments: readonly Assignment[];
+  readonly table: TableName;
+  readonly where?: Expression;
+}
+
+/** `DELETE FROM [db.]name [WHERE condition]`. */
+export interface Delete {
+  readonly _tag: "Delete";
+  readonly table: TableName;
+  readonly where?: Expression;
+}
+
+/** `INSERT INTO [db.]name [(column, …)] VALUES (value, …), …`, in written order. */
+export interface Insert {
+  readonly _tag: "Insert";
+  readonly columns?: readonly string[];
+  readonly table: TableName;
+  readonly values: readonly (readonly Expression[])[];
+}
+
+/** `TRUNCATE [TABLE] [db.]name`. */
 export interface Truncate {
   readonly _tag: "Truncate";
   readonly table: TableName;
 }
 
-/**
- * `DELETE FROM name`, the unfiltered single-table delete, read only by the internal replay; the
- * public grammar rejects DELETE.
- */
-export interface Delete {
-  readonly _tag: "Delete";
-  readonly table: TableName;
+/** The data statements (ADR 0046 Decision 1). */
+export type DataStatement = Delete | Insert | Truncate | Update;
+
+/** The codecs of the data statements, each reading from its verb. */
+export interface MysqlDataStatementCodecs {
+  readonly delete: Codec<Delete>;
+  readonly insert: Codec<Insert>;
+  readonly truncate: Codec<Truncate>;
+  readonly update: Codec<Update>;
 }
-
-/**
- * One VALUES cell of the internal INSERT: the NULL keyword or a canonical integer kept
- * as its exact text (magnitude `0|[1-9][0-9]*` with at most one direct unary minus on a nonzero
- * magnitude), so the AST is JSON-restorable and the resolution proof can re-check it exactly.
- */
-export type InsertValue =
-  | { readonly _tag: "Null" }
-  | { readonly _tag: "Integer"; readonly text: string };
-
-/**
- * `INSERT INTO name [(column, …)] VALUES (value, …)`, the single-row literal insert of the
- * internal replay. The optional `columns` preserves the
- * presence or absence of the written column list and, when present, its written order; `values`
- * is the single row in written order. Only the internal replay reads this codec.
- */
-export interface Insert {
-  readonly _tag: "Insert";
-  readonly columns?: readonly string[];
-  readonly table: TableName;
-  readonly values: readonly InsertValue[];
-}
-
-/** The internal data statements, disjoint from the public `Statement` union. */
-export type DataStatement = Truncate | Delete | Insert;
 
 /** The codecs the data statement rules are built from. */
 export interface DataStatementRules {
+  readonly expression: Codec<Expression>;
   readonly names: MysqlNames;
   readonly syntax: MysqlSyntax;
 }
 
-/**
- * Any unquoted word after a target, detected only for a refusal: a refused trailing form is never
- * written, so its encoder fails rather than inventing a spelling.
- */
-const trailingWord = (syntax: MysqlSyntax, what: string): Codec<void> =>
-  make<void>({
-    decode: (cursor) =>
-      Effect.map(syntax.word.decode(cursor), (found) => read(undefined, found.next, found.nodes)),
-    encode: () => encodeError(`${what} is not supported yet`),
-  });
+/** Fails when `word` is not at the reader: the verb, uncommitted. */
+const verb = (state: Reader, codec: Codec<void>, word: string): Effect.Effect<void, ParseError> => {
+  const start = state.cursor;
+  return Effect.flatMap(take(state, codec), (found) =>
+    found === undefined ? Effect.fail(parseError(start, word)) : Effect.void,
+  );
+};
+
+/** A committed refusal at the next token. */
+const refuse = (syntax: MysqlSyntax, state: Reader, what: string) =>
+  Effect.flatMap(syntax.trivia.decode(state.cursor), ({ next }) =>
+    Effect.fail(notSupportedYet(next, what)),
+  );
 
 /**
- * Builds `TRUNCATE [TABLE] [db.]name`, written canonically as `TRUNCATE TABLE [db.]name`. The verb
- * not matching fails uncommitted and reads nothing, so the internal wrapper of `data-replay.ts`
- * delegates to the public grammar from the original cursor; once the verb matches, a missing name,
- * a list of targets and any trailing form are committed refusals.
+ * Only the statement terminator or the end of input may follow, so a direct decode refuses every
+ * trailing form too. The reader is left before the trivia, so the document loop still reads its
+ * own separator.
  */
-export const truncateRule = ({ names, syntax }: DataStatementRules): Codec<Truncate> => {
-  const verb = syntax.keyword("TRUNCATE");
-  const object = syntax.keyword("TABLE");
+const endOfStatement = (syntax: MysqlSyntax, state: Reader, what: string) =>
+  Effect.flatMap(syntax.trivia.decode(state.cursor), ({ next }) =>
+    next.offset < next.source.length && next.source[next.offset] !== ";"
+      ? Effect.fail(notSupportedYet(next, `${what} with a trailing form`))
+      : Effect.void,
+  );
+
+/** One expression used as a value; `DEFAULT` is refused. */
+const value = ({ expression, syntax }: DataStatementRules, state: Reader, what: string) =>
+  Effect.gen(function* () {
+    yield* refuseUnread(syntax, state, [
+      [syntax.keyword("DEFAULT"), `${what} with DEFAULT as a value`],
+    ]);
+    return yield* need(state, expression);
+  });
+
+/** `[WHERE condition]`, under a `Condition` node. */
+const condition = ({ expression, syntax }: DataStatementRules, state: Reader) =>
+  Effect.gen(function* () {
+    if ((yield* take(state, syntax.keyword("WHERE"))) === undefined) {
+      return undefined;
+    }
+    const from = state.nodes.length;
+    const start = (yield* syntax.trivia.decode(state.cursor)).next.offset;
+    const where = yield* need(state, expression);
+    wrapNodes(state, from, "Condition", start);
+    return where;
+  });
+
+const encodeCondition = (expression: Codec<Expression>, where: Expression | undefined) =>
+  where === undefined
+    ? Effect.succeed("")
+    : Effect.map(expression.encode(where), (text) => ` WHERE ${text}`);
+
+/** The words that start a join after the first table. */
+const joinWords = ["CROSS", "INNER", "JOIN", "LEFT", "NATURAL", "RIGHT", "STRAIGHT_JOIN"] as const;
+
+/** `UPDATE [db.]name [AS alias] SET assignment, … [WHERE condition]`, single-table. */
+export const updateRule = (rules: DataStatementRules): Codec<Update> => {
+  const { expression, names, syntax } = rules;
+  const keyword = syntax.keyword("UPDATE");
+  /** The assignment target, `[[database.]table.]column`. */
+  const target = (state: Reader) =>
+    Effect.gen(function* () {
+      const parts = [yield* need(state, names.identifier)];
+      while (parts.length < 3 && (yield* take(state, syntax.dot)) !== undefined) {
+        parts.push(yield* need(state, names.memberIdentifier));
+      }
+      const [column, table, database] = parts.reverse() as [string, string?, string?];
+      return {
+        column,
+        ...(database === undefined ? {} : { database }),
+        ...(table === undefined ? {} : { table }),
+      };
+    });
+  const assignment = (state: Reader) =>
+    Effect.gen(function* () {
+      const from = state.nodes.length;
+      const start = (yield* syntax.trivia.decode(state.cursor)).next.offset;
+      const written = yield* target(state);
+      yield* need(state, syntax.equals);
+      const valueFrom = state.nodes.length;
+      const valueStart = (yield* syntax.trivia.decode(state.cursor)).next.offset;
+      const assigned = yield* value(rules, state, "UPDATE");
+      wrapNodes(state, valueFrom, "AssignedValue", valueStart);
+      wrapNodes(state, from, "Assignment", start);
+      return { ...written, value: assigned };
+    });
   return located(
-    "Truncate",
-    make<Truncate>({
+    "Update",
+    make<Update>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
-          const start = state.cursor;
-          if ((yield* take(state, verb)) === undefined) {
-            return yield* Effect.fail(parseError(start, "TRUNCATE"));
-          }
-          yield* take(state, object);
-          const table = yield* syntax.decodeTableName(names, state);
+          yield* verb(state, keyword, "UPDATE");
           yield* refuseUnread(syntax, state, [
-            [syntax.comma, "TRUNCATE with several tables"],
-            [
-              trailingWord(syntax, "TRUNCATE with a trailing form"),
-              "TRUNCATE with a trailing form",
-            ],
+            [syntax.keyword("IGNORE"), "UPDATE IGNORE"],
+            [syntax.keyword("LOW_PRIORITY"), "UPDATE LOW_PRIORITY"],
           ]);
-          return finish(state, { _tag: "Truncate", table });
+          const table = yield* syntax.decodeTableName(names, state);
+          let alias: string | undefined;
+          if ((yield* take(state, syntax.keyword("AS"))) !== undefined) {
+            const from = state.nodes.length;
+            const start = (yield* syntax.trivia.decode(state.cursor)).next.offset;
+            alias = yield* need(state, names.identifier);
+            wrapNodes(state, from, "Alias", start);
+          }
+          yield* refuseUnread(syntax, state, [
+            [syntax.comma, "UPDATE with several tables"],
+            ...joinWords.map(
+              (word) => [syntax.keyword(word), "UPDATE with several tables"] as const,
+            ),
+            [syntax.keyword("PARTITION"), "UPDATE with PARTITION"],
+          ]);
+          if ((yield* take(state, syntax.keyword("SET"))) === undefined) {
+            if (yield* peek(state, names.identifier)) {
+              return yield* refuse(syntax, state, "UPDATE with an alias without AS");
+            }
+            yield* need(state, syntax.keyword("SET"));
+          }
+          const assignments = [yield* assignment(state)];
+          while ((yield* take(state, syntax.comma)) !== undefined) {
+            assignments.push(yield* assignment(state));
+          }
+          const where = yield* condition(rules, state);
+          yield* refuseUnread(syntax, state, [
+            [syntax.keyword("ORDER"), "UPDATE with ORDER BY"],
+            [syntax.keyword("LIMIT"), "UPDATE with LIMIT"],
+            [syntax.keyword("RETURNING"), "UPDATE with RETURNING"],
+          ]);
+          yield* endOfStatement(syntax, state, "UPDATE");
+          return finish(state, {
+            _tag: "Update",
+            assignments,
+            table,
+            ...(alias === undefined ? {} : { alias }),
+            ...(where === undefined ? {} : { where }),
+          });
         }),
-      encode: (value) =>
-        Effect.map(encodeTableName(names, value.table), (name) => `TRUNCATE TABLE ${name}`),
+      encode: (update) =>
+        Effect.gen(function* () {
+          const table = yield* encodeTableName(names, update.table);
+          const alias =
+            update.alias === undefined ? "" : ` AS ${yield* names.identifier.encode(update.alias)}`;
+          const list = yield* nonEmpty(update.assignments, "assignment");
+          const assignments = yield* Effect.forEach(list, ({ value: assigned, ...column }) =>
+            Effect.gen(function* () {
+              const written = yield* expression.encode({ _tag: "ColumnReference", ...column });
+              return `${written} = ${yield* expression.encode(assigned)}`;
+            }),
+          );
+          const where = yield* encodeCondition(expression, update.where);
+          return `UPDATE ${table}${alias} SET ${assignments.join(", ")}${where}`;
+        }),
     }),
   );
 };
 
-/**
- * Builds `DELETE FROM [db.]name`, written canonically as `DELETE FROM [db.]name`, the only delete
- * form read: unfiltered, single-table, without alias. The verb not matching fails
- * uncommitted and reads nothing; once DELETE matches, a missing FROM or name, a modifier, an
- * alias or several tables, and every trailing form — WHERE, ORDER BY, LIMIT, USING, PARTITION
- * included — are committed refusals that never fall back to the public grammar, so a filtered
- * delete never parses as a prefix emitting a Total flow.
- */
-export const deleteRule = ({ names, syntax }: DataStatementRules): Codec<Delete> => {
-  const verb = syntax.keyword("DELETE");
-  const from = syntax.keyword("FROM");
+/** `DELETE FROM [db.]name [WHERE condition]`, single-table and without alias. */
+export const deleteRule = (rules: DataStatementRules): Codec<Delete> => {
+  const { expression, names, syntax } = rules;
+  const keyword = syntax.keyword("DELETE");
   return located(
     "Delete",
     make<Delete>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
-          const start = state.cursor;
-          if ((yield* take(state, verb)) === undefined) {
-            return yield* Effect.fail(parseError(start, "DELETE"));
-          }
+          yield* verb(state, keyword, "DELETE");
           yield* refuseUnread(syntax, state, [
             [syntax.keyword("IGNORE"), "DELETE IGNORE"],
             [syntax.keyword("LOW_PRIORITY"), "DELETE LOW_PRIORITY"],
             [syntax.keyword("QUICK"), "DELETE QUICK"],
           ]);
-          if ((yield* take(state, from)) === undefined) {
-            // No FROM where the single-table target must follow: an alias or multi-table list,
-            // or nothing at all.
-            const at = (yield* syntax.trivia.decode(state.cursor)).next;
-            return yield* Effect.fail(
-              notSupportedYet(at, "DELETE with an alias, several tables or no FROM"),
-            );
+          if ((yield* take(state, syntax.keyword("FROM"))) === undefined) {
+            // An alias or table list where the single-table target must follow.
+            return yield* refuse(syntax, state, "DELETE with an alias, several tables or no FROM");
           }
           const table = yield* syntax.decodeTableName(names, state);
           yield* refuseUnread(syntax, state, [
             [syntax.comma, "DELETE with several tables"],
-            [trailingWord(syntax, "DELETE with a trailing form"), "DELETE with a trailing form"],
+            [syntax.keyword("AS"), "DELETE with an alias"],
+            [syntax.keyword("PARTITION"), "DELETE with PARTITION"],
+            [syntax.keyword("USING"), "DELETE with USING"],
           ]);
-          return finish(state, { _tag: "Delete", table });
+          const where = yield* condition(rules, state);
+          yield* refuseUnread(syntax, state, [
+            [syntax.keyword("ORDER"), "DELETE with ORDER BY"],
+            [syntax.keyword("LIMIT"), "DELETE with LIMIT"],
+            [syntax.keyword("RETURNING"), "DELETE with RETURNING"],
+          ]);
+          yield* endOfStatement(syntax, state, "DELETE");
+          return finish(state, {
+            _tag: "Delete",
+            table,
+            ...(where === undefined ? {} : { where }),
+          });
         }),
-      encode: (value) =>
-        Effect.map(encodeTableName(names, value.table), (name) => `DELETE FROM ${name}`),
+      encode: (statement) =>
+        Effect.gen(function* () {
+          const table = yield* encodeTableName(names, statement.table);
+          const where = yield* encodeCondition(expression, statement.where);
+          return `DELETE FROM ${table}${where}`;
+        }),
     }),
   );
 };
 
-/**
- * The canonical integer cell text — magnitude `0|[1-9][0-9]*` with at most one direct unary minus
- * on a nonzero magnitude — shared by the cell decode, the cell encode and the resolution proof of
- * `model/data-resolution.ts`, so the three cannot drift apart.
- */
-export const canonicalIntegerText = (text: string): boolean =>
-  /^-?(0|[1-9][0-9]*)$/.test(text) && text !== "-0";
-
-/**
- * The restricted internal `INSERT INTO name [(column, …)] VALUES (value, …)` codec. INTO and
- * VALUES are required and one nonempty row is read; the optional INTO, the singular VALUE, a
- * second row, aliases, modifiers, PARTITION, SELECT/SET/TABLE/WITH sources, ON DUPLICATE KEY
- * UPDATE, RETURNING and every trailing form are committed refusals, so a matched INSERT never
- * falls back to the unchanged public grammar. Cells are the NULL keyword or a canonical integer;
- * any other expression is a committed refusal. The canonical print keeps the presence or absence
- * and the written order of the column list and of the values.
- */
-export const insertRule = ({ names, syntax }: DataStatementRules): Codec<Insert> => {
-  const verb = syntax.keyword("INSERT");
-  /**
-   * One VALUES cell: NULL, or a canonical integer read directly from the source so that `+1`,
-   * `-0`, `01`, `1.5`, `1e3`, quoted strings, keywords and every other expression are refused
-   * committedly rather than misparsed. The integer keeps its canonical text.
-   */
-  const cell: Codec<InsertValue> = make<InsertValue>({
+/** `INSERT INTO [db.]name [(column, …)] VALUES (value, …), …`; INTO and VALUES are required. */
+export const insertRule = (rules: DataStatementRules): Codec<Insert> => {
+  const { expression, names, syntax } = rules;
+  const keyword = syntax.keyword("INSERT");
+  /** A query in parentheses where the column list would stand. */
+  const parenthesizedSource = make<void>({
     decode: (cursor) =>
       Effect.gen(function* () {
-        const start = (yield* syntax.trivia.decode(cursor)).next;
-        const nil = yield* attempt(syntax.keyword("NULL"), start);
-        if (nil !== undefined) {
-          return read({ _tag: "Null" }, nil.next, nil.nodes);
+        const state = reader(cursor);
+        yield* verb(state, syntax.openParen, "(");
+        for (const word of ["SELECT", "TABLE", "VALUES", "WITH"]) {
+          const found = yield* take(state, syntax.keyword(word));
+          if (found !== undefined) {
+            return finish(state, undefined);
+          }
         }
-        let offset = start.offset;
-        const negative = start.source[offset] === "-";
-        if (negative) {
-          offset += 1;
-        }
-        const digitsStart = offset;
-        while (/^[0-9]$/.test(start.source[offset] ?? "")) {
-          offset += 1;
-        }
-        const digits = start.source.slice(digitsStart, offset);
-        const next = { ...start, offset };
-        const text = negative ? `-${digits}` : digits;
-        if (!canonicalIntegerText(text)) {
-          return yield* Effect.fail(notSupportedYet(start, "INSERT with an unsupported value"));
-        }
-        // The cell must end at the row's comma or close parenthesis, after trivia.
-        const after = (yield* syntax.trivia.decode(next)).next;
-        const following = after.source[after.offset];
-        if (after.offset < after.source.length && following !== "," && following !== ")") {
-          return yield* Effect.fail(notSupportedYet(after, "INSERT with an unsupported value"));
-        }
-        return read({ _tag: "Integer", text }, next, []);
+        return yield* Effect.fail(parseError(cursor, "query"));
       }),
-    encode: (value) => {
-      if (value._tag === "Null") {
-        return Effect.succeed("NULL");
-      }
-      // The encoder refuses what the decoder never reads, so a hand-built cell cannot print a
-      // noncanonical integer.
-      return canonicalIntegerText(value.text)
-        ? Effect.succeed(value.text)
-        : encodeError(`INSERT with an unsupported value ${JSON.stringify(value.text)}`);
-    },
+    encode: () => Effect.succeed(""),
   });
+  const row = (state: Reader) =>
+    Effect.gen(function* () {
+      // The MySQL 8.0.19 ROW() row constructor is not supported yet.
+      yield* refuseUnread(syntax, state, [[syntax.keyword("ROW"), "INSERT with ROW"]]);
+      const from = state.nodes.length;
+      const start = (yield* syntax.trivia.decode(state.cursor)).next.offset;
+      yield* need(state, syntax.openParen);
+      if (yield* peek(state, syntax.closeParen)) {
+        return yield* refuse(syntax, state, "INSERT with an empty VALUES row");
+      }
+      const cells = [yield* value(rules, state, "INSERT")];
+      while ((yield* take(state, syntax.comma)) !== undefined) {
+        cells.push(yield* value(rules, state, "INSERT"));
+      }
+      yield* need(state, syntax.closeParen);
+      wrapNodes(state, from, "ValuesRow", start);
+      return cells;
+    });
   return located(
     "Insert",
     make<Insert>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
-          const start = state.cursor;
-          if ((yield* take(state, verb)) === undefined) {
-            return yield* Effect.fail(parseError(start, "INSERT"));
-          }
+          yield* verb(state, keyword, "INSERT");
           yield* refuseUnread(syntax, state, [
             [syntax.keyword("DELAYED"), "INSERT DELAYED"],
             [syntax.keyword("HIGH_PRIORITY"), "INSERT HIGH_PRIORITY"],
@@ -243,77 +334,86 @@ export const insertRule = ({ names, syntax }: DataStatementRules): Codec<Insert>
             [syntax.keyword("LOW_PRIORITY"), "INSERT LOW_PRIORITY"],
           ]);
           if ((yield* take(state, syntax.keyword("INTO"))) === undefined) {
-            // INTO is required; the spelling without it is a committed refusal.
-            const at = (yield* syntax.trivia.decode(state.cursor)).next;
-            return yield* Effect.fail(notSupportedYet(at, "INSERT without INTO"));
+            return yield* refuse(syntax, state, "INSERT without INTO");
           }
           const table = yield* syntax.decodeTableName(names, state);
-          yield* refuseUnread(syntax, state, [
-            [syntax.keyword("AS"), "INSERT with an alias"],
-            [syntax.keyword("PARTITION"), "INSERT with PARTITION"],
+          const sources = [
             [syntax.keyword("SELECT"), "INSERT with a SELECT source"],
             [syntax.keyword("SET"), "INSERT with SET"],
             [syntax.keyword("TABLE"), "INSERT with a TABLE source"],
             [syntax.keyword("WITH"), "INSERT with a WITH source"],
+          ] as const;
+          yield* refuseUnread(syntax, state, [
+            [syntax.keyword("AS"), "INSERT with an alias"],
+            [syntax.keyword("PARTITION"), "INSERT with PARTITION"],
+            [parenthesizedSource, "INSERT with a SELECT source"],
+            ...sources,
           ]);
           const listed = yield* take(state, syntax.nameList(names, "InsertColumns"));
-          // The keyword boundary keeps VALUES from matching the singular VALUE refusal.
           yield* refuseUnread(syntax, state, [
+            // The keyword boundary keeps VALUE from matching VALUES.
             [syntax.keyword("VALUE"), "INSERT with singular VALUE"],
+            ...sources,
           ]);
           if ((yield* take(state, syntax.keyword("VALUES"))) === undefined) {
-            const at = (yield* syntax.trivia.decode(state.cursor)).next;
-            return yield* Effect.fail(notSupportedYet(at, "INSERT without VALUES"));
+            return yield* refuse(syntax, state, "INSERT without VALUES");
           }
-          // The MySQL 8.0.19 ROW() row constructor is not supported yet: a committed refusal.
-          yield* refuseUnread(syntax, state, [[syntax.keyword("ROW"), "INSERT with ROW"]]);
-          yield* need(state, syntax.openParen);
-          if (yield* peek(state, syntax.closeParen)) {
-            const at = (yield* syntax.trivia.decode(state.cursor)).next;
-            return yield* Effect.fail(notSupportedYet(at, "INSERT with an empty VALUES row"));
-          }
-          const cells: InsertValue[] = [yield* need(state, cell)];
+          const values = [yield* row(state)];
           while ((yield* take(state, syntax.comma)) !== undefined) {
-            cells.push(yield* need(state, cell));
-          }
-          yield* need(state, syntax.closeParen);
-          if (yield* peek(state, syntax.comma)) {
-            // Several rows are not supported yet; a matched INSERT never falls back on them.
-            const at = (yield* syntax.trivia.decode(state.cursor)).next;
-            return yield* Effect.fail(notSupportedYet(at, "INSERT with several rows"));
+            values.push(yield* row(state));
           }
           yield* refuseUnread(syntax, state, [
+            [syntax.keyword("AS"), "INSERT with a row alias"],
             [syntax.keyword("ON"), "INSERT with ON DUPLICATE KEY UPDATE"],
             [syntax.keyword("RETURNING"), "INSERT with RETURNING"],
-            [trailingWord(syntax, "INSERT with a trailing form"), "INSERT with a trailing form"],
           ]);
-          // A direct decode refuses every trailing form committedly too, not only the document
-          // loop: after trivia, only the statement terminator or the end of input may follow.
-          // The reader is left before that trivia, so the document loop still reads its own
-          // separator and multi-statement documents keep decoding.
-          const at = (yield* syntax.trivia.decode(state.cursor)).next;
-          if (at.offset < at.source.length && at.source[at.offset] !== ";") {
-            return yield* Effect.fail(notSupportedYet(at, "INSERT with a trailing form"));
-          }
+          yield* endOfStatement(syntax, state, "INSERT");
           return finish(state, {
             _tag: "Insert",
             table,
-            values: cells,
+            values,
             ...(listed === undefined ? {} : { columns: listed.value }),
           });
         }),
-      encode: (value) =>
+      encode: (statement) =>
         Effect.gen(function* () {
-          const table = yield* encodeTableName(names, value.table);
+          const table = yield* encodeTableName(names, statement.table);
           const columns =
-            value.columns === undefined
+            statement.columns === undefined
               ? ""
-              : ` ${yield* syntax.nameList(names).encode(value.columns)}`;
-          // The encoder refuses what the decoder never reads: an empty row cannot print.
-          const row = yield* nonEmpty(value.values, "value");
-          const cells = yield* Effect.forEach(row, (item) => cell.encode(item));
-          return `INSERT INTO ${table}${columns} VALUES (${cells.join(", ")})`;
+              : ` ${yield* syntax.nameList(names).encode(statement.columns)}`;
+          const rows = yield* Effect.forEach(yield* nonEmpty(statement.values, "row"), (cells) =>
+            Effect.gen(function* () {
+              const written = yield* Effect.forEach(yield* nonEmpty(cells, "value"), (cell) =>
+                expression.encode(cell),
+              );
+              return `(${written.join(", ")})`;
+            }),
+          );
+          return `INSERT INTO ${table}${columns} VALUES ${rows.join(", ")}`;
         }),
+    }),
+  );
+};
+
+/** `TRUNCATE [TABLE] [db.]name`, written canonically as `TRUNCATE TABLE [db.]name`. */
+export const truncateRule = ({ names, syntax }: DataStatementRules): Codec<Truncate> => {
+  const keyword = syntax.keyword("TRUNCATE");
+  return located(
+    "Truncate",
+    make<Truncate>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          yield* verb(state, keyword, "TRUNCATE");
+          yield* take(state, syntax.keyword("TABLE"));
+          const table = yield* syntax.decodeTableName(names, state);
+          yield* refuseUnread(syntax, state, [[syntax.comma, "TRUNCATE with several tables"]]);
+          yield* endOfStatement(syntax, state, "TRUNCATE");
+          return finish(state, { _tag: "Truncate", table });
+        }),
+      encode: (statement) =>
+        Effect.map(encodeTableName(names, statement.table), (name) => `TRUNCATE TABLE ${name}`),
     }),
   );
 };

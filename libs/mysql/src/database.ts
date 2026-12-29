@@ -52,8 +52,12 @@ import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { alterTableModel, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
-import { dataStatementLabel, refuseUnknownTag } from "./model/data-resolution.ts";
-import type { DataResolutionContext } from "./model/data-resolution.ts";
+import {
+  dataStatementLabel,
+  refuseUnknownTag,
+  resolveDataStatement,
+} from "./model/data-resolution.ts";
+import type { DataStatementFacts } from "./model/data-resolution.ts";
 import {
   caseVariantExternal,
   checkExternalReference,
@@ -176,8 +180,8 @@ export interface ReplayOptions {
    */
   readonly externals?: DatabaseExternals;
   /**
-   * Called once per data statement, in order, with what it reads, writes and overwrites. Not yet
-   * invoked: the MySQL grammar has no data statements.
+   * Called on success only, once per data statement, in order, with what it reads, writes and
+   * overwrites. The result and the diagnostics do not depend on it.
    */
   readonly onDataStatement?: (use: DataStatementUse) => void;
   /**
@@ -187,16 +191,6 @@ export interface ReplayOptions {
    */
   readonly onExternalUse?: (use: ExternalUse) => void;
 }
-
-/**
- * Internal: called for each Truncate, Delete or Insert of a data replay, with the walk context the
- * resolution reads. Without a handler the walk refuses a data statement.
- */
-export type MysqlDataHandler = (
-  statement: DataStatement,
-  at: number,
-  context: DataResolutionContext,
-) => void;
 
 /**
  * The model of a profile: each field given replaces MySQL's (`mysqlModelProfile`). The exported
@@ -235,13 +229,12 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
  */
 const toSchema = (
   rules: ModelRules,
-  statements: readonly (Statement | DataStatement)[],
+  statements: readonly Statement[],
   side: Side = "after",
   options: ReplayOptions = {},
-  data?: MysqlDataHandler,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.flatMap(proveSeedTables(rules, options), (seeds) =>
-    walkSchema(rules, statements, side, options, seeds, data),
+    walkSchema(rules, statements, side, options, seeds),
   );
 
 /**
@@ -258,11 +251,10 @@ const proveSeedTables = (rules: ModelRules, options: ReplayOptions): Effect.Effe
 /** The walk of `toSchema`, over the proven seed tables; each refused seed is a diagnostic. */
 const walkSchema = (
   rules: ModelRules,
-  statements: readonly (Statement | DataStatement)[],
+  statements: readonly Statement[],
   side: Side,
   options: ReplayOptions,
   seeds: SeedTables,
-  data?: MysqlDataHandler,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const seedTables = seeds.tables;
@@ -1525,6 +1517,79 @@ const walkSchema = (
       }
     };
 
+    /** The data statements resolved so far, told once the whole replay succeeds. */
+    const dataStatements: {
+      readonly facts: DataStatementFacts;
+      readonly position: number;
+      readonly statement: DataStatement;
+    }[] = [];
+    /**
+     * The external table a data statement targets: as for a view's FROM table, a visible one is
+     * named in its own database after the managed relations and views.
+     */
+    const externalTarget = (
+      identity: TableIdentity,
+      what: string,
+    ): DatabaseTable | "refused" | undefined => {
+      const key = tableKey(identity);
+      if (
+        identity.schema === undefined ||
+        relations.has(key) ||
+        views.has(key) ||
+        managedCaseKeys.has(externalReferencePartKey(identity))
+      ) {
+        return undefined;
+      }
+      const resolution = resolutionExternals();
+      const table = resolution.byKey.get(key);
+      if (table !== undefined) {
+        const ambiguous = ambiguousSeedNamespace(table);
+        if (ambiguous === undefined) {
+          return table;
+        }
+        report(
+          identity,
+          "UnprovenCaseAlias",
+          `${what}: database ${identity.schema} may alias the managed database ${ambiguous}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`,
+        );
+        return "refused";
+      }
+      const variant = caseVariantExternal(resolution, identity);
+      if (variant === undefined) {
+        return undefined;
+      }
+      report(
+        identity,
+        "CaseMismatch",
+        `${what}: ${relationLabel(identity)} is declared as ${relationLabel(variant.identity)}: the spellings differ only by case`,
+      );
+      return "refused";
+    };
+    const dataStatement = (statement: DataStatement, at: number): void => {
+      if (!rules.supportsDataStatements) {
+        report(
+          identityOf(statement.table),
+          NotModelledYet,
+          `${dataStatementLabel(statement)}: data statements are not supported yet`,
+        );
+        return;
+      }
+      const resolved = resolveDataStatement(statement, {
+        existing,
+        external: externalTarget,
+        identityOf,
+        relations,
+        report,
+      });
+      if (resolved === undefined) {
+        return;
+      }
+      if (resolved.external !== undefined) {
+        recordUse(at, resolved.external.table, resolved.external.columns, false);
+      }
+      dataStatements.push({ facts: resolved.facts, position: at, statement });
+    };
+
     /** Locates the diagnostics reported since `from` at the statement `index`. */
     const locate = (from: number, index: number) => {
       for (let at = from; at < diagnostics.length; at += 1) {
@@ -1573,27 +1638,12 @@ const walkSchema = (
         case "RenameTable":
           renameTable(statement);
           break;
-        case "Truncate":
         case "Delete":
-        case "Insert": {
-          if (data === undefined) {
-            // No internal data handler: a hand-built data statement fails closed.
-            report(
-              identityOf(statement.table),
-              NotModelledYet,
-              `${dataStatementLabel(statement)}: data statements are not supported yet`,
-            );
-            break;
-          }
-          data(statement, index, {
-            existing,
-            externalsPresent: externalDeclarations.length > 0 || seedTables.length > 0,
-            identityOf,
-            relations,
-            report,
-          });
+        case "Insert":
+        case "Truncate":
+        case "Update":
+          dataStatement(statement, index);
           break;
-        }
         default:
           // `statement` is `never` by the union here; hand-built tags outside it still arrive at
           // runtime and are refused.
@@ -1753,14 +1803,51 @@ const walkSchema = (
         );
       }
     }
-    return diagnostics.length
-      ? Effect.fail(new SchemaDiffError({ diagnostics }))
-      : Effect.sync(() => {
-          // The uses are told only once the whole replay and its validation succeeded (ADR 0038
-          // Decision 1), and change neither the result nor the diagnostics.
-          reportUses();
-          return result;
-        });
+    if (diagnostics.length) {
+      return Effect.fail(new SchemaDiffError({ diagnostics }));
+    }
+    // The uses and data statements are told only once the whole replay and its validation
+    // succeeded (ADR 0038 Decision 1, ADR 0046 Decision 1.4), and change neither the result nor
+    // the diagnostics.
+    const tell = options.onDataStatement;
+    const told = Effect.forEach(
+      tell === undefined ? [] : dataStatements,
+      ({ facts, position, statement }) =>
+        Effect.gen(function* () {
+          const print = yield* familyGrammar.statement.encode(statement);
+          const where = "where" in statement ? statement.where : undefined;
+          return {
+            ...facts,
+            ...statementLocation(statements, position),
+            print,
+            ...(where === undefined
+              ? {}
+              : { condition: yield* familyGrammar.expression.encode(where) }),
+          };
+        }).pipe(
+          Effect.mapError(
+            ({ message }) =>
+              new SchemaDiffError({
+                diagnostics: [
+                  {
+                    code: "UnwritableStatement",
+                    message,
+                    side,
+                    table: identityOf(statement.table),
+                    ...statementLocation(statements, position),
+                  },
+                ],
+              }),
+          ),
+        ),
+    );
+    return Effect.map(told, (uses) => {
+      reportUses();
+      for (const use of uses) {
+        tell?.(use);
+      }
+      return result;
+    });
   });
 
 /** Replaces the entries of a map. */
@@ -2450,22 +2537,3 @@ export const normalizeSchema: MysqlModel["normalizeSchema"] = mysql.normalizeSch
 
 /** See `fromSchema`: MySQL's profile. */
 export const fromDatabaseSchema: MysqlModel["fromDatabaseSchema"] = mysql.fromDatabaseSchema;
-
-/**
- * Internal: the schema walk with a data handler, under MySQL's profile, for `data-replay.ts`.
- * The options are copied to the external seed alone, so no `ReplayOptions` callback the caller's
- * object carries can fire.
- */
-export const replayDataSchema = (
-  statements: readonly (Statement | DataStatement)[],
-  data: MysqlDataHandler,
-  side: Side = "after",
-  options: Pick<ReplayOptions, "externals"> = {},
-): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
-  toSchema(
-    modelRules({ ...mysqlModelProfile }),
-    statements,
-    side,
-    options.externals === undefined ? {} : { externals: options.externals },
-    data,
-  );
