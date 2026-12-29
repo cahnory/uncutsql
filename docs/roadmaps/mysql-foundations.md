@@ -472,9 +472,7 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] Invariant 7 on the syntax coverage setups and the demo schemas: extract, replay, compare.
 
 **Planning (2026-12-29):** ADR 0065 Decision 11 "Precisions" records the scope, units, spelling, omissions and external declarations of extract.
-
 **Status (2026-12-29):** done; `extract` loses nothing on the coverage setups, the valid fixtures and the demo schema. A view whose literal has a charset introducer, read from `SHOW CREATE VIEW`, is an omission. Records: [dialect](../../libs/mysql/DEVELOPMENT.md#extract), [driver](../../libs/mysql-driver/DEVELOPMENT.md#extract).
-
 **Acceptance:** `extract` on a database built by the demo's MySQL migrations writes files that `generate` reads back with no change; each omission kind has a test.
 **Depends on:** MYF-03
 **Design:** ADR 0065 Decision 11; ADRs 0031 and 0062 Decision 5. Reuses PGA-11 and SLO-04.
