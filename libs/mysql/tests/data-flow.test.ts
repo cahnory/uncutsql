@@ -384,6 +384,21 @@ test("mysql: UPDATE lowers columns, literals, conversions, CASE and functions", 
   }
 });
 
+test("mysql: an assignment of a number to a text errs only when its longest text may not fit", () => {
+  const tables = "CREATE TABLE t (n INT, d DOUBLE, w VARCHAR(11), s VARCHAR(10), x TEXT);";
+  const mayError = (source: string, target: string) =>
+    (
+      bare(values(`${tables} UPDATE t SET ${target} = ${source};`)[target]) as {
+        readonly mayError: boolean;
+      }
+    ).mayError;
+  assert.equal(mayError("n", "w"), false);
+  assert.equal(mayError("n", "x"), false);
+  assert.equal(mayError("n", "s"), true);
+  assert.equal(mayError("d", "x"), true);
+  assert.equal(mayError("s", "n"), true);
+});
+
 test("mysql: an assignment between text charsets converts only when bytes can grow", () => {
   const tables = `CREATE TABLE t (
     u TINYTEXT, m TINYTEXT CHARACTER SET utf8mb4,

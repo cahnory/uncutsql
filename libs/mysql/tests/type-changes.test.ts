@@ -112,8 +112,21 @@ test("mysql: the classification of type changes", () => {
     ["ENUM('1')", "INT", undefined],
     ["SET('1')", "BIGINT", undefined],
     ["ENUM('a')", "VARBINARY(9)", undefined],
-    // Refused: no predicates yet, or a conversion that reads the session.
-    ["INT", "VARCHAR(20)", undefined],
+    ["VARCHAR(9)", "INT", "both"],
+    ["LONGTEXT", "BOOLEAN", "both"],
+    ["TEXT", "DOUBLE", "both"],
+    ["INT", "VARCHAR(11)", "lossless"],
+    ["INT", "CHAR(10)", "may_fail"],
+    ["INT UNSIGNED", "VARCHAR(10)", "lossless"],
+    ["BOOLEAN", "VARCHAR(3)", "may_fail"],
+    ["BIGINT", "TINYTEXT CHARACTER SET latin1", "lossless"],
+    ["DECIMAL(5, 2)", "VARCHAR(7)", "lossless"],
+    ["DECIMAL(3, 3)", "VARCHAR(5)", "may_fail"],
+    ["FLOAT", "VARCHAR(12)", "may_lose"],
+    ["DOUBLE", "VARCHAR(23)", "both"],
+    ["DOUBLE", "TEXT", "may_lose"],
+    // Refused: no predicates, or a conversion that reads the session.
+    ["INT", "VARBINARY(20)", undefined],
     ["TIMESTAMP", "DATETIME", undefined],
     ["DATETIME", "TIMESTAMP", undefined],
     ["TIME", "DATETIME", undefined],
@@ -162,6 +175,75 @@ test("mysql: text changes ask the failure and loss questions of their guards", (
   );
 });
 
+test("mysql: VARCHAR to INT asks the failure and loss questions and guards the spelling", () => {
+  const before = "CREATE TABLE t (c VARCHAR(20))";
+  const after = "CREATE TABLE t (c INT)";
+  const spelled = (resolutions: Resolutions) =>
+    scriptStatements(migrationScript(modelOf(before), modelOf(after), resolutions));
+  const guarded = spelled({
+    "t.c:failure": { action: "accept_failure" },
+    "t.c:loss": { action: "guard" },
+  });
+  assert.equal(guarded.length, 3);
+  const [failure, loss] = guarded;
+  assert.match(
+    failure!,
+    /CHECK \(\(CASE WHEN NOT REGEXP_LIKE\(c, '.*', 'c'\) THEN FALSE .*\) IS NOT FALSE\)$/,
+  );
+  assert.match(loss!, /THEN CAST\(CAST\(CAST\(CAST\(c AS DECIMAL\(65, 30\)\) AS DECIMAL\(65/);
+  assert.equal(
+    spelled({ "t.c:failure": { action: "accept_failure" }, "t.c:loss": { action: "accept_loss" } })
+      .length,
+    2,
+  );
+  const [update, constraint] = spelled({
+    "t.c:failure": { fallback: { literal: -7 } },
+    "t.c:loss": { action: "accept_loss" },
+  });
+  assert.match(update!, /^UPDATE t SET c = '-7' WHERE NOT \(CASE /);
+  assert.match(constraint!, /^ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK/);
+  for (const resolutions of [
+    { "t.c:failure": { action: "accept_failure" }, "t.c:loss": { action: "guard" } },
+    { "t.c:failure": { fallback: { literal: -7 } }, "t.c:loss": { action: "accept_loss" } },
+  ] as const) {
+    const script = migrationScript(modelOf(before), modelOf(after), resolutions);
+    for (const line of scriptStatements(script)) {
+      const parsed = Effect.runSync(document(schema, trivia).decode(`${line};`));
+      assert.equal(Effect.runSync(grammar.statement.encode(parsed[0]!)), line);
+    }
+    assert.deepEqual(
+      reviewed(before, after, resolutions, script),
+      { authored: 0, refusals: [] },
+      JSON.stringify(resolutions),
+    );
+  }
+  // The canonical text of a DECIMAL has the scale's digits.
+  const decimal = "CREATE TABLE t (c DECIMAL(5, 2))";
+  const resolutions: Resolutions = {
+    "t.c:failure": { fallback: { literal: 1.5 } },
+    "t.c:loss": { action: "accept_loss" },
+  };
+  const script = migrationScript(modelOf(before), modelOf(decimal), resolutions);
+  assert.match(script, /UPDATE t SET c = '1\.50' /);
+  assert.deepEqual(reviewed(before, decimal, resolutions, script), { authored: 0, refusals: [] });
+});
+
+test("mysql: INT to text asks only when the longest number does not fit", () => {
+  const before = modelOf("CREATE TABLE t (c INT)");
+  assert.deepEqual(
+    scriptStatements(migrationScript(before, modelOf("CREATE TABLE t (c VARCHAR(11))"))),
+    ["ALTER TABLE t MODIFY COLUMN c VARCHAR(11)"],
+  );
+  assert.deepEqual(
+    scriptStatements(
+      migrationScript(before, modelOf("CREATE TABLE t (c VARCHAR(5))"), {
+        "t.c:failure": { action: "accept_failure" },
+      }),
+    )[0],
+    "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (CHAR_LENGTH(CAST(c AS CHAR)) <= 5)",
+  );
+});
+
 test("mysql: the guard of each text change is plumbing", () => {
   // A failure guard, and a loss guard where trailing spaces can be cut.
   for (const [from, to, count] of [
@@ -205,8 +287,8 @@ test("mysql: refused changes name the restriction and the remedy", () => {
   assert.deepEqual(refusalsOf("CREATE TABLE t (a TIMESTAMP NULL)", "CREATE TABLE t (a DATETIME)"), [
     `UnsupportedTypeChange: Column a of t: changing TIMESTAMP to DATETIME is not supported, because the result depends on the session time_zone or the current date; ${remedy}, converting with CONVERT_TZ`,
   ]);
-  assert.deepEqual(refusalsOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a VARCHAR(20))"), [
-    `UnsupportedTypeChange: Column a of t: changing INT to VARCHAR(20) is not supported yet; ${remedy}`,
+  assert.deepEqual(refusalsOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a VARBINARY(20))"), [
+    `UnsupportedTypeChange: Column a of t: changing INT to VARBINARY(20) is not supported yet; ${remedy}`,
   ]);
   assert.match(
     refusalsOf("CREATE TABLE t (a BIGINT)", "CREATE TABLE t (a INT)")[0]!,
@@ -250,6 +332,15 @@ test("mysql: a fallback fits when the source can hold it and converts to it exac
     ["TEXT", "TINYTEXT", ""],
     ["VARCHAR(9)", "CHAR(3)", "ab"],
     ["VARCHAR(9)", "VARCHAR(3), CHECK (c <> 'x')", "y"],
+    ["VARCHAR(9)", "INT", 7],
+    ["TEXT", "DECIMAL(5, 2)", 1.5],
+    ["VARCHAR(9)", "BOOLEAN", true],
+    ["CHAR(9)", "DOUBLE", 0.5],
+    ["INT", "VARCHAR(5)", "-7"],
+    ["DECIMAL(5, 2)", "VARCHAR(9)", "-1.50"],
+    ["DECIMAL(3, 3)", "CHAR(9)", "0.500"],
+    ["FLOAT", "VARCHAR(12)", "-1.5e20"],
+    ["DOUBLE", "VARCHAR(30)", "-0.000012345"],
   ] as const) {
     assert.equal(reasonOf(from, to, value), undefined, `${from} → ${to}: ${value}`);
   }
@@ -288,6 +379,17 @@ test("mysql: a refused fallback says why", () => {
     ["VARCHAR(9)", "VARCHAR(3) CHARACTER SET latin1", "é", target],
     ["CHAR(9)", "VARCHAR(3)", "a ", source],
     ["INT", "VARCHAR(3)", "a", source],
+    ["INT", "VARCHAR(5)", "007", source],
+    ["TINYINT", "VARCHAR(5)", "128", source],
+    ["DECIMAL(5, 2)", "VARCHAR(9)", "1.5", source],
+    ["DECIMAL(5, 2)", "VARCHAR(9)", "-0.00", source],
+    ["FLOAT", "VARCHAR(20)", "16777217", source],
+    ["DOUBLE", "VARCHAR(20)", "1.50", source],
+    ["VARCHAR(9)", "INT", "7", target],
+    ["VARCHAR(1)", "INT", 12, source],
+    ["VARCHAR(9)", "DECIMAL(5, 2)", 1000, target],
+    ["VARCHAR(20)", "FLOAT", 16777216, source],
+    ["VARCHAR(90)", "DOUBLE", 1e300, target],
     ["VARCHAR(9)", "VARCHAR(3) COLLATE utf8mb4_0900_bin, CHECK (c <> 'x')", "x", check],
   ] as const) {
     assert.match(reasonOf(from, to, value) ?? "", reason, `${from} → ${to}: ${value}`);

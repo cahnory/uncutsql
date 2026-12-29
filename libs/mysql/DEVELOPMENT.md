@@ -796,14 +796,19 @@ ADR 0065 Decision 6. `src/migration/type-change.ts` holds the classification, th
 refusals and `dialect.typeChange`. `conversionKind` is `implicit`.
 
 **Pairs.** Predicates exist between all number types (integers, `BOOLEAN`, `DECIMAL`, `FLOAT`,
-`DOUBLE`), between all of `CHAR`, `VARCHAR` and the four `TEXT` types, charset changes
-included, in every direction, and between `ENUM`, `SET` and those text types. Any other pair is allowed only when it is lossless (`lossless` in
-`model/data-flow-domains.ts`; a collation alone and `BOOLEAN` ↔ `TINYINT` are lossless) and is
-refused otherwise. A number to or from an `ENUM` or `SET` is refused: MySQL converts through the
-index of an `ENUM` label or the bitmask of a `SET`, not the text. No number or text pair is refused for
-want of a predicate: `ascii`, `latin1` and `utf8mb3` have a repertoire test and `utf8mb4` needs
-none. A profile's own charset as the target of a change of charset is refused
-(`UnsupportedTypeChange`).
+`DOUBLE`), between all of `CHAR`, `VARCHAR` and the four `TEXT` types (charset changes included),
+between those text types and the number types, and between `ENUM`, `SET` and those text types, in
+every direction. Any other pair is allowed only when it is lossless (`lossless` in
+`model/data-flow-domains.ts`; a collation alone and `BOOLEAN` ↔ `TINYINT` are lossless).
+
+Refused pairs among text, `ENUM`, `SET` and number types:
+
+- a number to or from an `ENUM` or `SET`: MySQL converts through the index of an `ENUM` label or the
+  bitmask of a `SET`, not the text;
+- a change of charset to a profile's own charset (`UnsupportedTypeChange`);
+- to or from a temporal type, `YEAR`, a binary type or `JSON`, unless lossless: no predicates yet.
+
+`ascii`, `latin1` and `utf8mb3` have a repertoire test and `utf8mb4` needs none.
 
 **Number predicates** (`tests/native/type-changes.ts`, MySQL 8.4.13.1). `convertible` is a range
 test; `kept` holds when converting back recovers the value. A predicate is left out when the source type
@@ -819,6 +824,36 @@ proves it true. The server facts they rest on:
 - A `CHECK` expression that warns fails as violated, so casts that can overflow are reached through
   `CASE`. A bare `CASE` is not a `CHECK` expression (errno 3812): it is written `(CASE …) IS NOT
   FALSE`.
+
+**Text to number** (`tests/native/type-changes.ts`, MySQL 8.4.13.1). `convertible` is a `CASE`
+that reaches a cast only once the earlier tests show that it cannot warn: the spelling
+(`REGEXP_LIKE`: spaces or tabs, a sign, digits with a fraction, an exponent, spaces or tabs, no
+character before or after), then the magnitude, then the target's range on
+`CAST(c AS DECIMAL(65, 30))`. `kept` compares the bytes of the text with the text of the converted
+number. The server rounds a halfway text away from zero into an integer.
+
+Values that count as failing although a strict `MODIFY` to some number type converts them:
+
+- a text that is not wholly a number: `DECIMAL` takes `'12a'`, `'1,5'` or `'0x1A'` and drops the
+  tail, and `'1e'` is taken as 1;
+- a line feed or a blank other than space and tab;
+- a magnitude of 1e35 or more (as computed in `DOUBLE`, so also within one step below), which a
+  `DECIMAL(65, 30)` does not hold;
+- a non-zero number that a `DOUBLE` reads as 0 (`'1e-400'`);
+- a mantissa of more than 66 characters after its leading zeros, or an exponent of more than 9
+  significant digits;
+- a `MEDIUMTEXT` or `LONGTEXT` value of more than 65535 characters (the regular expression can
+  time out, errno 3699);
+- into an integer, a text with more than 30 fraction digits that rounds at the 30th to the halfway
+  value beyond the range (`'127.4999…'` into `TINYINT`).
+
+`CAST` of a text that overflows `DOUBLE` warns for a `VARCHAR` or `CHAR` column and not for a
+`TEXT` column, so the magnitude is computed from the mantissa and the exponent apart.
+
+**Number to text.** `convertible` is `CHAR_LENGTH(CAST(c AS CHAR)) <= n`, left out when the longest
+text of the source type fits: integers and `DECIMAL` by their bounds, `FLOAT` 12 and `DOUBLE` 24
+characters. Only `FLOAT` and `DOUBLE` have `kept`, `CAST(CAST(c AS CHAR) AS <type>) = c`: a `FLOAT`
+is written with 6 significant digits. `CAST(c AS CHAR)` is the text `MODIFY` stores.
 
 **Text predicates** (`textChecks` in `model/data-flow-domains.ts`). Each is left out when the
 declared types prove it.
@@ -886,10 +921,15 @@ store unchanged (`storedConstant` and core's `fitsInto`), of the target's JSON f
 ASCII is proven), `NULL` only when the column is nullable on both sides, and no
 `CHECK` of the target table evaluates to false for it (`IN` and `BETWEEN` are read as comparisons;
 a part core cannot evaluate is left to the server). A decimal or floating source takes no literal of
-2^63 or more into an integer. After phase 4, each fallback writes `UPDATE t SET c = <literal>,
-<on-update column> = <on-update column> WHERE NOT (<convertible>)` and then its failure guard,
-numbered after the leading guards (`tests/native/type-changes.ts`; resumption in the driver's native
-tests).
+2^63 or more into an integer. Between text and number the source holds the literal's text:
+
+- text to number: the `UPDATE` writes the number's canonical text (`'1.50'` for 1.5 into
+  `DECIMAL(5, 2)`), which must convert back to the literal, below 1e35 in magnitude;
+- number to text: the literal must be the text the server writes for a value of the source type
+  (`floatingText` follows its `FLOAT` and `DOUBLE` layout). After phase 4, each fallback writes `UPDATE t SET c = <literal>,
+  <on-update column> = <on-update column> WHERE NOT (<convertible>)` and then its failure guard,
+  numbered after the leading guards (`tests/native/type-changes.ts`; resumption in the driver's native
+  tests).
 
 **Flows.** `ColumnConverted` carries `classification`. A guard is `type_change` when writing it
 again from the retype that drops it gives the same AST. Core recognizes the fallback `UPDATE`

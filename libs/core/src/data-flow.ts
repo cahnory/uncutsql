@@ -768,17 +768,32 @@ const isLiteral = (value: ValueExpression, literal: SchemaValue) =>
     ? value._tag === "Null"
     : value._tag === "Literal" && schemaValueEqual(value.value, literal);
 
+/** A number as a text of it spells it. */
+const numberSpelling = /^-?\d+(\.\d+)?(e-?\d+)?$/;
+
 /**
  * Whether `value` writes the fallback `literal` in the source type of an implicit conversion, which
- * may spell it as text (`'7'` for `7`) or as a number (`1` for `true`).
+ * may spell it as text (`'7'` for 7, `'1.50'` for 1.5) or as a number (`1` for `true`).
  */
-const writesFallback = (value: ValueExpression, literal: SchemaValue) =>
-  isLiteral(value, literal) ||
-  (value._tag === "Literal" &&
-    typeof value.value !== "object" &&
-    literal !== null &&
-    typeof literal !== "object" &&
-    String(value.value) === String(typeof literal === "boolean" ? Number(literal) : literal));
+const writesFallback = (value: ValueExpression, literal: SchemaValue) => {
+  if (isLiteral(value, literal)) {
+    return true;
+  }
+  if (value._tag !== "Literal" || typeof value.value === "object") {
+    return false;
+  }
+  if (literal === null || typeof literal === "object") {
+    return false;
+  }
+  const number = typeof literal === "boolean" ? Number(literal) : literal;
+  return (
+    String(value.value) === String(number) ||
+    (typeof number === "number" &&
+      typeof value.value === "string" &&
+      numberSpelling.test(value.value) &&
+      Number(value.value) === number)
+  );
+};
 
 /** Whether `condition` reads no column but `source`. */
 const testsOnly = (condition: Condition, source: ColumnRef) =>

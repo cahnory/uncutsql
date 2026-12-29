@@ -883,7 +883,7 @@ const typeChangeGuards = (
           predicate: conversion.convertible,
           table: table.before.identity,
           update: fallbackUpdate(table.before, pair.before, {
-            assigned: fallbackExpression(fallback.literal),
+            assigned: fallbackExpression(fallback.literal, typeOf(pair.before), typeOf(pair.after)),
             convertible: conversion.convertible,
           }),
         });

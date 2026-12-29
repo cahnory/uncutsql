@@ -292,8 +292,44 @@ export const sameType = (from: DataType, to: DataType): boolean =>
 const digitsOf = (type: DataType) =>
   ({ bigint: 20, int: 10, mediumint: 8, smallint: 5, tinyint: 3 })[integerName(type) as "int"];
 
+/** The characters of the longest text MySQL writes for a `FLOAT` and a `DOUBLE`. */
+export const floatingWidths = { double: 24, float: 12 } as const;
+
+/** The characters of the longest text of a number type; `undefined` for another type. */
+const numberWidth = (type: DataType): number | undefined => {
+  if (isInteger(type)) {
+    const signed = { bigint: 20, int: 11, mediumint: 8, smallint: 6, tinyint: 4 };
+    return unsigned(type) ? digitsOf(type) : signed[integerName(type) as keyof typeof signed];
+  }
+  if (type.name === "decimal") {
+    const fraction = type.scale === 0 ? 0 : type.scale + 1;
+    return 1 + Math.max(type.precision - type.scale, 1) + fraction;
+  }
+  return type.name === "float" || type.name === "double" ? floatingWidths[type.name] : undefined;
+};
+
+/** What a number must satisfy to be stored as text; `undefined` for another pair. */
+export const numberTextChecks = (
+  from: DataType,
+  to: DataType,
+): { readonly characters?: number; readonly rounds: boolean } | undefined => {
+  const width = textTypes.has(to.name) ? numberWidth(from) : undefined;
+  if (width === undefined) {
+    return undefined;
+  }
+  // Every TEXT type holds the longest number, and every charset its characters.
+  return {
+    ...("length" in to && width > to.length ? { characters: to.length } : {}),
+    rounds: from.name === "float" || from.name === "double",
+  };
+};
+
 /** Whether every value of `from` is stored unchanged, and without error, in `to`. */
 export const lossless = (from: DataType, to: DataType): boolean => {
+  const numbers = numberTextChecks(from, to);
+  if (numbers !== undefined) {
+    return numbers.characters === undefined && !numbers.rounds;
+  }
   const checks = textChecks(from, to);
   if (checks !== undefined) {
     return (

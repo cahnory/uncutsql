@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import type { Connection, RowDataPacket } from "mysql2/promise";
 
 import { familyGrammar } from "../../src/grammar.ts";
-import { guardPredicates, typeConversion } from "../../src/migration/type-change.ts";
+import { guardPredicates, typeChange, typeConversion } from "../../src/migration/type-change.ts";
 import { migrationScript, modelOf, scriptStatements } from "./migrations.ts";
 import type { NativeServer } from "./server.ts";
 
@@ -793,6 +793,412 @@ const registerMemberProbes = (
   });
 };
 
+// ---------------------------------------------------------------------------
+// Texts and numbers.
+
+const numberTextShapes = [
+  "CHAR(100)",
+  "VARCHAR(200)",
+  "VARCHAR(200) CHARACTER SET latin1",
+  "TINYTEXT",
+  "TEXT",
+  "MEDIUMTEXT",
+  "LONGTEXT",
+];
+
+/** More than 30 fraction digits below the halfway value above the largest TINYINT. */
+const belowHalf = `127.4${"9".repeat(40)}`;
+
+/** Spellings every number target is tried with. */
+const commonSpellings = [
+  "",
+  "12a",
+  "0012",
+  "-0",
+  "1.50",
+  " 12",
+  "\t12\t",
+  "1.5",
+  "2.5",
+  "-0.5",
+  "25e-1",
+  "1e-400",
+  "1e400",
+  "1e35",
+  "1\n",
+  "\n1",
+  "100000",
+  "16777217",
+];
+
+/** Spellings whose reading does not depend on the target's range. */
+const spellings = [
+  " ",
+  "a",
+  "a12",
+  "0x1A",
+  "1_000",
+  "1,5",
+  "inf",
+  "NaN",
+  "- 1",
+  "+-1",
+  ".",
+  "e5",
+  "1e",
+  "1e+",
+  "1.2.3",
+  "１２",
+  "١",
+  "1 2",
+  "+1",
+  "-0.0",
+  "-0.00",
+  "1.",
+  ".5",
+  "-.5",
+  "1.500",
+  "0.500",
+  "12 ",
+  "-2.5",
+  "0.5",
+  "-0.4",
+  "1.005",
+  "99.995",
+  "2.5e0",
+  "1e2",
+  "1E2",
+  "+.5e+1",
+  "1e000000000000000000002",
+  "1e-30",
+  "1e-31",
+  "1e-46",
+  "1e-81",
+  "1e-308",
+  "3e-324",
+  "1e-324",
+  "-1e-400",
+  "0e400",
+  "0e-400",
+  "1e34",
+  "1e38",
+  "1e65",
+  "1e308",
+  "1e309",
+  "-1e400",
+  "1e999999999",
+  "0e999999999",
+  "1e-999999999",
+  "1e2147483647",
+  "0e2147483647",
+  "1e99999999999999999999",
+  "0e99999999999999999999",
+  "1e-99999999999999999999",
+  "0.1",
+  "1000000",
+  "0.1e0",
+  "9".repeat(34),
+  "9".repeat(36),
+  "9".repeat(66),
+  "1".repeat(100) + "e-90",
+  "1".repeat(66) + "e-40",
+  `0.${"0".repeat(60)}1e61`,
+  `0.${"0".repeat(90)}1e90`,
+  `0.${"0".repeat(40)}1`,
+  `1.${"0".repeat(40)}`,
+  `1.${"1".repeat(64)}`,
+  `${"0".repeat(100)}1`,
+  belowHalf,
+  `1.5${"0".repeat(40)}`,
+  "1\r",
+  "\r1",
+  "1\v",
+  "1\f",
+  "1\u00A0",
+  "1\u2028",
+  "1\u0085",
+  "1\0",
+];
+
+/** The bounds of a number type, one unit on each side and at the halfway values. */
+const boundsOf = (type: string): readonly string[] => {
+  const decimal = /^DECIMAL\((\d+), (\d+)\)$/.exec(type);
+  if (decimal) {
+    const [precision, scale] = [Number(decimal[1]), Number(decimal[2])];
+    const whole = "9".repeat(precision - scale) || "0";
+    const largest = scale === 0 ? whole : `${whole}.${"9".repeat(scale)}`;
+    const beyond = scale === 0 ? `${largest}.5` : `${largest}5`;
+    const below = scale === 0 ? `${largest}.4` : `${largest}4`;
+    return [largest, below, beyond].flatMap((value) => [value, `-${value}`]);
+  }
+  if (floats.includes(type)) {
+    return ["3.4028234663852886e38", "-9.999999999999999e34", "-1.2345678901234567e-5"];
+  }
+  const range = integerRange(type);
+  return range.flatMap((bound) => {
+    const away = bound > 0n ? 1n : -1n;
+    const sign = bound > 0n ? "" : "-";
+    const magnitude = bound > 0n ? bound : -bound;
+    return [String(bound), String(bound + away), `${sign}${magnitude}.4`, `${sign}${magnitude}.5`];
+  });
+};
+
+const integerRange = (type: string): readonly [bigint, bigint] => {
+  const name = type.split(" ")[0]!;
+  const bits = { BIGINT: 64n, BOOLEAN: 8n, INT: 32n, MEDIUMINT: 24n, SMALLINT: 16n, TINYINT: 8n }[
+    name
+  ]!;
+  return type.endsWith("UNSIGNED")
+    ? [0n, 2n ** bits - 1n]
+    : [-(2n ** (bits - 1n)), 2n ** (bits - 1n) - 1n];
+};
+
+const spelledValue = (value: string) =>
+  `CONVERT(X'${Buffer.from(value).toString("hex")}' USING utf8mb4)`;
+
+/** Long texts, which only MEDIUMTEXT and LONGTEXT hold. */
+const longSpellings = [
+  "CONCAT(REPEAT(' ', 65534), '1')",
+  "CONCAT(REPEAT(' ', 65535), '1')",
+  "CONCAT(REPEAT('0', 500000), '1')",
+  "CONCAT('1', REPEAT(' ', 500000))",
+];
+
+/** The characters of the longest text of each number type. */
+const widthOf = (type: string): number => {
+  const decimal = /^DECIMAL\((\d+), (\d+)\)$/.exec(type);
+  if (decimal) {
+    const [precision, scale] = [Number(decimal[1]), Number(decimal[2])];
+    return 1 + Math.max(precision - scale, 1) + (scale === 0 ? 0 : scale + 1);
+  }
+  if (floats.includes(type)) {
+    return type === "FLOAT" ? 12 : 24;
+  }
+  const [low, high] = integerRange(type);
+  return Math.max(String(low).length, String(high).length);
+};
+
+/** The extreme values of a number type, and some that FLOAT and DOUBLE round or spell long. */
+const numberValuesOf = (type: string): readonly string[] => {
+  if (floats.includes(type)) {
+    return [
+      "0e0",
+      "-0e0",
+      "0.1e0",
+      "1.5e0",
+      "16777217e0",
+      "123456789e0",
+      "1e15",
+      "1e-40",
+      "-0.000012345678901234567e0",
+      "-3.4028234663852886e38",
+      "-1.23456e-30",
+      "NULL",
+      ...(type === "DOUBLE"
+        ? ["-2.2250738585072014e-308", "-1.7976931348623157e308", "-1.2345678901234567e-300"]
+        : []),
+    ];
+  }
+  const bounds = boundsOf(type).filter((value) => !value.includes(".4") && !value.includes(".5"));
+  return [...(decimals.includes(type) ? boundsOf(type) : bounds), "0", "5", "-5", "NULL"];
+};
+
+/** The spelling of a number between blanks. */
+const wholeNumber = /^[ \t]*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?[ \t]*$/;
+
+/** Whether a text the server converts is one the guards count as failing (DEVELOPMENT.md). */
+const beyondGuard = (source: string, to: string): boolean => {
+  // DECIMAL takes a text with a tail that is no number, and an integer an empty exponent.
+  if (source.length > 65_535 || !wholeNumber.test(source)) {
+    return true;
+  }
+  const value = Number(source.trim());
+  const mantissa = source.trim().split(/[eE]/)[0]!;
+  return (
+    Math.abs(value) >= 1e35 ||
+    (value === 0 && /[1-9]/.test(mantissa)) ||
+    mantissa.replace(/^[+-]?0*/, "").length > 66 ||
+    /[eE][+-]?0*[1-9]\d{9}/.test(source) ||
+    (source === belowHalf && (to === "TINYINT" || to === "BOOLEAN"))
+  );
+};
+
+/** One pair between text and number: converting back tells whether a value is kept. */
+const checkNumberText = async (
+  client: Connection,
+  from: string,
+  to: string,
+  values: readonly string[],
+  failures: Failure[],
+) => {
+  const conversion = typeConversion({
+    after: { column: columnOf(to) },
+    before: { column: columnOf(from) },
+  });
+  assert.ok(typeof conversion === "object", `${from} → ${to} has no conversion`);
+  const guards = encodedGuards(conversion);
+  const textual = numbers.includes(to);
+  for (const value of values) {
+    await client.query("DROP TABLE IF EXISTS t");
+    await client.query(`CREATE TABLE t (c ${from})`);
+    if ((await errnoOf(client, `INSERT INTO t VALUES (${value})`)) !== undefined) {
+      continue;
+    }
+    const source = await valueOf(client, read(from));
+    const label = `${from} ${value.slice(0, 80)} → ${to}`;
+    const passed = await passing(client, guards, label, failures);
+    const refused = (await errnoOf(client, `ALTER TABLE t MODIFY c ${to}`)) !== undefined;
+    const convertible = !refused && !(textual && value !== "NULL" && beyondGuard(source, to));
+    const kept =
+      !refused &&
+      (await errnoOf(client, `ALTER TABLE t MODIFY c ${from}`)) === undefined &&
+      (await valueOf(client, read(from))) === source;
+    if (!agrees(conversion, { convertible, kept, passed })) {
+      failures.push({ case: label, found: { convertible, kept, passed, refused } });
+    }
+  }
+};
+
+const registerNumberTextProbes = (
+  native: (name: string, body: (client: Connection) => Promise<void>) => void,
+): void => {
+  const assertNone = (failures: readonly Failure[]) =>
+    assert.deepEqual(failures.slice(0, 40), [], `${failures.length} mismatches`);
+
+  const tries = async (
+    client: Connection,
+    from: string,
+    valuesOf: (to: string) => readonly string[],
+  ) => {
+    const failures: Failure[] = [];
+    for (const to of numbers) {
+      const values = [...new Set(valuesOf(to))].map(spelledValue);
+      await checkNumberText(client, from, to, [...values, "NULL"], failures);
+    }
+    assertNone(failures);
+  };
+
+  native("MYF-07: guard predicates match MODIFY from TEXT to each number type", async (client) => {
+    await tries(client, "TEXT", (to) => [...commonSpellings, ...boundsOf(to)]);
+  });
+
+  native("MYF-07: guard predicates match MODIFY on each spelling", async (client) => {
+    const failures: Failure[] = [];
+    const values = [...spellings.map(spelledValue), "NULL"];
+    for (const to of ["TINYINT", "BIGINT UNSIGNED", "DECIMAL(5, 2)", "FLOAT", "DOUBLE"]) {
+      await checkNumberText(client, "TEXT", to, values, failures);
+    }
+    assertNone(failures);
+  });
+
+  for (const from of numberTextShapes.filter((type) => type !== "TEXT")) {
+    native(`MYF-07: guard predicates match MODIFY from ${from} to number types`, async (client) => {
+      const failures: Failure[] = [];
+      const values = [
+        ...["", "12", "12a", "1.5", "0012", "-0", "1e400"].map(spelledValue),
+        "NULL",
+        ...(from === "MEDIUMTEXT" || from === "LONGTEXT" ? longSpellings : []),
+      ];
+      for (const to of numbers) {
+        await checkNumberText(client, from, to, values, failures);
+      }
+      assertNone(failures);
+    });
+  }
+
+  for (const from of numbers) {
+    native(`MYF-07: guard predicates match MODIFY from ${from} to text types`, async (client) => {
+      const width = widthOf(from);
+      const failures: Failure[] = [];
+      for (const to of [
+        `VARCHAR(${width - 1})`,
+        `VARCHAR(${width})`,
+        "CHAR(3)",
+        "VARCHAR(5) CHARACTER SET latin1",
+        "TINYTEXT",
+        "LONGTEXT",
+      ]) {
+        await checkNumberText(client, from, to, numberValuesOf(from), failures);
+      }
+      assertNone(failures);
+    });
+  }
+
+  native("MYF-07: the text of each FLOAT and DOUBLE is a fallback", async (client) => {
+    const digits = ["1", "1.5", "1.2345", "1.234567", "9.999999", "1.2345678901234567"];
+    for (const from of floats) {
+      const values = digits.flatMap((mantissa) =>
+        Array.from({ length: 84 }, (_, index) => `${mantissa}e${index - 45}`).flatMap((value) => [
+          value,
+          `-${value}`,
+        ]),
+      );
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(`CREATE TABLE t (c ${from})`);
+      for (const value of [...values, "0e0", "-0e0"]) {
+        await errnoOf(client, `INSERT INTO t VALUES (${value})`);
+      }
+      const [rows] = await client.query<RowDataPacket[]>("SELECT CAST(c AS CHAR) AS v FROM t");
+      const table = (type: string) => modelOf(`CREATE TABLE t (c ${type})`);
+      const before = table(from).tables[0]!;
+      const after = table("VARCHAR(30)").tables[0]!;
+      const change = {
+        after: { column: after.columns[0]!, schema: table("VARCHAR(30)"), table: after },
+        before: { column: before.columns[0]!, schema: table(from), table: before },
+      };
+      assert.ok(rows.length > 500);
+      assert.deepEqual(
+        rows.map(({ v }) => String(v)).filter((v) => typeChange.validateFallback(change, v)),
+        [],
+        from,
+      );
+    }
+  });
+
+  native("MYF-07: a fallback between text and number is stored as the literal", async (client) => {
+    for (const [from, to, literal, rows, expected] of [
+      ["VARCHAR(40)", "INT", -7, ["'12'", "'12a'", "''", "NULL"], ["12", "-7", "-7", null]],
+      ["CHAR(40)", "BOOLEAN", true, ["'0'", "'x'"], ["0", "1"]],
+      ["TEXT", "DECIMAL(5, 2)", 1.5, ["'2'", "'1000'"], ["2.00", "1.50"]],
+      ["VARCHAR(40)", "DECIMAL(5, 0)", 3, ["'2.5'", "'\\n1'"], ["3", "3"]],
+      ["TINYTEXT", "DOUBLE", 0.000001, ["'2e0'", "'1e400'"], ["2", "0.000001"]],
+      ["LONGTEXT", "FLOAT", 0.25, ["'1'", "'1e-400'"], ["1", "0.25"]],
+      ["INT", "VARCHAR(5)", "7", ["12", "123456", "NULL"], ["12", "7", null]],
+      ["BOOLEAN", "CHAR(3)", "1", ["0", "-128"], ["0", "1"]],
+      ["DECIMAL(22, 1)", "VARCHAR(5)", "1.5", ["2", "12345"], ["2.0", "1.5"]],
+      ["DOUBLE", "VARCHAR(5)", "0.5", ["2e0", "1.2345678e300"], ["2", "0.5"]],
+      ["FLOAT", "VARCHAR(5)", "-1e20", ["2e0", "1.23456e30"], ["2", "-1e20"]],
+    ] as const) {
+      const table = (type: string) => `CREATE TABLE t (i INT NOT NULL, c ${type}, PRIMARY KEY (i))`;
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(table(from));
+      for (const [index, value] of rows.entries()) {
+        await client.query(`INSERT INTO t VALUES (${index}, ${value})`);
+      }
+      const conversion = typeConversion({
+        after: { column: columnOf(to) },
+        before: { column: columnOf(from) },
+      });
+      assert.ok(typeof conversion === "object");
+      const script = migrationScript(modelOf(table(from)), modelOf(table(to)), {
+        "t.c:failure": { fallback: { literal } },
+        ...(conversion.kept ? { "t.c:loss": { action: "accept_loss" } } : {}),
+      });
+      for (const statement of scriptStatements(script)) {
+        await client.query(statement);
+      }
+      const [found] = await client.query<RowDataPacket[]>(
+        "SELECT CAST(c AS CHAR) AS c FROM t ORDER BY i",
+      );
+      assert.deepEqual(
+        found.map(({ c }) => c),
+        expected,
+        `${from} → ${to}`,
+      );
+    }
+  });
+};
+
 export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: string): void => {
   const native = (name: string, body: (client: Connection) => Promise<void>): void => {
     test(name, { skip: server.skip }, () =>
@@ -805,6 +1211,7 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
 
   registerTextProbes(native);
   registerMemberProbes(native);
+  registerNumberTextProbes(native);
 
   for (const from of numbers) {
     native(`MYF-07: guard predicates match MODIFY from ${from}`, async (client) => {

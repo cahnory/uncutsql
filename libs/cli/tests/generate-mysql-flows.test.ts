@@ -46,9 +46,11 @@ test("mysql: a type change asks its question, generates its guard and verifies",
 
 test("mysql: generate refuses a type change without predicates", (t) => {
   const f = setup(t, "CREATE TABLE app.t (id INT PRIMARY KEY, a INT);\n");
-  const result = f.generate(`${preamble}CREATE TABLE app.t (id INT PRIMARY KEY, a VARCHAR(20));\n`);
+  const result = f.generate(
+    `${preamble}CREATE TABLE app.t (id INT PRIMARY KEY, a VARBINARY(20));\n`,
+  );
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /changing INT to VARCHAR\(20\).* is not supported yet/);
+  assert.match(result.stderr, /changing INT to VARBINARY\(20\).* is not supported yet/);
   assert.throws(() => f.up(2));
 });
 

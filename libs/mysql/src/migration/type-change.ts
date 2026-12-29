@@ -21,8 +21,10 @@ import {
   domainOfType,
   droppedLabels,
   failedChecks,
+  floatingWidths,
   isMemberType,
   lossless,
+  numberTextChecks,
   sameType,
   storedConstant,
   textChecks,
@@ -101,7 +103,8 @@ const boolean = (expression: Expression): Expression =>
 type NumberType =
   | { readonly kind: "integer"; readonly max: bigint; readonly min: bigint }
   | { readonly kind: "decimal"; readonly precision: number; readonly scale: number }
-  | { readonly kind: "float" | "double" };
+  | { readonly kind: "float" }
+  | { readonly kind: "double" };
 
 const integerBits: Readonly<Record<string, bigint>> = {
   bigint: 64n,
@@ -404,6 +407,187 @@ const textConversion = (
 };
 
 // ---------------------------------------------------------------------------
+// Texts read as numbers and numbers written as text.
+
+/**
+ * A text that every number type reads as a number: blanks, a sign, digits with a fraction, an
+ * exponent and blanks, with no character before or after. The mantissa has at most 66 characters
+ * after its leading zeros and the exponent 9 digits, which a DECIMAL holds. Possessive quantifiers
+ * keep a long text within the limits of the regular expression engine.
+ */
+const numberSpelling =
+  "^[ \t]*+[+-]?+(?=[.]?+[0-9])0*+(?![0-9.]{67})[0-9]*+(?:[.][0-9]*+)?+(?:[eE][+-]?+(?=[0-9])0*+[0-9]{0,9}+)?+[ \t]*+(?![^0]|0)";
+
+/** A mantissa with a digit other than zero. */
+const nonZeroSpelling = "^[^1-9eE]*+[1-9]";
+
+/** The characters past which the regular expression can exceed its time limit. */
+const longestSpelling = 65_535;
+
+/** The exact number a spelled text stands for, rounded at the 30th digit of its fraction. */
+const exactNumber = (value: Expression): Expression =>
+  cast(value, { name: "decimal", precision: 65, scale: 30 });
+
+/** Whether a spelled number is 1e35 or more in magnitude. */
+const tooLarge = (value: Expression): Expression => {
+  const mantissa = cast(call("REGEXP_REPLACE", value, text("[eE].*"), text("")), {
+    name: "double",
+  });
+  const exponent = call(
+    "COALESCE",
+    cast(call("SUBSTRING", call("REGEXP_SUBSTR", value, text("[eE][+-]?[0-9]+")), literal("2")), {
+      name: "signed",
+    }),
+    literal("0"),
+  );
+  // The logarithm of 1 stands in for that of a zero, which warns.
+  const magnitude = binary(call("ABS", mantissa), "+", binary(mantissa, "=", literal("0")));
+  return {
+    _tag: "LogicalExpression",
+    left: binary(mantissa, "<>", literal("0")),
+    operator: "AND",
+    right: binary(binary(call("LOG10", magnitude), "+", exponent), ">=", literal("35")),
+  };
+};
+
+/**
+ * True of a text whose whole spelling is a number in the target's range. Each test is reached only
+ * once the earlier ones show that it cannot warn.
+ */
+const convertibleText = (from: DataType, target: NumberType, value: Expression): Expression => {
+  const matches = (pattern: string) => call("REGEXP_LIKE", value, text(pattern), text("c"));
+  const no: Expression = { _tag: "BooleanLiteral", value: false };
+  const double = cast(value, { name: "double" });
+  const range =
+    target.kind === "integer"
+      ? and([
+          binary(exactNumber(value), ">", literal(target.min === 0n ? "-0.5" : `${target.min}.5`)),
+          binary(exactNumber(value), "<", literal(`${target.max}.5`)),
+        ])
+      : target.kind === "decimal"
+        ? convertibleNumber(
+            { kind: "decimal", precision: 65, scale: 30 },
+            target,
+            exactNumber(value),
+          )
+        : undefined;
+  const long = from.name === "mediumtext" || from.name === "longtext";
+  return boolean({
+    _tag: "CaseExpression",
+    branches: [
+      ...(long
+        ? [
+            {
+              condition: binary(call("CHAR_LENGTH", value), ">", literal(`${longestSpelling}`)),
+              result: no,
+            },
+          ]
+        : []),
+      { condition: { _tag: "NotExpression", operand: matches(numberSpelling) }, result: no },
+      // A magnitude that a DECIMAL(65,30) does not hold. It is read from the mantissa and the
+      // exponent apart, because casting a text that overflows a DOUBLE warns.
+      { condition: tooLarge(value), result: no },
+      // An exponent that underflows.
+      {
+        condition: {
+          _tag: "LogicalExpression",
+          left: binary(double, "=", literal("0")),
+          operator: "AND",
+          right: matches(nonZeroSpelling),
+        },
+        result: no,
+      },
+    ],
+    else: range ?? { _tag: "BooleanLiteral", value: true },
+  });
+};
+
+/** Whether a convertible text is the one the server writes for the number it stores. */
+const keptText = (target: NumberType, value: Expression): Expression => {
+  const stored =
+    target.kind === "integer"
+      ? cast(exactNumber(value), { name: "decimal", precision: 65, scale: 0 })
+      : target.kind === "decimal"
+        ? cast(exactNumber(value), {
+            name: "decimal",
+            precision: target.precision,
+            scale: target.scale,
+          })
+        : cast(value, { name: target.kind });
+  return binary(exactText(stored), "=", exactText(value));
+};
+
+/** The text MySQL writes for a finite number stored in a FLOAT or DOUBLE. */
+const floatingText = (kind: "double" | "float", value: number): string => {
+  const stored = kind === "float" ? Math.fround(value) : value;
+  if (stored === 0) {
+    return Object.is(stored, -0) ? "-0" : "0";
+  }
+  // A FLOAT is written with 6 significant digits, a DOUBLE with the shortest that read back.
+  const magnitude = Math.abs(stored);
+  const [mantissa, power] = magnitude.toExponential(kind === "float" ? 5 : undefined).split("e");
+  const digits = mantissa!.replace(".", "").replace(/0+$/, "");
+  const point = Number(power) + 1;
+  const sign = stored < 0 ? "-" : "";
+  const fixed =
+    point <= 0
+      ? `0.${"0".repeat(-point)}${digits}`
+      : point < digits.length
+        ? `${digits.slice(0, point)}.${digits.slice(point)}`
+        : digits.padEnd(point, "0");
+  if (
+    sign.length + fixed.length <= floatingWidths[kind] &&
+    point > -15 &&
+    (point <= 15 || digits.length > point)
+  ) {
+    return `${sign}${fixed}`;
+  }
+  const fraction = digits.length > 1 ? `.${digits.slice(1)}` : "";
+  return `${sign}${digits[0]}${fraction}e${point - 1}`;
+};
+
+/** The text of a number that a column of `type` stores unchanged. */
+const numberText = (type: NumberType, value: number): string => {
+  if (type.kind === "float" || type.kind === "double") {
+    return floatingText(type.kind, value);
+  }
+  if (type.kind === "integer" || type.scale === 0) {
+    return String(value);
+  }
+  const [whole, fraction = ""] = String(value).split(".");
+  return `${whole}.${fraction.padEnd(type.scale, "0")}`;
+};
+
+/** Whether `value` is the text of a number that a column of `type` stores unchanged. */
+const isNumberText = (type: NumberType, value: string): boolean => {
+  if (type.kind === "float" || type.kind === "double") {
+    const number = Number(value);
+    return Number.isFinite(number) && floatingText(type.kind, number) === value;
+  }
+  if (type.kind === "integer") {
+    return /^(0|-?[1-9]\d*)$/.test(value) && BigInt(value) >= type.min && BigInt(value) <= type.max;
+  }
+  const [, whole, fraction = ""] = /^-?(0|[1-9]\d*)(?:\.(\d+))?$/.exec(value) ?? [];
+  return (
+    whole !== undefined &&
+    fraction.length === type.scale &&
+    (whole === "0" ? 0 : whole.length) <= type.precision - type.scale &&
+    !/^-[0.]*$/.test(value)
+  );
+};
+
+/**
+ * The text the fallback `UPDATE` of a text column writes for a number, when converting it back
+ * gives exactly that number.
+ */
+const fallbackText = (type: NumberType, value: number): string | undefined => {
+  const written = numberText(type, value);
+  const read = type.kind === "float" ? Math.fround(Number(written)) : Number(written);
+  // A guard passes no number of 1e35 or more.
+  return read === value && Math.abs(value) < 1e35 ? written : undefined;
+};
+
+// ---------------------------------------------------------------------------
 // ENUM and SET.
 
 /** `value` as the bytes of its text, whatever the charset and collation of the column. */
@@ -513,12 +697,24 @@ export const typeConversion = ({
   const source = numberOf(from);
   const target = numberOf(to);
   const checks = textChecks(from, to);
+  const written = numberTextChecks(from, to);
   const value: Expression = { _tag: "ColumnReference", column: before.column.name };
   let convertible: Expression | undefined;
   let kept: Expression | undefined;
   if (source && target) {
     convertible = convertibleNumber(source, target, value);
     kept = keptNumber(source, target, value);
+  } else if (target && textTypes.has(from.name)) {
+    convertible = convertibleText(from, target, value);
+    kept = keptText(target, value);
+  } else if (source && written) {
+    const asText = cast(value, { name: "char" });
+    if (written.characters !== undefined) {
+      convertible = binary(call("CHAR_LENGTH", asText), "<=", literal(`${written.characters}`));
+    }
+    if (written.rounds) {
+      kept = binary(cast(asText, { name: source.kind as "double" | "float" }), "=", value);
+    }
   } else if (typeof checks === "object") {
     ({ convertible, kept } = textConversion(checks, from, to, value));
   } else if ((isMemberType(from) || isMemberType(to)) && !lossless(from, to)) {
@@ -622,14 +818,24 @@ export const typeChangeRefusal = (change: TypeChange): string | undefined => {
 // Fallback literals.
 
 /** The expression the fallback `UPDATE` writes for a literal that `validateFallback` accepts. */
-export const fallbackExpression = (value: TypeChangeLiteral): Expression =>
-  value === null
-    ? { _tag: "NullLiteral" }
-    : typeof value === "boolean"
-      ? { _tag: "BooleanLiteral", value }
-      : typeof value === "string"
-        ? text(value)
-        : literal(String(value));
+export const fallbackExpression = (
+  value: TypeChangeLiteral,
+  from: DataType,
+  to: DataType,
+): Expression => {
+  if (value === null) {
+    return { _tag: "NullLiteral" };
+  }
+  const target = numberOf(to);
+  if (target && textTypes.has(from.name)) {
+    return text(numberText(target, Number(value)));
+  }
+  return typeof value === "boolean"
+    ? { _tag: "BooleanLiteral", value }
+    : typeof value === "string"
+      ? text(value)
+      : literal(String(value));
+};
 
 /** `BETWEEN` and `IN` written as the comparisons they mean, which core evaluates. */
 const comparisons = (expression: Expression): Expression => {
@@ -715,6 +921,33 @@ const storedUnchanged = (
 };
 
 /**
+ * Whether a column of the source type holds what the fallback `UPDATE` writes for a literal of the
+ * target type, and converts it to that literal.
+ */
+const writableInSource = (
+  from: DataType,
+  to: DataType,
+  value: number | boolean | string,
+): boolean => {
+  const source = numberOf(from);
+  const target = numberOf(to);
+  const string = (type: DataType) => textTypes.has(type.name) || isMemberType(type);
+  if (target && textTypes.has(from.name)) {
+    const written = fallbackText(target, Number(value));
+    return written !== undefined && storedUnchanged(from, written) !== undefined;
+  }
+  if (source && string(to)) {
+    return isNumberText(source, value as string);
+  }
+  return (
+    (string(to) ? string(from) : source !== undefined) &&
+    storedUnchanged(from, value) !== undefined &&
+    // A decimal or floating value of 2^63 or more does not convert to an integer unchanged.
+    !(source && source.kind !== "integer" && target?.kind === "integer" && Number(value) >= 2 ** 63)
+  );
+};
+
+/**
  * Why the fallback `UPDATE`, which writes the literal in the source type before the conversion,
  * cannot leave the literal in the converted column (ADR 0065 Decision 6, Precision g).
  */
@@ -735,28 +968,17 @@ const validateFallback = (
       return "A null fallback requires a nullable column before and after the change.";
     }
   } else {
-    const source = numberOf(from);
-    const target = numberOf(to);
-    const string = (type: DataType) => textTypes.has(type.name) || isMemberType(type);
-    const textual = string(to);
+    const textual = textTypes.has(to.name) || isMemberType(to);
     const form = textual ? "string" : to.name === "boolean" ? "boolean" : "number";
     const fits =
-      (target !== undefined || textual) && typeof value === form
+      (numberOf(to) !== undefined || textual) && typeof value === form
         ? storedUnchanged(to, value as number | boolean | string)
         : undefined;
     if (fits === undefined) {
       return `The fallback literal does not fit the target type ${typeLabel(to)}.`;
     }
     stored = fits;
-    if (
-      !(textual ? string(from) : source) ||
-      storedUnchanged(from, value as number | boolean | string) === undefined ||
-      // A decimal or floating value of 2^63 or more does not convert to an integer unchanged.
-      (source &&
-        source.kind !== "integer" &&
-        target?.kind === "integer" &&
-        Number(value) >= 2 ** 63)
-    ) {
+    if (!writableInSource(from, to, value as number | boolean | string)) {
       return `The fallback literal is not a value of the source type ${typeLabel(from)}, in which the UPDATE writes it before the conversion; answer accept_failure.`;
     }
   }

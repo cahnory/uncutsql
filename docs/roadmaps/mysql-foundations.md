@@ -435,6 +435,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 **Progress (MYF-07-5-c):** `ENUM` and `SET` changes, to and from text included, are guarded and take label fallbacks; number–text pairs remain ([record](../../libs/mysql/DEVELOPMENT.md#type-changes)).
 
+**Progress (MYF-07-5-d):** number–text changes are guarded and take fallbacks; temporal, `YEAR`, binary and `JSON` pairs remain ([record](../../libs/mysql/DEVELOPMENT.md#type-changes)).
+
 **Decision (2026-12-29):** ADR 0065 Decision 6 Precisions m to p say which text, label and numeric-text conversions fail and which lose.
 
 **Acceptance:** for each `may_lose` and `may_fail` pair, a native test shows the guard aborting before any loss and the fallback writing the literal; no generated `MODIFY` changes a type without its question.
