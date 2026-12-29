@@ -197,8 +197,11 @@ export const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) =>
       f.generate("migrations", [before, b]);
       f.generate("migrations", [before, b, c]);
       const tip = f.lock("migrations").lastMigrationId;
+      // MySQL renames a table with RENAME TABLE; the MySQL grammar reads no ALTER TABLE … RENAME TO.
+      const rename =
+        dialect === "mysql" ? "RENAME TABLE gone TO moved;" : "ALTER TABLE gone RENAME TO moved;";
       patch([
-        [tip - 1, "ALTER TABLE gone RENAME TO moved;"],
+        [tip - 1, rename],
         [tip, "DROP TABLE moved;"],
       ]);
     } else {
