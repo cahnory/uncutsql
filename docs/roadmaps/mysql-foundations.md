@@ -212,6 +212,8 @@ The `complete` whole-document and analyze speed-budget rules are in [libs/mysql/
 
 **Progress (2026-12-26): completion parse deduplication lands at `d9c479b3`.** Each `complete` call caches the parse result of its exact full input text for the length of that call, and `analyze` is unchanged.
 
+`complete` reads the whole document only when another statement or an earlier `ALTER TABLE` action needs it; the measured MySQL completion table is in [dialects-baseline.md](../dialects-baseline.md#mysql-completion-myf-02).
+
 **Acceptance:** the extension serves a MySQL project as it serves a PostgreSQL one; PostgreSQL and SQLite language-service tests pass unchanged; `complete` stays within ADR 0025 Decision 6's latency budget at every approved MySQL site; `analyze` stays within the separate named-fixture median/p95 baseline and 1.25× median regression budget amended into MYF-01 before its benchmark row is used.
 **Depends on:** MYF-01
 **Design:** ADR 0065 Decisions 2.1, 2.2 and 10.1. Reuses EA-04 (completion), SCR-08 (script language services), ETS-03 and ETS-04 (parse result, subjects).
