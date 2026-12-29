@@ -185,6 +185,20 @@ Applies ADR 0031 and ADR 0062 Decision 5 to MySQL. Amends ADR 0010 Decision 7's 
 5. **Self-check** as ADR 0031 Decision 6: the joined parts replay to the inspected model.
 6. **Snapshot.** `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`. The data dictionary is not versioned, so a concurrent DDL can fail the self-check; the user runs `extract` again, as with PostgreSQL's H3.
 
+**Precisions (MYF-11, planner, 2026-12-29).**
+
+- **a. Default scope.** Without `managedSchemas`, extract reads the connection database alone, as PostgreSQL reads `public` alone (ADR 0031 Decision 1). A listed name must equal the server's spelling exactly. A missing one fails before anything is written: "Database app is in managedSchemas but the server has no such database; create it or remove it from managedSchemas". Listing the connection database fails too, since it is always managed and never listed (Decision 10.3). Other non-system databases are named in a note: "Not extracted (not in managedSchemas): …".
+- **b. Units.** A table, view, trigger, function, procedure, event or database is a unit. A refused column, constraint, default or generated expression drops its whole table. A refused index (FULLTEXT, SPATIAL, invisible, unreadable functional part) drops only itself, as in ADR 0031 Decision 3, unless a foreign key of the table or a foreign key that references the table needs it: then the table is dropped. A trigger is omitted without its table.
+- **c. Attributes the model does not hold.** Table, column and index comments and a nonempty `CREATE_OPTIONS` are `unsupported` omissions that keep their table, so nothing is lost silently. `DEFINER` (ownership) and `AUTO_INCREMENT` counters (data, Decision 8.5) are ignored and documented.
+- **d. Spelling.** Extract writes what the catalog states: charset and collation on every database, table and string column, and the names of every CHECK, foreign key and index, supporting indexes included. Two things are left out because the server does not store them: the name `PRIMARY` and `NO ACTION`. Reason: files that rely on a server's default charset would give another schema on another server.
+- **e. Literal defaults.** `COLUMN_DEFAULT` holds the bare value. A numeric, `boolean` or `year` column gives a number; a string, `enum`, `set`, `date`, `time` or `datetime` column gives a string. A `binary` or `varbinary` default (the catalog writes hexadecimal, which the grammar does not read before the types roadmap) and a literal `TIMESTAMP` default (it reads the session's `time_zone`, Decision 6.6) are `unsupported` omissions.
+- **f. Lost characters.** The catalog writes `?` for a character outside the Basic Multilingual Plane. An `enum` or `set` member, a literal default or a string literal of a definition that contains `?` is therefore an `unsupported` omission: the real text cannot be told from a lost one.
+- **g. Views.** `VIEW_DEFINITION` qualifies every name with its database. The connection database's qualifier is removed from the parsed query (tables and column references), never by text replacement. A form the grammar refuses (a parenthesized join, a charset introducer) is an `unsupported` omission until its roadmap reads it.
+- **h. Foreign-key cycles.** Two or more tables that reference each other cannot be loaded from one part per table, since a foreign key is a need (Decision 10.2) and ADR 0062 Decision 4 refuses a cycle. Their foreign keys inside the cycle are `unsupported` omissions and their tables are dropped. A self-reference is not a cycle.
+- **i. External tables.** A table of an unmanaged, non-system database that a kept foreign key or view reads is written as `DECLARE EXTERNAL TABLE` (ADR 0031 Decision 8): the columns those foreign keys and views read, `NOT NULL` where the server says so, and the referenced key. A view, a table the external checker does not accept, a missing exact key and a table of a system database are `unsupported external …` omissions with their dependents.
+- **j. MariaDB.** Extract is an optional member of the driver profile, as `externalTables` is. MariaDB's profile leaves it out, so its driver still has no `extract` (Decision 1.3, roadmap invariant 8).
+- **k. Transaction.** `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` precedes item 6's `START TRANSACTION`: MySQL ignores `WITH CONSISTENT SNAPSHOT` at another level. The migration lock is not taken, as `checkpoint`.
+
 ## Decision 12 — `adopt` and `compact`
 
 Applies ADRs 0032, 0033 and 0046 Decision 7 to MySQL. Amends ADR 0010 Decision 7's table.
@@ -278,7 +292,7 @@ Checked against `docs/mysql-full-grammar` at `883de196` on 2026-12-19 (MYF-01).
 - Type changes stop converting silently. Some MySQL projects that generated a `MODIFY` before now get a question, a guard or a refusal. Columns that refuse the `CHECK` guard remain explicitly reserved under MYF-R1; no unguarded conversion is approved for them.
 - libSQL gains data migrations (Decision 5.3). D1 inherits the same capability, but its gate and end-to-end support are reserved by rescope MYF-R2 rather than promised here.
 - PostgreSQL and SQLite code moves into core in several milestones, under ADR 0064 Decision 3.3's byte-identical rule.
-- `@uncutsql/mysql-driver` gains three operations and a profile field; `@uncutsql/mariadb-driver` inherits the operations through `mysqlExecutor` and keeps refusing data statements by its profile.
+- `@uncutsql/mysql-driver` gains three operations and a profile field; `@uncutsql/mariadb-driver` inherits none of the three operations, because its profile does not carry them (Decision 1.3), and it keeps refusing data statements.
 
 ## Rejected alternatives
 
