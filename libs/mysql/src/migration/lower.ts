@@ -59,6 +59,7 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import { constraintNames } from "../model/constraint-names.ts";
 import { indexSyntax } from "../model/constraints.ts";
+import { guardName, reservedPrefix } from "../model/drop-guard.ts";
 import {
   externalReferencePartKey,
   modelExternals,
@@ -112,12 +113,6 @@ import type { LoweringRules } from "./profile.ts";
  * renames, the table alterations of `alter.ts`, and foreign keys dropped in phase 4 and added in
  * phase 9.
  */
-
-/** Names reserved for the history tables and the guards (Decisions 4 and 5). */
-const reservedPrefix = "__uncutsql_";
-
-/** The name of the `n`th drop guard of a script (Decision 4). */
-const guardName = (n: number): string => `${reservedPrefix}guard_${n}`;
 
 /** `IncompatibleForeignKey` for every foreign key of the `after` model. */
 const foreignKeyDiagnostics = (

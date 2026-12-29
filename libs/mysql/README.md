@@ -157,8 +157,10 @@ ends up exactly as described.
 > failed statement on the next `apply`. See
 > [When a migration fails](../mysql-driver/README.md#when-a-migration-fails).
 
-Warnings at the top of the generated file flag data loss, narrowing type conversions, rows
-that may fail a new constraint, and `AUTO_INCREMENT` effects. Removing or renaming a table or
+Changing a column's type is not supported yet: `generate` refuses it and writes nothing.
+
+Warnings at the top of the generated file flag data loss, rows that may fail a new constraint,
+and `AUTO_INCREMENT` effects. Removing or renaming a table or
 column needs your [explicit decision](../cli/README.md#review-removals-and-renames).
 
 Data statements in migrations are not supported yet: `finalize` refuses a draft that holds one,

@@ -1095,6 +1095,10 @@ decisions line, answered entries sorted by key. Generate's `MigrationDecisions` 
 `StatementFlow = DataFlow | StructureFlow`, produced by the optional `Dialect.toDataFlow`. Core
 reads only these values.
 
+Of the dialects' lowering helpers, `opaque` is shared. `columnRefs`, `tables`, `same`, guard
+recognition and structure steps stay in each dialect: they key, normalize and recognize by the
+dialect's names and AST, so one copy would change PostgreSQL's or SQLite's flows.
+
 ### Several flows per statement
 
 [ADR 0054 Decision 2](../../docs/adr/0054-postgresql-queries-and-data-statements.md#decision-2--several-flows-per-statement-one-snapshot).

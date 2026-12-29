@@ -115,6 +115,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "schemaDependencies",
     "supportsDropGuards",
     "supportsExternals",
+    "toDataFlow",
     "toDatabaseSchema",
   ]);
   assert.equal(typeof dialect.resolveSemanticSchema, "function");

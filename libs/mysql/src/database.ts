@@ -32,6 +32,7 @@ import type {
   ExternalUse,
   MissingObject,
   SchemaValue,
+  StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
@@ -52,12 +53,14 @@ import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { alterTableModel, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
+import { flowCollector } from "./model/data-flow.ts";
+import type { StatementListener } from "./model/data-flow.ts";
 import {
   dataStatementLabel,
   refuseUnknownTag,
   resolveDataStatement,
 } from "./model/data-resolution.ts";
-import type { DataStatementFacts } from "./model/data-resolution.ts";
+import type { DataStatementFacts, ResolvedDataStatement } from "./model/data-resolution.ts";
 import {
   caseVariantExternal,
   checkExternalReference,
@@ -232,9 +235,10 @@ const toSchema = (
   statements: readonly Statement[],
   side: Side = "after",
   options: ReplayOptions = {},
+  listener?: StatementListener,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.flatMap(proveSeedTables(rules, options), (seeds) =>
-    walkSchema(rules, statements, side, options, seeds),
+    walkSchema(rules, statements, side, options, seeds, listener),
   );
 
 /**
@@ -255,6 +259,7 @@ const walkSchema = (
   side: Side,
   options: ReplayOptions,
   seeds: SeedTables,
+  listener: StatementListener | undefined,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const seedTables = seeds.tables;
@@ -1565,14 +1570,17 @@ const walkSchema = (
       );
       return "refused";
     };
-    const dataStatement = (statement: DataStatement, at: number): void => {
+    const dataStatement = (
+      statement: DataStatement,
+      at: number,
+    ): ResolvedDataStatement | undefined => {
       if (!rules.supportsDataStatements) {
         report(
           identityOf(statement.table),
           NotModelledYet,
           `${dataStatementLabel(statement)}: data statements are not supported yet`,
         );
-        return;
+        return undefined;
       }
       const resolved = resolveDataStatement(statement, {
         existing,
@@ -1582,12 +1590,13 @@ const walkSchema = (
         report,
       });
       if (resolved === undefined) {
-        return;
+        return undefined;
       }
       if (resolved.external !== undefined) {
         recordUse(at, resolved.external.table, resolved.external.columns, false);
       }
       dataStatements.push({ facts: resolved.facts, position: at, statement });
+      return resolved;
     };
 
     /** Locates the diagnostics reported since `from` at the statement `index`. */
@@ -1595,6 +1604,10 @@ const walkSchema = (
       for (let at = from; at < diagnostics.length; at += 1) {
         diagnostics[at] = { ...diagnostics[at]!, ...statementLocation(statements, index) };
       }
+    };
+    const structure = {
+      table: (identity: TableIdentity) => relations.get(tableKey(identity)),
+      tables: () => relations.values(),
     };
     for (const [index, statement] of statements.entries()) {
       const before = diagnostics.length;
@@ -1604,6 +1617,8 @@ const walkSchema = (
           externalReferencePartKey(item.identity),
         ),
       );
+      const applied = listener?.(index, statement, structure);
+      let resolved: ResolvedDataStatement | undefined;
       switch (statement._tag) {
         case "AlterDatabase":
           alterDatabase(statement);
@@ -1642,7 +1657,7 @@ const walkSchema = (
         case "Insert":
         case "Truncate":
         case "Update":
-          dataStatement(statement, index);
+          resolved = dataStatement(statement, index);
           break;
         default:
           // `statement` is `never` by the union here; hand-built tags outside it still arrive at
@@ -1650,6 +1665,7 @@ const walkSchema = (
           refuseUnknownTag((statement as Statement)._tag, { report });
           break;
       }
+      applied?.(resolved);
       locate(before, index);
     }
     for (const [key, table] of relations) {
@@ -2531,6 +2547,26 @@ const mysql = mysqlModel();
 
 /** See `toSchema`: MySQL's profile. */
 export const toDatabaseSchema: MysqlModel["toDatabaseSchema"] = mysql.toDatabaseSchema;
+
+/**
+ * The data flows of each statement (ADR 0048), from the same replay as `toDatabaseSchema`, which
+ * fails as it does there.
+ */
+export const toDataFlow = (
+  statements: readonly Statement[],
+  options: { readonly externals?: DatabaseExternals } = {},
+): Effect.Effect<readonly StatementFlow[], SchemaDiffError> =>
+  Effect.suspend(() => {
+    const { flows, onStatement } = flowCollector(statements);
+    const replayed = toSchema(
+      modelRules(mysqlModelProfile),
+      statements,
+      "after",
+      options,
+      onStatement,
+    );
+    return Effect.as(replayed, flows);
+  });
 
 /** MySQL's normal form (`model/normal-form.ts`). */
 export const normalizeSchema: MysqlModel["normalizeSchema"] = mysql.normalizeSchema;

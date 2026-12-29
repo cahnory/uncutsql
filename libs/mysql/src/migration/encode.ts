@@ -4,6 +4,7 @@ import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
 import { familyGrammar as grammar } from "../grammar.ts";
+import { guardCheck } from "../model/drop-guard.ts";
 import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
 import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
@@ -81,19 +82,9 @@ const encodeStatement = (
   Effect.gen(function* () {
     switch (statement._tag) {
       case "Guard": {
-        const check = yield* grammar.tableElement.encode({
-          _tag: "Check",
-          constraint: statement.name,
-          expression:
-            statement.column === undefined
-              ? { _tag: "BooleanLiteral", value: false }
-              : {
-                  _tag: "IsExpression",
-                  expression: { _tag: "ColumnReference", column: statement.column },
-                  negated: false,
-                  test: "NULL",
-                },
-        });
+        const check = yield* grammar.tableElement.encode(
+          guardCheck(statement.name, statement.column),
+        );
         return `ALTER TABLE ${yield* relation(statement.table)} ADD ${check}`;
       }
       case "CreateDatabase":

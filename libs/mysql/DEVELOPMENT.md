@@ -716,7 +716,24 @@ Every MySQL completion site is within ADR 0025 Decision 6 on the Apple M1 Pro, 2
   aliases and qualifiers are unresolved names (`query`). PostgreSQL's and SQLite's services report
   no name of `UPDATE`, `DELETE`, `INSERT` or `TRUNCATE`.
 - Limits (`NotModelledYet`): `INSERT` into a table with a `CHECK`; a database-qualified column of an
-  unqualified table. No `toDataFlow` yet.
+  unqualified table.
+
+### Data flows
+
+`toDataFlow` is the replay of `toDatabaseSchema` with a listener (`model/data-flow.ts`).
+Structural statements give their structure steps. Columns that swap names in one `ALTER TABLE`
+are renamed through a name that no column can have. The generated drop guards are recognized by
+shape (`model/drop-guard.ts`). MariaDB has no `toDataFlow`.
+
+Data statements are coarse, and claim no exactness: values are `opaque(reads)`, rows `Opaque`
+(`Total` for `TRUNCATE` and an unfiltered `DELETE`), side writes every table when the target has
+or is referenced by a foreign key.
+
+Decision, until MYF-07 adds `typeChange`: core refuses a kept column whose type changed when the
+dialect has flows but no `typeChange`, so `generate` refuses a MySQL migration that changes a
+column's type instead of writing an unguarded `MODIFY`. It is never silent (roadmap invariant 3),
+it is what ADR 0065 "Consequences" announces for type changes, and nothing is released before
+MYF-07. The message is core's `UncarriedConversion`, which `generate` reports as a generator bug.
 
 ## Migration script format
 
@@ -769,6 +786,9 @@ the server is proven to refuse fold-duplicate schema names for ASCII pairs only.
 matches more than one catalog table is refused.
 
 ## Breaking changes
+
+- MYF-05-2: the dialect record gains `toDataFlow`. `generate` refuses a column type change, and
+  `rebase` carries data statements of files as for other dialects with data flows.
 
 - MYF-05-1: `Statement`, `MysqlStatementMembers` and `MysqlGrammar` gain the data statements
   (`dataStatements`), and a member without keywords is selected by its verb. `ModelProfile` gains

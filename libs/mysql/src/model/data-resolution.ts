@@ -44,10 +44,10 @@ export interface DataResolutionContext {
 }
 
 /** What one data statement reads, writes and overwrites, without its print and location. */
-export type DataStatementFacts = Pick<
-  DataStatementUse,
-  "kind" | "overwrites" | "reads" | "target" | "writes"
->;
+export type DataStatementFacts = Pick<DataStatementUse, "kind" | "overwrites" | "target"> & {
+  readonly reads: Exclude<DataStatementUse["reads"], "every table">;
+  readonly writes: Exclude<DataStatementUse["writes"], "every table">;
+};
 
 /** One resolved data statement. */
 export interface ResolvedDataStatement {

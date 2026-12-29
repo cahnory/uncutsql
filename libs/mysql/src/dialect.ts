@@ -3,7 +3,7 @@ import type { EncodeError, ParseError } from "@uncutsql/codec";
 import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
-import { normalizeSchema, toDatabaseSchema } from "./database.ts";
+import { normalizeSchema, toDatabaseSchema, toDataFlow } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { carryStatements, editStatements } from "./edit-statements.ts";
 import { schema } from "./grammar.ts";
@@ -50,4 +50,5 @@ export const dialect: Dialect<
   // and rebase replays external references (ADR 0036 amendment A2, ADR 0038 Decision 1).
   supportsExternals: true,
   toDatabaseSchema,
+  toDataFlow,
 };
