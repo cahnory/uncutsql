@@ -294,9 +294,10 @@ tokens are refused. Each statement must start with `CREATE DATABASE`, `ALTER DAT
 `DROP DATABASE`, `CREATE TABLE` (no `TEMPORARY`, `LIKE` or `SELECT`), `DROP TABLE`,
 `RENAME TABLE`, `ALTER TABLE`, `CREATE [SQL SECURITY {DEFINER | INVOKER}] VIEW` or `DROP VIEW`,
 or, under the profile's `dataStatements`, be `INSERT INTO t [(columns)] VALUES (…), …`,
-`UPDATE t [AS a] SET …` or `DELETE FROM t [WHERE …]` without `ORDER BY`, `LIMIT` or `RETURNING`,
+`UPDATE t [AS a] SET …` or `DELETE FROM t [WHERE …]` without `ORDER BY` or `LIMIT`,
 or `TRUNCATE [TABLE] t`; modifiers, several tables, other sources and `ON DUPLICATE KEY UPDATE`
-are refused. It can also be exactly a drop guard:
+are refused. `ORDER` and `LIMIT` after a dot are column names, and `RETURNING` on `UPDATE` or
+`DELETE` is left to the parser at finalize and to the server. It can also be exactly a drop guard:
 `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` or `… CHECK (col IS NULL)`. No
 statement may name `__uncutsql_migrations`, `__uncutsql_progress` or another `__uncutsql_`
 identifier outside a guard. This protocol targets trusted, generated migrations; it is not a

@@ -348,16 +348,26 @@ const groupEnd = (tokens: readonly Token[], index: number): number | undefined =
   return undefined;
 };
 
-/** The clauses of `UPDATE` and `DELETE` that are not allowed (none of them is inside parentheses). */
-const refusedClauses = new Set(["limit", "order", "returning"]);
+/**
+ * The clauses of `UPDATE` and `DELETE` that are not allowed (none of them is inside parentheses).
+ * Both words are reserved, so unquoted they are a column name only after a dot. `returning` is
+ * absent: it is a valid column name, and the server refuses the clause itself.
+ */
+const refusedClauses = new Set(["limit", "order"]);
 
+/** Whether a refused clause word appears at depth 0 from `index`, not as a qualified name. */
 const hasRefusedClause = (tokens: readonly Token[], index: number): boolean => {
   let depth = 0;
-  return tokens.slice(index).some((token) => {
+  return tokens.slice(index).some((token, offset) => {
     if (token.kind === "symbol") {
       depth += token.value === "(" ? 1 : token.value === ")" ? -1 : 0;
     }
-    return depth === 0 && token.kind === "word" && refusedClauses.has(token.value);
+    return (
+      depth === 0 &&
+      token.kind === "word" &&
+      refusedClauses.has(token.value) &&
+      symbolAt(tokens, index + offset - 1) !== "."
+    );
   });
 };
 
