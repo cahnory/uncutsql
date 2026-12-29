@@ -50,7 +50,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | ✅ Done                     |
 | MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ✅ Done                     |
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ✅ Done                     |
-| MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                     |
+| MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | 🟡 In progress              |
 | MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ⬜ Todo                     |
 | MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ⬜ Todo                     |
 | MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                     |
@@ -80,7 +80,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1,F2,F3,F4,F5,F6,F10,F11 done
-    class F0 active
+    class F0,F7 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -422,6 +422,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [ ] Fallback by `UPDATE` before the guarded `MODIFY`, or by expand/fill/contract when the literal does not fit the source type (6.5; the second path completes in MYF-09).
 - [ ] Refuse the conversions that read `time_zone` (6.6); `ENUM` and `SET` label removal `may_fail`, append and reorder lossless (6.7); down conversions classified (6.8).
 - [ ] Flows: guards recognized by parsed shape as plumbing; `ColumnConverted` explained by the type-change correspondence.
+
+**Planning (2026-12-29):** ADR 0065 Decision 6 "Precisions" records the refusals, the guard and fallback layout, the charset rule and the recognition in flows.
 
 **Acceptance:** for each `may_lose` and `may_fail` pair, a native test shows the guard aborting before any loss and the fallback writing the literal; no generated `MODIFY` changes a type without its question.
 **Depends on:** MYF-05
