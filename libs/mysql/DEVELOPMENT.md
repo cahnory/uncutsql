@@ -795,20 +795,76 @@ question another way`): there is no expand, fill and contract lowering.
 ADR 0065 Decision 6. `src/migration/type-change.ts` holds the classification, the predicates, the
 refusals and `dialect.typeChange`. `conversionKind` is `implicit`.
 
-**Pairs.** Predicates exist between all number types (integers, `BOOLEAN`, `DECIMAL`, `FLOAT`,
-`DOUBLE`), between all of `CHAR`, `VARCHAR` and the four `TEXT` types (charset changes included),
-between those text types and the number types, and between `ENUM`, `SET` and those text types, in
-every direction. Any other pair is allowed only when it is lossless (`lossless` in
-`model/data-flow-domains.ts`; a collation alone and `BOOLEAN` ↔ `TINYINT` are lossless).
+**Pairs.** Every ordered pair of modelled types is lossless, classified with predicates or refused
+(`tests/type-changes.test.ts`). "Number" is the integers, `BOOLEAN`, `DECIMAL`, `FLOAT` and
+`DOUBLE`; "text" is `CHAR`, `VARCHAR` and the four `TEXT` types; "binary" is `BINARY`, `VARBINARY`
+and the four blob types. A collation alone and `BOOLEAN` ↔ `TINYINT` are lossless.
 
-Refused pairs among text, `ENUM`, `SET` and number types:
+| From ↔ to                           | Answer                                               |
+| ----------------------------------- | ---------------------------------------------------- |
+| number ↔ number, text ↔ text        | predicates                                           |
+| number ↔ text                       | predicates                                           |
+| `ENUM`, `SET` ↔ text, `ENUM`, `SET` | predicates                                           |
+| date and time ↔ date and time       | predicates, unless it reads the session              |
+| date, time → text                   | predicates (`TIMESTAMP` refused)                     |
+| text → date, time                   | predicates (`TIMESTAMP` refused)                     |
+| `YEAR` ↔ number, text               | predicates                                           |
+| binary ↔ binary, text → binary      | predicates                                           |
+| binary → text                       | predicates to a declared `latin1`; refused otherwise |
+| text ↔ `JSON`                       | predicates                                           |
 
-- a number to or from an `ENUM` or `SET`: MySQL converts through the index of an `ENUM` label or the
-  bitmask of a `SET`, not the text;
-- a change of charset to a profile's own charset (`UnsupportedTypeChange`);
-- to or from a temporal type, `YEAR`, a binary type or `JSON`, unless lossless: no predicates yet.
+Refused pairs (`UnsupportedTypeChange`):
+
+| Pair                                                  | Reason                                                                                 |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `TIMESTAMP` ↔ any other type                          | reads the session `time_zone`                                                          |
+| `TIME` → `DATE`, `DATETIME`, `TIMESTAMP`              | reads the current date                                                                 |
+| number ↔ `ENUM`, `SET`                                | MySQL converts through the label's index or the bitmask                                |
+| `ENUM`, `SET` ↔ date, time, `YEAR`, binary, `JSON`    | only a text converts to and from labels                                                |
+| `JSON` ↔ number, date, time, `YEAR`, binary           | only a text converts to and from `JSON`                                                |
+| binary ↔ number, date, time, `YEAR`                   | only a text or a binary type converts to and from a binary type                        |
+| date, time ↔ number, `YEAR`                           | MySQL reads one through the digits of the other                                        |
+| binary → text not declared `latin1`                   | no reliable validity predicate (a regular expression exceeds its stack on long values) |
+| text, `JSON`, `ENUM`, `SET` → a profile's own charset | its characters are not known                                                           |
 
 `ascii`, `latin1` and `utf8mb3` have a repertoire test and `utf8mb4` needs none.
+
+**Dates and times** (`tests/native/type-changes.ts`, MySQL 8.4.13.1).
+
+| Pair                             | `convertible`                                     | `kept`                       |
+| -------------------------------- | ------------------------------------------------- | ---------------------------- |
+| `DATE` → `DATETIME`, more digits | none                                              | none                         |
+| `DATE`, `DATETIME` → `TIME`      | none                                              | `c IS NULL`                  |
+| `DATETIME` → `DATE`              | `c < '9999-12-31 23:59:59.5'` (fractional source) | `CAST(c AS DATE) = c`        |
+| `DATETIME` fewer digits          | before the first value that rounds past year 9999 | `CAST(c AS DATETIME(n)) = c` |
+| `TIME`, `TIMESTAMP` fewer digits | none                                              | `CAST` to `n` digits `= c`   |
+
+- A fraction rounds half up and can carry into the date, `DATETIME` → `DATE` included.
+- Known limit: a `TIMESTAMP` in the last half unit before `2038-01-19 03:14:07 UTC` rounds out of
+  range. No `CHECK` can test it (`UNIX_TIMESTAMP` is refused, errno 3814; literals are read in the
+  session zone), so the loss guard stops it, and with `accept_loss` the strict `MODIFY` fails.
+- A zero date or a zero part, stored by a non-strict session, fails the strict `MODIFY` to
+  `DATETIME` or `DATE`; a `TIME` target stores its time, which `kept` already counts as a loss.
+
+**Text to date, time and `YEAR`.** `convertible` is `REGEXP_LIKE` of the whole text: a calendar day
+from year 1 with one- or two-digit parts, an optional time after a space or `T` (`DATETIME`), with
+spaces around; `TIME` as `[-]H:M:S[.f]` up to `838:59:59`; `YEAR` as `0000`, 1901 to 2155, or one or
+two digits. `kept` is the text of `CAST(c AS <type>)`, and four characters for `YEAR`. Spellings the
+server also takes count as failing: other separators, compact digits, year 0000, a missing seconds
+part, over six fraction digits, a date-time into `DATE` or `TIME`, a negative zero.
+
+**`YEAR`.** It stores 0 and 1901 to 2155 and rewrites 1 to 99 (`5` is 2005): those convert with a
+loss. A fraction is rounded first. As a source it is the integers 0 to 2155.
+
+**Binary.** A text keeps the bytes of its charset. `convertible` is `LENGTH(c) <= limit`; to
+`BINARY(n)`, which pads with zero bytes, `kept` is `LENGTH(c) = n`. To `latin1` text the text rules
+apply to the bytes. The server cuts excess trailing spaces from some `BINARY` values; the guard
+counts them as failing.
+
+**`JSON`.** From text, `convertible` is `JSON_VALID(c)` and `kept` compares the text with
+`CAST(c AS JSON)`. To text, the length, byte and repertoire tests read `CAST(c AS CHAR)`;
+`LONGTEXT` is lossless. A text nested deeper than 100 levels fails its guard (errno 3819), but the
+fallback `UPDATE` then fails with errno 3157.
 
 **Number predicates** (`tests/native/type-changes.ts`, MySQL 8.4.13.1). `convertible` is a range
 test; `kept` holds when converting back recovers the value. A predicate is left out when the source type
@@ -908,8 +964,8 @@ Server facts (MySQL 8.4.13.1), each rejected by the guard:
 
 **Refusals** (`UnsupportedTypeChange`): a conversion that is not lossless on an `AUTO_INCREMENT`
 column or on a child foreign-key column with `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE
-CASCADE | SET NULL | SET DEFAULT`; `TIMESTAMP` to or from another type and `TIME` to `DATE` or
-`DATETIME`; a pair without predicates. A change without its answer is `UnresolvedTypeChange`.
+CASCADE | SET NULL | SET DEFAULT`; the refused pairs above. A change without its answer is
+`UnresolvedTypeChange`.
 
 **Layout.** After the drop guards, one `CHECK` per guard (failure, then loss) on the names before
 the migration, numbered in the same sequence; the `ALTER TABLE` of phase 7 starts with their
@@ -917,8 +973,10 @@ the migration, numbered in the same sequence; the `ALTER TABLE` of phase 7 start
 
 **Fallback.** `validateFallback` accepts a literal that both the source and the target column
 store unchanged (`storedConstant` and core's `fitsInto`), of the target's JSON form (boolean for
-`BOOLEAN`, string for a text type, `ENUM` or `SET`, number otherwise; to or from a narrower charset only printable
-ASCII is proven), `NULL` only when the column is nullable on both sides, and no
+`BOOLEAN`, number for number types and `YEAR`, string otherwise; to or from a narrower charset only
+printable ASCII is proven; between text and binary only ASCII). Dates, times and `JSON` take
+MySQL's canonical spelling (for `JSON`, safe integers, decimals without exponent and no rare
+control characters), `NULL` only when the column is nullable on both sides, and no
 `CHECK` of the target table evaluates to false for it (`IN` and `BETWEEN` are read as comparisons;
 a part core cannot evaluate is left to the server). A decimal or floating source takes no literal of
 2^63 or more into an integer. Between text and number the source holds the literal's text:

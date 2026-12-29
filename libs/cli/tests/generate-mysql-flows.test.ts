@@ -50,7 +50,10 @@ test("mysql: generate refuses a type change without predicates", (t) => {
     `${preamble}CREATE TABLE app.t (id INT PRIMARY KEY, a VARBINARY(20));\n`,
   );
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /changing INT to VARBINARY\(20\).* is not supported yet/);
+  assert.match(
+    result.stderr,
+    /changing INT to VARBINARY\(20\) is not supported, because only a text or a binary type/,
+  );
   assert.throws(() => f.up(2));
 });
 

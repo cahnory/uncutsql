@@ -37,12 +37,12 @@ export const storedType = (type: DatabaseColumn["dataType"] | DataType): SchemaV
 
 const integerRanks = ["tinyint", "smallint", "mediumint", "int", "bigint"];
 const textRanks = ["tinytext", "text", "mediumtext", "longtext"];
-const textBytes: Readonly<Record<string, number>> = {
+export const textBytes: Readonly<Record<string, number>> = {
   mediumtext: 16_777_215,
   text: 65_535,
   tinytext: 255,
 };
-const blobBytes: Readonly<Record<string, number>> = {
+export const blobBytes: Readonly<Record<string, number>> = {
   blob: 65_535,
   longblob: 4_294_967_295,
   mediumblob: 16_777_215,
@@ -96,7 +96,7 @@ export const domainOfType = (type: DataType): SemanticValueDomain | undefined =>
 };
 
 /** The bytes a character takes at most in each charset. */
-const charWidths: Readonly<Record<string, number>> = {
+export const charWidths: Readonly<Record<string, number>> = {
   ascii: 1,
   latin1: 1,
   utf8mb3: 3,
@@ -308,16 +308,28 @@ const numberWidth = (type: DataType): number | undefined => {
   return type.name === "float" || type.name === "double" ? floatingWidths[type.name] : undefined;
 };
 
-/** What a number must satisfy to be stored as text; `undefined` for another pair. */
-export const numberTextChecks = (
+/** The characters of the longest text of a `DATE`, `TIME`, `DATETIME` or `YEAR`. */
+const temporalWidth = (type: DataType): number | undefined => {
+  // A TIMESTAMP is written in the session time_zone.
+  const widths: Readonly<Record<string, number>> = { date: 10, datetime: 19, time: 10, year: 4 };
+  const width = widths[type.name];
+  const fraction = "fsp" in type && type.fsp > 0 ? type.fsp + 1 : 0;
+  return width === undefined ? undefined : width + fraction;
+};
+
+/**
+ * What a number, date, time or year must satisfy to be stored as text; `undefined` for another
+ * pair.
+ */
+export const writtenTextChecks = (
   from: DataType,
   to: DataType,
 ): { readonly characters?: number; readonly rounds: boolean } | undefined => {
-  const width = textTypes.has(to.name) ? numberWidth(from) : undefined;
+  const width = textTypes.has(to.name) ? (numberWidth(from) ?? temporalWidth(from)) : undefined;
   if (width === undefined) {
     return undefined;
   }
-  // Every TEXT type holds the longest number, and every charset its characters.
+  // Every TEXT type holds the longest of these texts, and every charset their characters.
   return {
     ...("length" in to && width > to.length ? { characters: to.length } : {}),
     rounds: from.name === "float" || from.name === "double",
@@ -326,9 +338,9 @@ export const numberTextChecks = (
 
 /** Whether every value of `from` is stored unchanged, and without error, in `to`. */
 export const lossless = (from: DataType, to: DataType): boolean => {
-  const numbers = numberTextChecks(from, to);
-  if (numbers !== undefined) {
-    return numbers.characters === undefined && !numbers.rounds;
+  const written = writtenTextChecks(from, to);
+  if (written !== undefined) {
+    return written.characters === undefined && !written.rounds;
   }
   const checks = textChecks(from, to);
   if (checks !== undefined) {

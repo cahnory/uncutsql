@@ -159,20 +159,26 @@ ends up exactly as described.
 
 Changing a column's type asks what to do with values that cannot convert and values that would
 lose information, when the change can do either. The script checks them with `CHECK` constraints
-before any change, so a failing check applies nothing. Number types (integers, `BOOLEAN`,
-`DECIMAL`, `FLOAT`, `DOUBLE`) convert in every direction. `generate` refuses, and writes nothing:
+before any change, so a failing check applies nothing. `generate` refuses, and writes nothing:
 
 - a change that can fail or lose on an `AUTO_INCREMENT` column, or on a foreign-key column with
   `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE CASCADE | SET NULL | SET DEFAULT`, where MySQL
   accepts no `CHECK`;
-- conversions that depend on the session: `TIMESTAMP` to or from another type, `TIME` to `DATE`
-  or `DATETIME`;
-- other changes that may fail or lose, such as shortening a string or changing a number to text:
-  not supported yet.
+- `TIMESTAMP` to or from another type (it reads the session `time_zone`: convert with
+  `CONVERT_TZ`), and `TIME` to `DATE`, `DATETIME` or `TIMESTAMP` (it reads the current date);
+- a number to or from `ENUM` or `SET`, and dates and times to or from numbers or `YEAR`;
+- anything but text to or from `ENUM`, `SET` or `JSON`, and anything but text or binary to or
+  from `BINARY`, `VARBINARY` and the blob types;
+- binary to text, unless the text column is declared `latin1`.
+
+A text converts to a date or time only from a `YYYY-MM-DD` (and `HH:MM:SS`) spelling; other
+spellings MySQL accepts, such as `20200102` or `2020/01/02`, count as values that do not convert.
+On a `TIMESTAMP` losing fractional digits, `accept_loss` lets the migration fail on a value within
+the last half second of the type's range.
 
 A change that can fail may be answered with a fallback: the script writes it, with an `UPDATE`,
 into the values that do not convert, before converting the column. The literal must be a value of
-both the old and the new type.
+both the old and the new type, written as MySQL writes it.
 
 For a refused change, add a column of the new type, fill it with an `UPDATE` in a draft, then drop
 the old one.

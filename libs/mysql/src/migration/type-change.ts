@@ -1,3 +1,5 @@
+import { Result } from "effect";
+
 // The type changes of ADR 0065 Decision 6: the classification of a column conversion, the
 // predicates of its guards and the changes the dialect refuses. Predicates are expressions of the
 // dialect that MySQL evaluates in a CHECK constraint without raising an error, and are never
@@ -18,23 +20,26 @@ import { isRecord } from "@uncutsql/core/utils";
 import type { CastType } from "../codecs/expression/cast-type.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import {
+  blobBytes,
+  charWidths,
   domainOfType,
   droppedLabels,
   failedChecks,
   floatingWidths,
   isMemberType,
   lossless,
-  numberTextChecks,
   sameType,
   storedConstant,
+  textBytes,
   textChecks,
   textTypes,
   typeLabel,
   typeOf,
   unknownCharset,
   unrepresentable,
+  writtenTextChecks,
 } from "../model/data-flow-domains.ts";
-import type { Constant, TextChecks } from "../model/data-flow-domains.ts";
+import type { Constant, MemberType, TextChecks } from "../model/data-flow-domains.ts";
 import { loweredCondition } from "../model/data-flow-values.ts";
 import type { DataType } from "../model/data-type.ts";
 
@@ -46,6 +51,8 @@ export interface Conversion {
   /** True of a convertible value that converting back recovers; absent when every one is. */
   readonly kept?: Expression;
 }
+
+type Predicates = Pick<Conversion, "convertible" | "kept">;
 
 type Columns = {
   readonly after: { readonly column: DatabaseColumn };
@@ -359,7 +366,7 @@ const textConversion = (
   from: DataType,
   to: DataType,
   value: Expression,
-): { readonly convertible: Expression | undefined; readonly kept: Expression | undefined } => {
+): Predicates => {
   const own = "charset" in from ? from.charset : undefined;
   const charset = "charset" in to ? to.charset : undefined;
   // The bytes the value takes in the target charset.
@@ -380,30 +387,29 @@ const textConversion = (
     ]);
   const trimmed = call("RTRIM", value);
   const fit = fits(checks.spaces === undefined ? value : trimmed);
-  return {
-    convertible: and([
-      ...(checks.repertoire === undefined
-        ? []
-        : [
-            {
-              _tag: "NotExpression" as const,
-              operand: call(
-                "REGEXP_LIKE",
-                cast(value, { name: "char" }),
-                text(unrepresentable[checks.repertoire]!),
-                text("c"),
-              ),
-            },
-          ]),
-      ...(fit ? [fit] : []),
-    ]),
-    kept:
-      checks.spaces === "stripped"
-        ? binary(call("CHAR_LENGTH", value), "=", call("CHAR_LENGTH", trimmed))
-        : checks.spaces === "cut"
-          ? fits(value)
-          : undefined,
-  };
+  const convertible = and([
+    ...(checks.repertoire === undefined
+      ? []
+      : [
+          {
+            _tag: "NotExpression" as const,
+            operand: call(
+              "REGEXP_LIKE",
+              cast(value, { name: "char" }),
+              text(unrepresentable[checks.repertoire]!),
+              text("c"),
+            ),
+          },
+        ]),
+    ...(fit ? [fit] : []),
+  ]);
+  const kept =
+    checks.spaces === "stripped"
+      ? binary(call("CHAR_LENGTH", value), "=", call("CHAR_LENGTH", trimmed))
+      : checks.spaces === "cut"
+        ? fits(value)
+        : undefined;
+  return { ...(convertible ? { convertible } : {}), ...(kept ? { kept } : {}) };
 };
 
 // ---------------------------------------------------------------------------
@@ -637,38 +643,351 @@ const inOrder = (value: Expression, labels: readonly string[]): Expression => {
 };
 
 /** The predicates of a conversion from or to an `ENUM` or `SET` that is not lossless. */
-const memberConversion = (
-  from: DataType,
-  to: DataType,
-  value: Expression,
-): ReturnType<typeof textConversion> | "unsupported" => {
-  const none = { convertible: undefined, kept: undefined };
-  const textual = textTypes.has(from.name);
+const memberConversion = (from: DataType, to: DataType, value: Expression): Predicates => {
   if (isMemberType(to)) {
-    if (!textual && !isMemberType(from)) {
-      return "unsupported";
-    }
     if (to.name === "enum") {
-      return { ...none, convertible: oneOf(value, to.values) };
+      return { convertible: oneOf(value, to.values) };
     }
     if (from.name === "enum") {
-      return { ...none, convertible: oneOf(value, [...to.values, ""]) };
+      return { convertible: oneOf(value, [...to.values, ""]) };
     }
     return {
       convertible: membersOf(value, to.values),
-      kept: textual ? inOrder(value, to.values) : undefined,
+      ...(textTypes.has(from.name) ? { kept: inOrder(value, to.values) } : {}),
     };
   }
-  if (!isMemberType(from) || !textTypes.has(to.name) || unknownCharset(from, to)) {
-    return "unsupported";
+  // The pair refusals leave a source with labels.
+  const source = from as MemberType;
+  return source.name === "enum"
+    ? { convertible: oneOf(value, droppedLabels(source, to), true) }
+    : textConversion(failedChecks(to, source.values.join(",")), source, to, value);
+};
+
+// ---------------------------------------------------------------------------
+// Dates, times and years.
+
+const temporalNames: ReadonlySet<string> = new Set(["date", "time", "datetime", "timestamp"]);
+
+const fspOf = (type: DataType): number => ("fsp" in type ? type.fsp : 0);
+
+const or = (parts: readonly Expression[]): Expression =>
+  parts.reduce((left, right) => ({ _tag: "LogicalExpression", left, operator: "OR", right }));
+
+const isNull = (value: Expression): Expression => ({
+  _tag: "IsExpression",
+  expression: value,
+  negated: false,
+  test: "NULL",
+});
+
+/** The CAST type that holds the values of a date or time type. */
+const temporalCast = (type: DataType): CastType =>
+  type.name === "date"
+    ? { name: "date" }
+    : { fsp: fspOf(type), name: type.name === "time" ? "time" : "datetime" };
+
+/** The first DATETIME that rounds to `fsp` digits past the end of the range. */
+const lastDateTime = (fsp: number): string => `9999-12-31 23:59:59.${"9".repeat(fsp)}5`;
+
+/**
+ * A conversion between dates and times that reads neither the session nor the current date. A
+ * value that rounds past the end of the DATETIME range fails; the end of the TIMESTAMP range has
+ * no predicate, as a CHECK constraint cannot read it apart from the session time_zone.
+ */
+const temporalConversion = (from: DataType, to: DataType, value: Expression): Predicates => {
+  // A TIME keeps no date.
+  if (to.name === "time" && from.name !== "time") {
+    return { kept: isNull(value) };
   }
-  return from.name === "enum"
-    ? { ...none, convertible: oneOf(value, droppedLabels(from, to), true) }
-    : textConversion(failedChecks(to, from.values.join(",")), from, to, value);
+  if (to.name === "date") {
+    return {
+      ...(fspOf(from) > 0 ? { convertible: binary(value, "<", text(lastDateTime(0))) } : {}),
+      kept: binary(cast(value, { name: "date" }), "=", value),
+    };
+  }
+  if (from.name === "date" || fspOf(to) >= fspOf(from)) {
+    return {};
+  }
+  return {
+    ...(to.name === "datetime"
+      ? { convertible: binary(value, "<", text(lastDateTime(fspOf(to)))) }
+      : {}),
+    kept: binary(cast(value, temporalCast(to)), "=", value),
+  };
+};
+
+/** The end of a text: `$` also matches before a last line break. */
+const textEnd = "(?![^0]|0)";
+
+/** A day of the calendar from year 1, its month and day with one or two digits. */
+const day =
+  "(?!0000)(?:[0-9]{4}-(?:(?:0?[13578]|1[02])-(?:0?[1-9]|[12][0-9]|3[01])" +
+  "|(?:0?[469]|11)-(?:0?[1-9]|[12][0-9]|30)|0?2-(?:0?[1-9]|1[0-9]|2[0-8]))" +
+  "|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-0?2-29)";
+
+const minutes = ":[0-5]?[0-9]:[0-5]?[0-9](?:[.][0-9]{1,6})?";
+
+/**
+ * The whole spellings of a text that convert to a date, time or year type: the server takes more,
+ * which count as failing.
+ */
+const temporalSpelling = (type: DataType): string => {
+  if (type.name === "year") {
+    return `^(?:0000|190[1-9]|19[1-9][0-9]|20[0-9]{2}|21[0-4][0-9]|215[0-5]|[0-9]{1,2})${textEnd}`;
+  }
+  // Spaces around a date or time spell the same value.
+  const spaced = (value: string) => `^ *+${value} *+${textEnd}`;
+  if (type.name === "date") {
+    return spaced(day);
+  }
+  if (type.name === "time") {
+    const hours = "(?:[0-9]{1,2}|[1-7][0-9]{2}|8[0-2][0-9]|83[0-8])";
+    // A negative zero is stored without its sign, which CAST keeps.
+    return spaced(`(?!-[0:.]*+ *+${textEnd})-?(?!838:59:59[.]0*[1-9])${hours}${minutes}`);
+  }
+  const fsp = fspOf(type);
+  const beyond = fsp < 6 ? `(?!9999-12-31[ T]23:59:59[.]${"9".repeat(fsp)}[5-9])` : "";
+  return spaced(`${beyond}${day}(?:[ T](?:[01]?[0-9]|2[0-3])${minutes})?`);
+};
+
+/**
+ * A text converts to a date, time or year when its whole spelling is one of its values; another
+ * spelling than the one the server writes is a loss, as is a two-digit year, which it rewrites.
+ */
+const spelledConversion = (to: DataType, value: Expression): Predicates => ({
+  convertible: call("REGEXP_LIKE", value, text(temporalSpelling(to)), text("c")),
+  kept:
+    to.name === "year"
+      ? binary(call("CHAR_LENGTH", value), "=", literal("4"))
+      : binary(exactText(cast(value, temporalCast(to))), "=", exactText(value)),
+});
+
+/** The numbers a YEAR column holds. */
+const yearNumbers: NumberType = { kind: "integer", max: 2155n, min: 0n };
+
+/**
+ * A number converts to a YEAR when it rounds to 0, to a two-digit year, which the server rewrites,
+ * or to a year from 1901 to 2155.
+ */
+const yearConversion = (source: NumberType, value: Expression): Predicates => {
+  const zeroOrLate = or([binary(value, "=", literal("0")), binary(value, ">=", literal("1901"))]);
+  if (source.kind === "integer") {
+    const short = and([
+      ...(source.min < 0n ? [binary(value, ">=", literal("0"))] : []),
+      ...(source.max > 99n ? [binary(value, "<=", literal("99"))] : []),
+    ])!;
+    const late = and([
+      binary(value, ">=", literal("1901")),
+      ...(source.max > 2155n ? [binary(value, "<=", literal("2155"))] : []),
+    ])!;
+    return { convertible: source.max >= 1901n ? or([short, late]) : short, kept: zeroOrLate };
+  }
+  // DECIMAL rounds half away from zero, FLOAT and DOUBLE half to even.
+  const exact = source.kind === "decimal";
+  const bound = (number: string) => literal(exact ? number : `${number}e0`);
+  const short = and([
+    binary(value, exact ? ">" : ">=", bound("-0.5")),
+    binary(value, "<", bound("99.5")),
+  ])!;
+  const late = and([
+    binary(value, exact ? ">=" : ">", bound("1900.5")),
+    binary(value, "<", bound("2155.5")),
+  ])!;
+  return {
+    convertible: or([short, late]),
+    kept: and([
+      binary(value, "=", call("ROUND", value)),
+      zeroOrLate,
+      ...(exact ? [] : [notNegativeZero(value)]),
+    ])!,
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Binary types and JSON.
+
+const binaryNames: ReadonlySet<string> = new Set([
+  "binary",
+  "varbinary",
+  "tinyblob",
+  "blob",
+  "mediumblob",
+  "longblob",
+]);
+
+/** The most bytes a value of a binary or text column takes. */
+const byteLimit = (type: DataType): number => {
+  if ("length" in type) {
+    const charset = "charset" in type ? type.charset : undefined;
+    return type.length * (binaryNames.has(type.name) ? 1 : (charWidths[charset ?? ""] ?? 4));
+  }
+  // A LONGTEXT holds as many bytes as a LONGBLOB.
+  return blobBytes[type.name] ?? textBytes[type.name] ?? blobBytes["longblob"]!;
+};
+
+/** A text keeps the bytes of its charset; BINARY pads a shorter value with zero bytes. */
+const toBinary = (from: DataType, to: DataType, value: Expression): Predicates => {
+  const limit = byteLimit(to);
+  const length = call("LENGTH", value);
+  return {
+    ...(byteLimit(from) > limit ? { convertible: binary(length, "<=", literal(`${limit}`)) } : {}),
+    ...(to.name === "binary" ? { kept: binary(length, "=", literal(`${limit}`)) } : {}),
+  };
+};
+
+/** Bytes read as latin1, every one a character; trailing spaces that do not fit are cut. */
+const binaryToText = (from: DataType, to: DataType, value: Expression): Predicates => {
+  const most = byteLimit(from);
+  const bytes = textBytes[to.name];
+  return textConversion(
+    {
+      ...("length" in to && most > to.length ? { characters: to.length } : {}),
+      ...(bytes !== undefined && most > bytes ? { bytes } : {}),
+      spaces: to.name === "char" ? "stripped" : "cut",
+    },
+    from,
+    to,
+    value,
+  );
+};
+
+/** A text is read as a document; a document is written as the text CAST writes. */
+const jsonConversion = (from: DataType, to: DataType, value: Expression): Predicates => {
+  if (to.name === "json") {
+    return {
+      convertible: call("JSON_VALID", value),
+      kept: binary(exactText(cast(value, { name: "json" })), "=", exactText(value)),
+    };
+  }
+  const bytes = textBytes[to.name];
+  const charset = "charset" in to ? to.charset : undefined;
+  return textConversion(
+    {
+      ...("length" in to ? { characters: to.length } : {}),
+      ...(bytes === undefined ? {} : { bytes }),
+      ...(charset !== undefined && Object.hasOwn(unrepresentable, charset)
+        ? { repertoire: charset }
+        : {}),
+    },
+    from,
+    to,
+    cast(value, { name: "char" }),
+  );
 };
 
 // ---------------------------------------------------------------------------
 // Conversions.
+
+/** What a conversion reads besides its values, or `undefined`. */
+const sessionReads = (from: DataType, to: DataType): string | undefined => {
+  const zoned = from.name !== to.name && (from.name === "timestamp" || to.name === "timestamp");
+  const dated = from.name === "time" && ["date", "datetime", "timestamp"].includes(to.name);
+  const reads = [
+    ...(zoned ? ["the session time_zone"] : []),
+    ...(dated ? ["the current date"] : []),
+  ];
+  return reads.length ? reads.join(" and ") : undefined;
+};
+
+type Family = "binary" | "json" | "member" | "number" | "temporal" | "text" | "year";
+
+const familyOf = (type: DataType): Family => {
+  if (numberOf(type)) {
+    return "number";
+  }
+  if (isMemberType(type)) {
+    return "member";
+  }
+  if (textTypes.has(type.name)) {
+    return "text";
+  }
+  if (temporalNames.has(type.name)) {
+    return "temporal";
+  }
+  return type.name === "json" || type.name === "year" ? type.name : "binary";
+};
+
+/** Why no predicate tells how MySQL converts the pair, or `undefined`. */
+const pairRefusal = (from: DataType, to: DataType): string | undefined => {
+  const source = familyOf(from);
+  const target = familyOf(to);
+  const either = (family: Family) => source === family || target === family;
+  const only = (...families: readonly Family[]) =>
+    families.includes(source) && families.includes(target);
+  const members = [from, to].find(isMemberType);
+  if (members && either("number")) {
+    const through = members.name === "enum" ? "index of an ENUM" : "bitmask of a SET";
+    return `MySQL converts through the ${through} label, not its text`;
+  }
+  if (members && !only("member", "text")) {
+    return "only a text converts to and from the labels of an ENUM or SET";
+  }
+  if (either("json") && !only("json", "text")) {
+    return "only a text converts to and from JSON";
+  }
+  if (either("binary") && !only("binary", "text")) {
+    return "only a text or a binary type converts to and from a binary type";
+  }
+  if (either("temporal") && (either("number") || either("year"))) {
+    return "MySQL reads one through the digits of the other, not as the same value";
+  }
+  const charset = "charset" in to ? to.charset : undefined;
+  if (source === "binary" && target === "text" && charset !== "latin1") {
+    const named = charset ?? "an undeclared charset";
+    return `no predicate reliably tells whether bytes are valid in ${named}; only latin1 holds every byte`;
+  }
+  // Labels between ENUM and SET types are compared, not converted between charsets.
+  return target !== "member" && source !== "binary" && unknownCharset(from, to)
+    ? `the characters of charset ${charset} are not known`
+    : undefined;
+};
+
+/** The predicates of a pair that neither reads the session nor is refused. */
+const predicatesOf = (from: DataType, to: DataType, value: Expression): Predicates => {
+  const source = familyOf(from);
+  const target = familyOf(to);
+  if (source === "binary" || target === "binary") {
+    return target === "binary" ? toBinary(from, to, value) : binaryToText(from, to, value);
+  }
+  if (source === "json" || target === "json") {
+    return jsonConversion(from, to, value);
+  }
+  if (source === "member" || target === "member") {
+    return lossless(from, to) ? {} : memberConversion(from, to, value);
+  }
+  if (source === "temporal" && target === "temporal") {
+    return temporalConversion(from, to, value);
+  }
+  if (source === "text" && target === "text") {
+    // The pair refusals leave the charsets whose characters are known.
+    return textConversion(textChecks(from, to) as TextChecks, from, to, value);
+  }
+  const number = source === "year" ? yearNumbers : numberOf(from);
+  if (target === "text") {
+    const { characters, rounds } = writtenTextChecks(from, to)!;
+    const asText = cast(value, { name: "char" });
+    return {
+      ...(characters === undefined
+        ? {}
+        : { convertible: binary(call("CHAR_LENGTH", asText), "<=", literal(`${characters}`)) }),
+      ...(rounds
+        ? { kept: binary(cast(asText, { name: number!.kind as "double" | "float" }), "=", value) }
+        : {}),
+    };
+  }
+  const found = numberOf(to);
+  if (source === "text") {
+    return found
+      ? { convertible: convertibleText(from, found, value), kept: keptText(found, value) }
+      : spelledConversion(to, value);
+  }
+  if (target === "year") {
+    return yearConversion(number!, value);
+  }
+  const convertible = convertibleNumber(number!, found!, value);
+  const kept = keptNumber(number!, found!, value);
+  return { ...(convertible ? { convertible } : {}), ...(kept ? { kept } : {}) };
+};
 
 const generation = (column: DatabaseColumn) =>
   column.constraints.find((item) => item.kind === "Generated");
@@ -676,7 +995,7 @@ const generation = (column: DatabaseColumn) =>
 /**
  * How MySQL converts the stored values when a column takes the type of `after`: `undefined` when
  * nothing converts (an equal type, or a generated destination, which the server recomputes), and
- * `"unsupported"` for a pair without predicates.
+ * `"unsupported"` for a pair that the dialect refuses on every column.
  */
 export const typeConversion = ({
   after,
@@ -694,38 +1013,13 @@ export const typeConversion = ({
   if (sameType(from, to)) {
     return { classification: "lossless" };
   }
-  const source = numberOf(from);
-  const target = numberOf(to);
-  const checks = textChecks(from, to);
-  const written = numberTextChecks(from, to);
-  const value: Expression = { _tag: "ColumnReference", column: before.column.name };
-  let convertible: Expression | undefined;
-  let kept: Expression | undefined;
-  if (source && target) {
-    convertible = convertibleNumber(source, target, value);
-    kept = keptNumber(source, target, value);
-  } else if (target && textTypes.has(from.name)) {
-    convertible = convertibleText(from, target, value);
-    kept = keptText(target, value);
-  } else if (source && written) {
-    const asText = cast(value, { name: "char" });
-    if (written.characters !== undefined) {
-      convertible = binary(call("CHAR_LENGTH", asText), "<=", literal(`${written.characters}`));
-    }
-    if (written.rounds) {
-      kept = binary(cast(asText, { name: source.kind as "double" | "float" }), "=", value);
-    }
-  } else if (typeof checks === "object") {
-    ({ convertible, kept } = textConversion(checks, from, to, value));
-  } else if ((isMemberType(from) || isMemberType(to)) && !lossless(from, to)) {
-    const found = memberConversion(from, to, value);
-    if (found === "unsupported") {
-      return found;
-    }
-    ({ convertible, kept } = found);
-  } else {
-    return lossless(from, to) ? { classification: "lossless" } : "unsupported";
+  if (sessionReads(from, to) !== undefined || pairRefusal(from, to) !== undefined) {
+    return "unsupported";
   }
+  const { convertible, kept } = predicatesOf(from, to, {
+    _tag: "ColumnReference",
+    column: before.column.name,
+  });
   return {
     classification: kept
       ? convertible
@@ -747,11 +1041,6 @@ export const guardPredicates = (
   ...(convertible && answered.failure ? [convertible] : []),
   ...(kept && answered.loss ? [boolean(convertible ? when(convertible, kept) : kept)] : []),
 ];
-
-/** Whether the conversion depends on the session `time_zone` or on the current date. */
-const readsSession = (from: DataType, to: DataType): boolean =>
-  (from.name !== to.name && (from.name === "timestamp" || to.name === "timestamp")) ||
-  (from.name === "time" && (to.name === "date" || to.name === "datetime"));
 
 const refusingActions: Readonly<Record<string, readonly string[]>> = {
   onDelete: ["SET NULL", "SET DEFAULT"],
@@ -794,16 +1083,13 @@ export const typeChangeRefusal = (change: TypeChange): string | undefined => {
   const from = typeOf(change.before.column);
   const to = typeOf(change.after.column);
   const pair = `changing ${typeLabel(from)} to ${typeLabel(to)}`;
-  if (readsSession(from, to)) {
-    return `${pair} is not supported, because the result depends on the session time_zone or the current date; ${addColumn}, converting with CONVERT_TZ`;
-  }
-  const members = [from, to].find(isMemberType);
-  if (members && (numberOf(from) || numberOf(to))) {
-    const through = members.name === "enum" ? "index of an ENUM" : "bitmask of a SET";
-    return `${pair} is not supported, because MySQL converts through the ${through} label, not its text; ${addColumn}`;
-  }
   if (conversion === "unsupported") {
-    return `${pair} is not supported yet; ${addColumn}`;
+    const reads = sessionReads(from, to);
+    if (reads === undefined) {
+      return `${pair} is not supported, because ${pairRefusal(from, to)}; ${addColumn}`;
+    }
+    const zone = reads.includes("time_zone") ? ", converting with CONVERT_TZ" : "";
+    return `${pair} is not supported, because the result reads ${reads}; ${addColumn}${zone}`;
   }
   if (conversion.classification === "lossless") {
     return undefined;
@@ -827,8 +1113,8 @@ export const fallbackExpression = (
     return { _tag: "NullLiteral" };
   }
   const target = numberOf(to);
-  if (target && textTypes.has(from.name)) {
-    return text(numberText(target, Number(value)));
+  if (textTypes.has(from.name) && (target || to.name === "year")) {
+    return text(target ? numberText(target, Number(value)) : yearText(Number(value)));
   }
   return typeof value === "boolean"
     ? { _tag: "BooleanLiteral", value }
@@ -836,6 +1122,72 @@ export const fallbackExpression = (
       ? text(value)
       : literal(String(value));
 };
+
+/** The text that a text column holds for a year: `'0'` would be read as 2000. */
+const yearText = (value: number): string => (value === 0 ? "0000" : String(value));
+
+/** Whether `value` is how MySQL writes a value of a date, time or year type. */
+const isTemporalText = (type: DataType, value: string): boolean => {
+  const fraction = fspOf(type) === 0 ? "" : `[.][0-9]{${fspOf(type)}}`;
+  const date = "[0-9]{4}-[0-9]{2}-[0-9]{2}";
+  const patterns: Readonly<Record<string, string>> = {
+    date,
+    datetime: `${date} [0-9]{2}:[0-9]{2}:[0-9]{2}${fraction}`,
+    time: `(?!-00:00:00(?:[.]0+)?$)-?(?:[0-9]{2}|[1-8][0-9]{2}):[0-9]{2}:[0-9]{2}${fraction}`,
+    year: "0000|19(?:0[1-9]|[1-9][0-9])|20[0-9]{2}|21(?:[0-4][0-9]|5[0-5])",
+  };
+  const pattern = patterns[type.name === "timestamp" ? "datetime" : type.name]!;
+  return new RegExp(`^(?:${pattern})$`).test(value);
+};
+
+/**
+ * A JSON document as MySQL writes it: object keys ordered by their length in bytes, then by their
+ * bytes. `undefined` for a value whose spelling is not proven: a number that JavaScript does not
+ * write as MySQL does, a rarely escaped control character or more than 100 levels.
+ */
+const jsonText = (node: unknown, depth: number): string | undefined => {
+  if (node === null || typeof node === "boolean") {
+    return String(node);
+  }
+  if (typeof node === "number") {
+    const proven = Number.isSafeInteger(node)
+      ? !Object.is(node, -0)
+      : Number.isFinite(node) && !Number.isInteger(node) && !String(node).includes("e");
+    return proven ? String(node) : undefined;
+  }
+  if (typeof node === "string") {
+    const rare = [...node].some((item) => item < " " && !"\b\t\n\f\r".includes(item));
+    return rare ? undefined : JSON.stringify(node);
+  }
+  if (depth >= 100) {
+    return undefined;
+  }
+  const bytes = (key: string) => Buffer.from(key);
+  const items = Array.isArray(node)
+    ? node.map((item) => jsonText(item, depth + 1))
+    : Object.entries(node as object)
+        .toSorted(
+          ([left], [right]) =>
+            bytes(left).length - bytes(right).length || Buffer.compare(bytes(left), bytes(right)),
+        )
+        .map(([key, item]) => {
+          const written = jsonText(item, depth + 1);
+          return written === undefined ? undefined : `${JSON.stringify(key)}: ${written}`;
+        });
+  if (items.includes(undefined)) {
+    return undefined;
+  }
+  return Array.isArray(node) ? `[${items.join(", ")}]` : `{${items.join(", ")}}`;
+};
+
+const isJsonText = (value: string): boolean =>
+  Result.getOrElse(
+    Result.map(
+      Result.try(() => JSON.parse(value) as unknown),
+      (parsed) => jsonText(parsed, 0) === value,
+    ),
+    () => false,
+  );
 
 /** `BETWEEN` and `IN` written as the comparisons they mean, which core evaluates. */
 const comparisons = (expression: Expression): Expression => {
@@ -903,6 +1255,11 @@ const storedUnchanged = (
   type: DataType,
   value: number | boolean | string,
 ): ValueDomain | undefined => {
+  if (type.name === "json") {
+    return typeof value === "string" && isJsonText(value)
+      ? { null: "never", values: [domainOfType(type)!] }
+      : undefined;
+  }
   const constant: Constant =
     typeof value === "string"
       ? { kind: "string", text: value }
@@ -931,16 +1288,25 @@ const writableInSource = (
 ): boolean => {
   const source = numberOf(from);
   const target = numberOf(to);
-  const string = (type: DataType) => textTypes.has(type.name) || isMemberType(type);
-  if (target && textTypes.has(from.name)) {
-    const written = fallbackText(target, Number(value));
+  if (textTypes.has(from.name) && (target || to.name === "year")) {
+    const written = target ? fallbackText(target, Number(value)) : yearText(Number(value));
     return written !== undefined && storedUnchanged(from, written) !== undefined;
   }
-  if (source && string(to)) {
-    return isNumberText(source, value as string);
+  if (textTypes.has(to.name) || isMemberType(to)) {
+    if (source) {
+      return isNumberText(source, value as string);
+    }
+    if (
+      (from.name === "year" || temporalNames.has(from.name)) &&
+      !isTemporalText(from, value as string)
+    ) {
+      return false;
+    }
   }
+  // Only the bytes of ASCII are those of the literal, whatever the charset of the text column.
+  const bytes = binaryNames.has(from.name) !== binaryNames.has(to.name);
   return (
-    (string(to) ? string(from) : source !== undefined) &&
+    !(bytes && new TextEncoder().encode(value as string).length !== (value as string).length) &&
     storedUnchanged(from, value) !== undefined &&
     // A decimal or floating value of 2^63 or more does not convert to an integer unchanged.
     !(source && source.kind !== "integer" && target?.kind === "integer" && Number(value) >= 2 ** 63)
@@ -968,10 +1334,10 @@ const validateFallback = (
       return "A null fallback requires a nullable column before and after the change.";
     }
   } else {
-    const textual = textTypes.has(to.name) || isMemberType(to);
-    const form = textual ? "string" : to.name === "boolean" ? "boolean" : "number";
+    const numeric = numberOf(to) !== undefined || to.name === "year";
+    const form = to.name === "boolean" ? "boolean" : numeric ? "number" : "string";
     const fits =
-      (numberOf(to) !== undefined || textual) && typeof value === form
+      typeof value === form && (!temporalNames.has(to.name) || isTemporalText(to, value as string))
         ? storedUnchanged(to, value as number | boolean | string)
         : undefined;
     if (fits === undefined) {

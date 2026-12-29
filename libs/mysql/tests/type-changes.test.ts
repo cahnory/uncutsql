@@ -9,8 +9,10 @@ import { document } from "@uncutsql/codec";
 import { checkDataFlows, classifyFlows } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationDecision, TypeChange } from "@uncutsql/core";
 
+import { typeNames } from "../src/codecs/type-name.ts";
+import type { TypeNameKey } from "../src/codecs/type-name.ts";
 import { dialect, grammar, lowerMigration, MigrationPlanError, schema } from "../src/index.ts";
-import { typeChange } from "../src/migration/type-change.ts";
+import { typeChange, typeChangeRefusal, typeConversion } from "../src/migration/type-change.ts";
 import { trivia } from "../src/tokens.ts";
 import {
   answeredDecisions,
@@ -112,6 +114,36 @@ test("mysql: the classification of type changes", () => {
     ["ENUM('1')", "INT", undefined],
     ["SET('1')", "BIGINT", undefined],
     ["ENUM('a')", "VARBINARY(9)", undefined],
+    ["DATE", "DATETIME(6)", "lossless"],
+    ["DATE", "TIME", "may_lose"],
+    ["DATETIME", "DATE", "may_lose"],
+    ["DATETIME(6)", "DATE", "both"],
+    ["DATETIME(6)", "DATETIME(3)", "both"],
+    ["DATETIME", "TIME", "may_lose"],
+    ["TIME", "TIME(3)", "lossless"],
+    ["TIME(3)", "TIME", "may_lose"],
+    ["TIMESTAMP", "TIMESTAMP(6)", "lossless"],
+    ["TIMESTAMP(6)", "TIMESTAMP", "may_lose"],
+    ["DATE", "VARCHAR(10)", "lossless"],
+    ["TIME", "CHAR(9)", "may_fail"],
+    ["VARCHAR(30)", "DATE", "both"],
+    ["YEAR", "SMALLINT", "lossless"],
+    ["YEAR", "TINYINT", "may_fail"],
+    ["TINYINT", "YEAR", "both"],
+    ["VARCHAR(4)", "YEAR", "both"],
+    ["BINARY(3)", "BINARY(5)", "may_lose"],
+    ["BINARY(5)", "BINARY(3)", "both"],
+    ["BINARY(3)", "VARBINARY(3)", "lossless"],
+    ["BLOB", "LONGBLOB", "lossless"],
+    ["LONGTEXT", "LONGBLOB", "lossless"],
+    ["VARCHAR(9)", "VARBINARY(9)", "may_fail"],
+    ["VARBINARY(9)", "VARCHAR(9) CHARACTER SET latin1", "lossless"],
+    ["VARBINARY(9)", "CHAR(9) CHARACTER SET latin1", "may_lose"],
+    ["VARBINARY(9)", "VARCHAR(9)", undefined],
+    ["TEXT", "JSON", "both"],
+    ["JSON", "LONGTEXT", "lossless"],
+    ["JSON", "TEXT", "may_fail"],
+    ["JSON", "INT", undefined],
     ["VARCHAR(9)", "INT", "both"],
     ["LONGTEXT", "BOOLEAN", "both"],
     ["TEXT", "DOUBLE", "both"],
@@ -127,6 +159,8 @@ test("mysql: the classification of type changes", () => {
     ["DOUBLE", "TEXT", "may_lose"],
     // Refused: no predicates, or a conversion that reads the session.
     ["INT", "VARBINARY(20)", undefined],
+    ["TIME", "TIMESTAMP", undefined],
+    ["DATE", "INT", undefined],
     ["TIMESTAMP", "DATETIME", undefined],
     ["DATETIME", "TIMESTAMP", undefined],
     ["TIME", "DATETIME", undefined],
@@ -134,6 +168,73 @@ test("mysql: the classification of type changes", () => {
     ["INT", "BIGINT GENERATED ALWAYS AS (1) STORED", undefined],
   ] as const) {
     assert.equal(classify(from, to), expected, `${from} → ${to}`);
+  }
+});
+
+/** A column type of each modelled name, two where its parameters change values. */
+const modelledTypes: Readonly<Record<TypeNameKey, readonly string[]>> = {
+  bigint: ["BIGINT"],
+  binary: ["BINARY(3)", "BINARY(9)"],
+  blob: ["BLOB"],
+  boolean: ["BOOLEAN"],
+  char: ["CHAR(3)", "CHAR(9)"],
+  date: ["DATE"],
+  datetime: ["DATETIME", "DATETIME(6)"],
+  decimal: ["DECIMAL(5, 2)", "DECIMAL(20, 0)"],
+  double: ["DOUBLE"],
+  enum: ["ENUM('a', 'b')", "ENUM('a')"],
+  float: ["FLOAT"],
+  int: ["INT", "INT UNSIGNED"],
+  json: ["JSON"],
+  longblob: ["LONGBLOB"],
+  longtext: ["LONGTEXT"],
+  mediumblob: ["MEDIUMBLOB"],
+  mediumint: ["MEDIUMINT"],
+  mediumtext: ["MEDIUMTEXT"],
+  set: ["SET('a', 'b')", "SET('a')"],
+  smallint: ["SMALLINT"],
+  text: ["TEXT", "TEXT CHARACTER SET latin1"],
+  time: ["TIME", "TIME(6)"],
+  timestamp: ["TIMESTAMP", "TIMESTAMP(6)"],
+  tinyblob: ["TINYBLOB"],
+  tinyint: ["TINYINT"],
+  tinytext: ["TINYTEXT"],
+  varbinary: ["VARBINARY(9)"],
+  varchar: ["VARCHAR(9)", "VARCHAR(300)"],
+  year: ["YEAR"],
+};
+
+test("mysql: every ordered pair of types is lossless, classified or refused with a reason", () => {
+  assert.deepEqual(Object.keys(modelledTypes).toSorted(), [...typeNames].toSorted());
+  const types = Object.values(modelledTypes).flat();
+  const columns = new Map(
+    types.map((type) => [
+      type,
+      changeOf(modelOf(`CREATE TABLE t (c ${type})`), modelOf(`CREATE TABLE t (c ${type})`)).after,
+    ]),
+  );
+  for (const from of types) {
+    for (const to of types) {
+      const change: TypeChange = { after: columns.get(to)!, before: columns.get(from)! };
+      const label = `${from} → ${to}`;
+      const conversion = typeConversion(change);
+      const refusal = typeChangeRefusal(change);
+      const classification = typeChange.classify(change);
+      // Only equal types convert nothing: BOOLEAN is TINYINT.
+      if (conversion === undefined) {
+        assert.equal(from, to, label);
+        assert.equal(refusal ?? classification, undefined, label);
+        continue;
+      }
+      assert.equal((refusal === undefined) !== (classification === undefined), true, label);
+      if (refusal !== undefined) {
+        assert.match(refusal, /is not supported, because (?!undefined)\S.*; add a column/, label);
+      } else {
+        assert.ok(typeof conversion === "object", label);
+        const predicates = [conversion.convertible, conversion.kept].filter(Boolean).length;
+        assert.equal(predicates === 0, classification === "lossless", label);
+      }
+    }
   }
 });
 
@@ -284,12 +385,20 @@ test("mysql: refused changes name the restriction and the remedy", () => {
       refusals.join("\n"),
     );
   }
-  assert.deepEqual(refusalsOf("CREATE TABLE t (a TIMESTAMP NULL)", "CREATE TABLE t (a DATETIME)"), [
-    `UnsupportedTypeChange: Column a of t: changing TIMESTAMP to DATETIME is not supported, because the result depends on the session time_zone or the current date; ${remedy}, converting with CONVERT_TZ`,
-  ]);
-  assert.deepEqual(refusalsOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a VARBINARY(20))"), [
-    `UnsupportedTypeChange: Column a of t: changing INT to VARBINARY(20) is not supported yet; ${remedy}`,
-  ]);
+  for (const [from, to, because, converting] of [
+    [
+      "TIMESTAMP NULL",
+      "DATETIME",
+      "the result reads the session time_zone",
+      ", converting with CONVERT_TZ",
+    ],
+    ["TIME", "DATE", "the result reads the current date", ""],
+    ["INT", "VARBINARY(20)", "only a text or a binary type converts to and from a binary type", ""],
+  ] as const) {
+    assert.deepEqual(refusalsOf(`CREATE TABLE t (a ${from})`, `CREATE TABLE t (a ${to})`), [
+      `UnsupportedTypeChange: Column a of t: changing ${from.replace(" NULL", "")} to ${to} is not supported, because ${because}; ${remedy}${converting}`,
+    ]);
+  }
   assert.match(
     refusalsOf("CREATE TABLE t (a BIGINT)", "CREATE TABLE t (a INT)")[0]!,
     /^UnresolvedTypeChange: Column a of t: cannot change BIGINT to INT without a type-change decision/,
@@ -343,6 +452,48 @@ test("mysql: a fallback fits when the source can hold it and converts to it exac
     ["DOUBLE", "VARCHAR(30)", "-0.000012345"],
   ] as const) {
     assert.equal(reasonOf(from, to, value), undefined, `${from} → ${to}: ${value}`);
+  }
+});
+
+test("mysql: fallbacks of dates, times, years, binary types and JSON", () => {
+  for (const [from, to, value] of [
+    ["DATETIME(6)", "DATE", "2020-01-02"],
+    ["DATETIME(6)", "DATETIME(1)", "2020-01-02 00:00:00.5"],
+    ["VARCHAR(40)", "DATE", "2020-01-02"],
+    ["VARCHAR(40)", "TIME(3)", "-100:00:00.500"],
+    ["VARCHAR(40)", "YEAR", 0],
+    ["INT", "YEAR", 1999],
+    ["DATE", "VARCHAR(10) CHARACTER SET latin1", "2020-01-02"],
+    ["YEAR", "TINYINT", 0],
+    ["VARBINARY(9)", "VARBINARY(2)", "ab"],
+    ["BLOB", "BINARY(2)", "ab"],
+    ["VARCHAR(9)", "VARBINARY(2)", "ab"],
+    ["VARBINARY(9)", "VARCHAR(2) CHARACTER SET latin1", "ab"],
+    ["VARCHAR(40)", "JSON", '{"b": 1, "aa": [1.5, "é", null]}'],
+    ["JSON", "VARCHAR(5)", '"ab"'],
+  ] as const) {
+    assert.equal(reasonOf(from, to, value), undefined, `${from} → ${to}: ${value}`);
+  }
+  const target = /does not fit the target type/;
+  const source = /not a value of the source type .*accept_failure/;
+  for (const [from, to, value, reason] of [
+    ["VARCHAR(40)", "DATE", "2020-1-2", target],
+    ["VARCHAR(40)", "DATE", "2019-02-29", target],
+    ["VARCHAR(40)", "DATETIME", "2020-01-02", target],
+    ["VARCHAR(40)", "TIME", "-00:00:00", target],
+    ["VARCHAR(40)", "YEAR", "2020", target],
+    ["INT", "YEAR", 5, target],
+    ["TINYINT", "YEAR", 1999, source],
+    ["VARBINARY(9)", "BINARY(2)", "a", target],
+    ["BINARY(9)", "BINARY(2)", "ab", source],
+    ["VARCHAR(9)", "VARBINARY(2)", "é", source],
+    ["VARCHAR(40)", "JSON", '{"aa":2}', target],
+    ["VARCHAR(40)", "JSON", '{"aa": 2, "b": 1}', target],
+    ["VARCHAR(40)", "JSON", "1.0", target],
+    ["VARCHAR(40)", "JSON", "{", target],
+    ["JSON", "VARCHAR(5)", "a", source],
+  ] as const) {
+    assert.match(reasonOf(from, to, value) ?? "", reason, `${from} → ${to}: ${value}`);
   }
 });
 

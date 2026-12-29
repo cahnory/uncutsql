@@ -1199,6 +1199,634 @@ const registerNumberTextProbes = (
   });
 };
 
+// ---------------------------------------------------------------------------
+// Dates, times, years, binary types and JSON.
+
+const quotedValues = (...values: readonly string[]) => [...values.map(quote), "NULL"];
+
+const dates = quotedValues("0001-01-01", "1000-01-01", "2020-01-01", "2020-02-29", "9999-12-31");
+const times = quotedValues(
+  "00:00:00",
+  "12:34:56",
+  "12:34:56.4",
+  "12:34:56.5",
+  "12:34:56.0005",
+  "23:59:59.999999",
+  "-00:00:00.5",
+  "-12:00:00",
+  "100:00:00",
+  "838:59:59",
+  "-838:59:59",
+);
+const datetimes = quotedValues(
+  "1000-01-01 00:00:00",
+  "2020-01-01 00:00:00",
+  "2020-01-01 12:34:56.5",
+  "2020-01-01 12:34:56.0005",
+  "2020-12-31 23:59:59.4999",
+  "2020-12-31 23:59:59.999999",
+  "9999-12-31 00:00:00",
+  "9999-12-31 23:59:59.4",
+  "9999-12-31 23:59:59.499999",
+  "9999-12-31 23:59:59.5",
+  "9999-12-31 23:59:59.9995",
+  "9999-12-31 23:59:59.999999",
+);
+const timestamps = quotedValues(
+  "1971-01-01 00:00:00",
+  "2020-01-01 12:34:56.5",
+  "2020-12-31 23:59:59.999999",
+  "2037-12-31 23:59:59.0005",
+);
+const years = ["0", "1901", "2020", "2155", "NULL"];
+
+const temporalPairs: readonly (readonly [string, string, readonly string[]])[] = [
+  ["DATE", "DATETIME", dates],
+  ["DATE", "DATETIME(6)", dates],
+  ["DATE", "TIME", dates],
+  ["TIME", "TIME(3)", times],
+  ["TIME(6)", "TIME", times],
+  ["TIME(6)", "TIME(3)", times],
+  ["DATETIME", "DATE", datetimes],
+  ["DATETIME(6)", "DATE", datetimes],
+  ["DATETIME", "DATETIME(6)", datetimes],
+  ["DATETIME(6)", "DATETIME", datetimes],
+  ["DATETIME(6)", "DATETIME(3)", datetimes],
+  ["DATETIME", "TIME", datetimes],
+  ["DATETIME(6)", "TIME", datetimes],
+  ["DATETIME(6)", "TIME(6)", datetimes],
+  ["TIMESTAMP NULL", "TIMESTAMP(6) NULL", timestamps],
+  ["TIMESTAMP(6) NULL", "TIMESTAMP NULL", timestamps],
+  ["TIMESTAMP(6) NULL", "TIMESTAMP(3) NULL", timestamps],
+];
+
+const writtenTargets = [
+  "CHAR(4)",
+  "CHAR(10)",
+  "VARCHAR(8)",
+  "VARCHAR(9)",
+  "VARCHAR(19)",
+  "VARCHAR(30) CHARACTER SET latin1",
+  "TINYTEXT",
+  "LONGTEXT",
+];
+
+const writtenSources: readonly (readonly [string, readonly string[]])[] = [
+  ["DATE", dates],
+  ["TIME", times],
+  ["TIME(6)", times],
+  ["DATETIME", datetimes],
+  ["DATETIME(3)", datetimes],
+  ["YEAR", years],
+];
+
+const yearSources: readonly (readonly [string, readonly string[]])[] = [
+  ...["BOOLEAN", "TINYINT", "TINYINT UNSIGNED", "SMALLINT", "INT", "BIGINT UNSIGNED"].map(
+    (type) =>
+      [
+        type,
+        [
+          "-1",
+          "0",
+          "1",
+          "69",
+          "70",
+          "99",
+          "100",
+          "127",
+          "255",
+          "1900",
+          "1901",
+          "2155",
+          "2156",
+          "NULL",
+        ],
+      ] as const,
+  ),
+  ...["DECIMAL(10, 1)", "DECIMAL(3, 3)"].map(
+    (type) =>
+      [
+        type,
+        [
+          "-0.5",
+          "-0.4",
+          "0",
+          "0.4",
+          "0.5",
+          "0.999",
+          "1.5",
+          "99.4",
+          "99.5",
+          "1900.4",
+          "1900.5",
+          "1901",
+          "1901.5",
+          "2020",
+          "2155.4",
+          "2155.5",
+          "NULL",
+        ],
+      ] as const,
+  ),
+  ...floats.map(
+    (type) =>
+      [
+        type,
+        [
+          "-0.5e0",
+          "-0.6e0",
+          "0e0",
+          "-0e0",
+          "0.5e0",
+          "1.5e0",
+          "99.4e0",
+          "99.5e0",
+          "1900.5e0",
+          "1900.6e0",
+          "1901e0",
+          "1901.5e0",
+          "2155.4e0",
+          "2155.5e0",
+          "NULL",
+        ],
+      ] as const,
+  ),
+];
+
+const yearTargets = ["BOOLEAN", "TINYINT", "SMALLINT", "DECIMAL(3, 0)", "DECIMAL(5, 2)", "FLOAT"];
+
+/** Spellings tried for each date, time and year target. */
+const temporalTexts = [
+  "",
+  "a",
+  "0000-00-00",
+  "0000-01-01",
+  "0001-01-01",
+  "1000-01-01",
+  "2020-01-02",
+  "2020-1-2",
+  "2020-01-02 ",
+  " 2020-01-02",
+  "2020-01-02\n",
+  "2020/01/02",
+  "20200102",
+  "2020-13-01",
+  "2020-04-31",
+  "2019-02-29",
+  "1900-02-29",
+  "2000-02-29",
+  "2024-02-29",
+  "9999-12-31",
+  "2020-01-02 03:04:05",
+  "2020-01-02T03:04:05",
+  "2020-1-2 3:4:5",
+  "2020-01-02 24:00:00",
+  "2020-01-02 03:04",
+  "2020-01-02 03:04:05.5",
+  "2020-01-02 03:04:05.000",
+  "2020-01-02 03:04:05.123456",
+  "2020-01-02 03:04:05.1234567",
+  "2020-12-31 23:59:59.999999",
+  "9999-12-31 23:59:59.4",
+  "9999-12-31 23:59:59.5",
+  "9999-12-31 23:59:59.999999",
+  "00:00:00",
+  "-00:00:00",
+  "03:04:05",
+  "3:4:5",
+  "-03:04:05",
+  "03:04:05.5",
+  "03:04:05.500000",
+  " 03:04:05 ",
+  "  2020-01-02 03:04:05  ",
+  "838:59:59",
+  "-838:59:59",
+  "838:59:59.0",
+  "838:59:59.5",
+  "839:00:00",
+  "100:00:00",
+  "03:60:00",
+  "1 03:04:05",
+  "030405",
+  "0",
+  "00",
+  "5",
+  "05",
+  "70",
+  "000",
+  "1900",
+  "1901",
+  "2020",
+  "2155",
+  "2156",
+  "02020",
+  "2020.0",
+  " 2020",
+];
+
+/** A date followed by a time of day. */
+const timed = temporalTexts.filter((value) => /^ *\d{4}-\d+-\d+[ T]\d/.test(value));
+const clocks = ["03:04:05", "3:4:5", "03:04:05.5", "030405", " 03:04:05 "];
+const loose = ["0000-01-01", "2020-01-02\n", "2020/01/02", "20200102"];
+
+/** Spellings the server converts that the guards count as failing (DEVELOPMENT.md). */
+const failingSpellings: Readonly<Record<string, readonly string[]>> = {
+  DATE: [...loose, ...clocks, ...timed],
+  DATETIME: [...loose, ...clocks, "2020-01-02 03:04", "2020-01-02 03:04:05.1234567"],
+  TIME: [
+    ...timed,
+    "",
+    "-00:00:00",
+    "1 03:04:05",
+    "030405",
+    "0",
+    "00",
+    "5",
+    "05",
+    "70",
+    "000",
+    "1900",
+    "1901",
+    "2020",
+    "2155",
+    "2156",
+    "02020",
+    "2020.0",
+    " 2020",
+  ],
+  YEAR: ["000", "02020", "2020.0", " 2020"],
+};
+
+const countedAsFailing = (from: string, to: string, value: string): boolean =>
+  // Excess trailing spaces that the server cuts from a BINARY value.
+  (from === "BINARY(3)" && to === "BINARY(1)" && value === "X'612020'") ||
+  (failingSpellings[to.split("(")[0]!]?.some((spelling) => spelledValue(spelling) === value) ??
+    false);
+
+/** A read of `c` that shows every byte of a binary column. */
+const shown = (type: string) => (/BINARY|BLOB/.test(type) ? "SELECT HEX(c) AS v FROM t" : textRead);
+
+/** One pair: converting back tells whether a value is kept. */
+const checkStored = async (
+  client: Connection,
+  from: string,
+  to: string,
+  values: readonly string[],
+  failures: Failure[],
+) => {
+  const conversion = typeConversion({
+    after: { column: columnOf(to) },
+    before: { column: columnOf(from) },
+  });
+  assert.ok(typeof conversion === "object", `${from} → ${to} has no conversion`);
+  const guards = encodedGuards(conversion);
+  for (const value of values) {
+    await client.query("DROP TABLE IF EXISTS t");
+    await client.query(`CREATE TABLE t (c ${from})`);
+    if ((await errnoOf(client, `INSERT INTO t VALUES (${value})`)) !== undefined) {
+      continue;
+    }
+    const source = await valueOf(client, shown(from));
+    const label = `${from} ${value.slice(0, 80)} → ${to}`;
+    const passed = await passing(client, guards, label, failures);
+    const refused = (await errnoOf(client, `ALTER TABLE t MODIFY c ${to}`)) !== undefined;
+    const convertible = !refused && !countedAsFailing(from, to, value);
+    let kept = false;
+    if (!refused) {
+      if (/BINARY|BLOB/.test(from) && !/BINARY|BLOB/.test(to)) {
+        // latin1 text holds the bytes: a CHAR reads without its trailing spaces.
+        kept =
+          (await valueOf(client, "SELECT HEX(c) AS v FROM t")) === source &&
+          (!to.startsWith("CHAR") || !source.endsWith("20"));
+      } else {
+        kept =
+          (await errnoOf(client, `ALTER TABLE t MODIFY c ${from}`)) === undefined &&
+          (await valueOf(client, shown(from))) === source;
+      }
+    }
+    if (!agrees(conversion, { convertible, kept, passed })) {
+      failures.push({ case: label, found: { convertible, kept, passed, refused } });
+    }
+  }
+};
+
+const binaryShapes = [
+  "BINARY(1)",
+  "BINARY(3)",
+  "VARBINARY(1)",
+  "VARBINARY(3)",
+  "VARBINARY(300)",
+  "TINYBLOB",
+  "BLOB",
+  "MEDIUMBLOB",
+  "LONGBLOB",
+];
+
+const binaryValues = [
+  "X''",
+  "X'00'",
+  "X'20'",
+  "X'61'",
+  "X'6100'",
+  "X'6120'",
+  "X'612020'",
+  "X'616263'",
+  "X'61626364'",
+  "X'61202020'",
+  "X'E9'",
+  "X'80818D9FFF'",
+  repeated("a", 255),
+  repeated("a", 256),
+  `CONCAT(${repeated("a", 255)}, ' ')`,
+  repeated("a", 300),
+  repeated("a", 65_535),
+  repeated("a", 65_536),
+  "NULL",
+];
+
+const latinTargets = [
+  "CHAR(1)",
+  "CHAR(3)",
+  "VARCHAR(1)",
+  "VARCHAR(3)",
+  "VARCHAR(300)",
+  "TINYTEXT",
+  "TEXT",
+  "MEDIUMTEXT",
+  "LONGTEXT",
+].map((type) => `${type} CHARACTER SET latin1`);
+
+const binarySourceTexts = [
+  "CHAR(10)",
+  "VARCHAR(10)",
+  "VARCHAR(300) CHARACTER SET latin1",
+  "TINYTEXT",
+  "TEXT",
+  "LONGTEXT",
+];
+
+const documents = [
+  "null",
+  "true",
+  "1",
+  "1.5",
+  "1.50",
+  "1e2",
+  "-0",
+  '"a"',
+  '"é€"',
+  '"a "',
+  "[]",
+  "[1, 2]",
+  "[1,2]",
+  "{}",
+  '{"b": 1, "aa": 2}',
+  '{"aa": 2, "b": 1}',
+  '{"a": 1, "a": 2}',
+  '{"a":1}',
+  " 1",
+  "1 ",
+  "",
+  "a",
+  "{",
+  "1e400",
+  "'a'",
+  "NaN",
+];
+
+const jsonValues = quotedValues(
+  ...documents.filter((document) => !["", "a", "{", "1e400", "'a'", "NaN"].includes(document)),
+  `"${"a".repeat(300)}"`,
+  `"${"é".repeat(200)}"`,
+  '"日本"',
+  '"\\\\n\\\\t"',
+);
+
+const registerValueProbes = (
+  native: (name: string, body: (client: Connection) => Promise<void>) => void,
+): void => {
+  const check = async (
+    client: Connection,
+    pairs: readonly (readonly [string, string, readonly string[]])[],
+  ) => {
+    const failures: Failure[] = [];
+    for (const [from, to, values] of pairs) {
+      if (typeConversion({ after: { column: columnOf(to) }, before: { column: columnOf(from) } })) {
+        await checkStored(client, from, to, values, failures);
+      }
+    }
+    assert.deepEqual(failures.slice(0, 40), [], `${failures.length} mismatches`);
+  };
+
+  native("MYF-07: guard predicates match MODIFY between dates and times", (client) =>
+    check(client, temporalPairs),
+  );
+
+  native("MYF-07: guard predicates match MODIFY from dates, times and years to text", (client) =>
+    check(
+      client,
+      writtenSources.flatMap(([from, values]) =>
+        writtenTargets.map((to) => [from, to, values] as const),
+      ),
+    ),
+  );
+
+  native("MYF-07: guard predicates match MODIFY from text to dates, times and years", (client) =>
+    check(
+      client,
+      ["VARCHAR(40)", "LONGTEXT", "CHAR(40) CHARACTER SET latin1"].flatMap((from) =>
+        ["DATE", "DATETIME", "DATETIME(3)", "DATETIME(6)", "TIME", "TIME(6)", "YEAR"].map(
+          (to) => [from, to, [...temporalTexts.map(spelledValue), "NULL"]] as const,
+        ),
+      ),
+    ),
+  );
+
+  native("MYF-07: guard predicates match MODIFY between YEAR and number types", (client) =>
+    check(client, [
+      ...yearSources.map(([from, values]) => [from, "YEAR", values] as const),
+      ...yearTargets.map((to) => ["YEAR", to, years] as const),
+    ]),
+  );
+
+  native("MYF-07: guard predicates match MODIFY between binary types", (client) =>
+    check(
+      client,
+      binaryShapes.flatMap((from) => binaryShapes.map((to) => [from, to, binaryValues] as const)),
+    ),
+  );
+
+  native("MYF-07: guard predicates match MODIFY from text to binary types", (client) =>
+    check(
+      client,
+      binarySourceTexts.flatMap((from) =>
+        binaryShapes.map(
+          (to) =>
+            [from, to, [...textValues, repeated("a", 65_535), repeated("é", 32_768)]] as const,
+        ),
+      ),
+    ),
+  );
+
+  native("MYF-07: guard predicates match MODIFY from binary types to latin1 text", (client) =>
+    check(
+      client,
+      binaryShapes.flatMap((from) => latinTargets.map((to) => [from, to, binaryValues] as const)),
+    ),
+  );
+
+  native("MYF-07: latin1 holds every byte", async (client) => {
+    const bytes = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+    await client.query("CREATE TABLE t (c VARBINARY(256))");
+    await client.query(`INSERT INTO t VALUES (X'${bytes.join("")}')`);
+    await client.query("ALTER TABLE t MODIFY c VARCHAR(256) CHARACTER SET latin1");
+    await client.query("ALTER TABLE t MODIFY c VARBINARY(256)");
+    assert.equal(await valueOf(client, "SELECT LOWER(HEX(c)) AS v FROM t"), bytes.join(""));
+  });
+
+  native("MYF-07: guard predicates match MODIFY between text and JSON", (client) =>
+    check(client, [
+      ...["VARCHAR(400)", "CHAR(30)", "TEXT", "LONGTEXT CHARACTER SET latin1"].map(
+        (from) => [from, "JSON", [...documents.map(spelledValue), "NULL"]] as const,
+      ),
+      ...[
+        "CHAR(3)",
+        "VARCHAR(5)",
+        "VARCHAR(400)",
+        "VARCHAR(400) CHARACTER SET ascii",
+        "VARCHAR(400) CHARACTER SET latin1",
+        "TINYTEXT",
+        "TINYTEXT CHARACTER SET latin1",
+        "TEXT CHARACTER SET utf8mb3",
+        "LONGTEXT",
+      ].map((to) => ["JSON", to, jsonValues] as const),
+    ]),
+  );
+
+  native("MYF-07: a text nested too deep for JSON fails its guard", async (client) => {
+    await client.query("CREATE TABLE t (c LONGTEXT)");
+    await client.query("INSERT INTO t VALUES (CONCAT(REPEAT('[', 101), REPEAT(']', 101)))");
+    const conversion = typeConversion({
+      after: { column: columnOf("JSON") },
+      before: { column: columnOf("LONGTEXT") },
+    });
+    assert.ok(typeof conversion === "object" && conversion.convertible);
+    const guard = encode("__uncutsql_guard_1", conversion.convertible);
+    assert.equal(await errnoOf(client, `ALTER TABLE t ADD ${guard}`), 3819);
+  });
+
+  native("MYF-07: a zero date fails the MODIFY that would not keep it", async (client) => {
+    const session = await valueOf(client, "SELECT @@SESSION.sql_mode AS v");
+    const zero = async (from: string, to: string, value: string) => {
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(`CREATE TABLE t (c ${from})`);
+      await client.query("SET SESSION sql_mode = ''");
+      await client.query(`INSERT INTO t VALUES (${value})`);
+      await client.query(`SET SESSION sql_mode = '${session}'`);
+      return errnoOf(client, `ALTER TABLE t MODIFY c ${to}`);
+    };
+    for (const value of ["'0000-00-00 00:00:00'", "'2020-00-00 10:00:00'"]) {
+      for (const [from, to] of [
+        ["DATE", "DATETIME"],
+        ["DATETIME(6)", "DATETIME"],
+        ["DATETIME(6)", "DATE"],
+      ] as const) {
+        assert.equal(await zero(from, to, value), 1292, `${from} → ${to}: ${value}`);
+      }
+      // A TIME keeps no date: the loss question covers it.
+      assert.equal(await zero("DATETIME", "TIME", value), undefined);
+      assert.equal(await zero("DATE", "TIME", value), undefined);
+    }
+    assert.equal(await zero("TIMESTAMP(6) NULL", "TIMESTAMP NULL", "'0000-00-00 00:00:00'"), 1292);
+  });
+
+  native("MYF-07: TIMESTAMP conversions read time_zone", async (client) => {
+    for (const [from, to, value] of [
+      ["TIMESTAMP NULL", "DATETIME", "'2020-01-01 12:00:00'"],
+      ["TIMESTAMP NULL", "VARCHAR(30)", "'2020-01-01 12:00:00'"],
+      ["DATETIME", "TIMESTAMP NULL", "'2020-01-01 12:00:00'"],
+      ["VARCHAR(30)", "TIMESTAMP NULL", "'2020-01-01 12:00:00'"],
+    ] as const) {
+      const results: string[] = [];
+      for (const zone of ["+00:00", "+05:00"]) {
+        await client.query("SET time_zone = '+00:00'");
+        await client.query("DROP TABLE IF EXISTS t");
+        await client.query(`CREATE TABLE t (c ${from})`);
+        await client.query(`INSERT INTO t VALUES (${value})`);
+        await client.query(`SET time_zone = '${zone}'`);
+        await client.query(`ALTER TABLE t MODIFY c ${to}`);
+        await client.query("SET time_zone = '+00:00'");
+        results.push(await valueOf(client, textRead));
+      }
+      assert.notEqual(results[0], results[1], `${from} → ${to}`);
+    }
+  });
+
+  native("MYF-07: a TIME takes the current date", async (client) => {
+    for (const to of ["DATE", "DATETIME", "TIMESTAMP NULL"]) {
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query("CREATE TABLE t (c TIME)");
+      await client.query("INSERT INTO t VALUES ('12:00:00')");
+      // A fixed clock shows the date in the result.
+      await client.query("SET timestamp = 981158400");
+      await client.query(`ALTER TABLE t MODIFY c ${to}`);
+      await client.query("SET timestamp = DEFAULT");
+      assert.match(await valueOf(client, textRead), /^2001-02-03/, to);
+    }
+  });
+
+  native("MYF-07: the generated fallbacks of value types are stored", async (client) => {
+    // The first row of each case does not convert.
+    for (const [from, to, literal, rows] of [
+      ["DATETIME(6)", "DATE", "2020-01-02", ["'9999-12-31 23:59:59.9'"]],
+      ["DATETIME(6)", "DATETIME(1)", "2020-01-02 00:00:00.5", ["'9999-12-31 23:59:59.99'"]],
+      ["VARCHAR(40)", "DATE", "2020-01-02", ["'2020-02-30'", "'2021-03-04'"]],
+      ["VARCHAR(40)", "TIME(3)", "-100:00:00.500", ["'x'"]],
+      ["VARCHAR(40)", "YEAR", 0, ["'x'", "'2001'"]],
+      ["INT", "YEAR", 1999, ["100", "2001"]],
+      ["DATE", "VARCHAR(10) CHARACTER SET latin1", "2020-01-02", []],
+      ["DATETIME", "VARCHAR(10)", "2020-01-02 00:00:00", []],
+      ["YEAR", "TINYINT", 0, ["2001", "0"]],
+      ["VARBINARY(9)", "VARBINARY(2)", "ab", ["'abc'", "'x'"]],
+      ["BLOB", "BINARY(2)", "ab", ["'abc'", "'xy'"]],
+      ["VARCHAR(9)", "VARBINARY(2)", "ab", ["'abc'", "'x'"]],
+      ["VARBINARY(9)", "VARCHAR(2) CHARACTER SET latin1", "ab", ["'abc'", "'x'"]],
+      ["VARCHAR(40)", "JSON", '{"b": 1, "aa": [1.5, "é"]}', ["'{'", "'[1]'"]],
+      ["JSON", "VARCHAR(5)", '"ab"', [String.raw`'\"abcdef\"'`, "'1'"]],
+    ] as const) {
+      if (rows.length === 0) {
+        continue;
+      }
+      const table = (type: string) => `CREATE TABLE t (i INT NOT NULL, c ${type}, PRIMARY KEY (i))`;
+      const label = `${from} → ${to}`;
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query(table(from));
+      for (const [index, value] of rows.entries()) {
+        await client.query(`INSERT INTO t VALUES (${index}, ${value})`);
+      }
+      const conversion = typeConversion({
+        after: { column: columnOf(to) },
+        before: { column: columnOf(from) },
+      });
+      assert.ok(typeof conversion === "object" && conversion.convertible, label);
+      const script = migrationScript(modelOf(table(from)), modelOf(table(to)), {
+        "t.c:failure": { fallback: { literal } },
+        ...(conversion.kept ? { "t.c:loss": { action: "accept_loss" } } : {}),
+      });
+      for (const statement of scriptStatements(script)) {
+        await client.query(statement);
+      }
+      const [found] = await client.query<RowDataPacket[]>(
+        `SELECT COUNT(*) AS n FROM t WHERE i = 0 AND c = ${
+          to === "JSON" ? "CAST(? AS JSON)" : to.startsWith("BINARY") ? "CAST(? AS BINARY(2))" : "?"
+        }`,
+        [literal],
+      );
+      assert.equal(Number(found[0]!["n"]), 1, label);
+    }
+  });
+};
+
 export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: string): void => {
   const native = (name: string, body: (client: Connection) => Promise<void>): void => {
     test(name, { skip: server.skip }, () =>
@@ -1212,6 +1840,7 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
   registerTextProbes(native);
   registerMemberProbes(native);
   registerNumberTextProbes(native);
+  registerValueProbes(native);
 
   for (const from of numbers) {
     native(`MYF-07: guard predicates match MODIFY from ${from}`, async (client) => {
