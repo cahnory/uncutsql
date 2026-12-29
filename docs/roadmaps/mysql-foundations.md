@@ -431,6 +431,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 **Progress (MYF-07-4):** a number fallback that is a value of both types is written by an `UPDATE` before the guarded `MODIFY`; the other types remain.
 
+**Decision (2026-12-29):** ADR 0065 Decision 6 Precisions m to p say which text, label and numeric-text conversions fail and which lose.
+
 **Acceptance:** for each `may_lose` and `may_fail` pair, a native test shows the guard aborting before any loss and the fallback writing the literal; no generated `MODIFY` changes a type without its question.
 **Depends on:** MYF-05
 **Design:** ADR 0065 Decision 6; ADR 0042.
