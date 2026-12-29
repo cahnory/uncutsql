@@ -2243,6 +2243,24 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
     }
   });
 
+  native(
+    "MYF-07: a fallback must satisfy the CHECK of the table before the change",
+    async (client) => {
+      await client.query("DROP TABLE IF EXISTS t");
+      await client.query("CREATE TABLE t (c BIGINT, CHECK (c > 0))");
+      await client.query("INSERT INTO t VALUES (3000000000)");
+      const update = (literal: number) =>
+        `UPDATE t SET c = ${literal} WHERE NOT (c >= -2147483648 AND c <= 2147483647)`;
+      assert.equal(await errnoOf(client, update(0)), 3819);
+      assert.equal(await errnoOf(client, update(1)), undefined);
+      const [rows] = await client.query<RowDataPacket[]>("SELECT c FROM t");
+      assert.deepEqual(
+        rows.map(({ c }) => Number(c)),
+        [1],
+      );
+    },
+  );
+
   native("MYF-07: the generated script guards and converts, renames included", async (client) => {
     const before = "CREATE TABLE a (n BIGINT, d DOUBLE, id INT NOT NULL, PRIMARY KEY (id))";
     const after =

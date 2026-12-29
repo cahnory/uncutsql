@@ -977,8 +977,10 @@ store unchanged (`storedConstant` and core's `fitsInto`), of the target's JSON f
 printable ASCII is proven; between text and binary only ASCII). Dates, times and `JSON` take
 MySQL's canonical spelling (for `JSON`, safe integers, decimals without exponent and no rare
 control characters), `NULL` only when the column is nullable on both sides, and no
-`CHECK` of the target table evaluates to false for it (`IN` and `BETWEEN` are read as comparisons;
-a part core cannot evaluate is left to the server). A decimal or floating source takes no literal of
+`CHECK` of the table before the change, still enforced when the `UPDATE` runs, nor of the target
+table evaluates to false for it (`IN` and `BETWEEN` are read as comparisons; a part core cannot
+evaluate is left to the server). The source `CHECK`s are evaluated on the value the `UPDATE` writes
+in the source type. A decimal or floating source takes no literal of
 2^63 or more into an integer. Between text and number the source holds the literal's text:
 
 - text to number: the `UPDATE` writes the number's canonical text (`'1.50'` for 1.5 into

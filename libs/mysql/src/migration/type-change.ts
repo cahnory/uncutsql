@@ -1221,10 +1221,11 @@ const comparisons = (expression: Expression): Expression => {
 };
 
 /**
- * The CHECK constraints of the target table as conditions on the written value (ADR 0042, "Core
- * question flow for retyped columns", point 7). A part core cannot evaluate stays unknown.
+ * The CHECK constraints of the table on either side of the change, as conditions on the written
+ * value (ADR 0042, "Core question flow for retyped columns", point 7). A part core cannot evaluate
+ * stays unknown.
  */
-const checksOf = ({ column, table }: TypeChange["after"]): readonly Condition[] => {
+const checksOf = ({ column, table }: TypeChange["after" | "before"]): readonly Condition[] => {
   const onWritten = (node: unknown): unknown => {
     if (Array.isArray(node)) {
       return node.map(onWritten);
@@ -1278,6 +1279,24 @@ const storedUnchanged = (
 };
 
 /**
+ * The text a text column of the source holds for a number or year literal of the target, when the
+ * fallback `UPDATE` writes it and converting it back gives the literal.
+ */
+const writtenText = (to: DataType, value: number | boolean | string): string | undefined => {
+  const target = numberOf(to);
+  return target ? fallbackText(target, Number(value)) : yearText(Number(value));
+};
+
+/**
+ * The values a column of `type` accepts, for `fitsInto`: `anything` for a SET or for a type whose
+ * domain is not modelled.
+ */
+const acceptedValues = (type: DataType): ValueDomain["values"] => {
+  const domain = type.name === "set" ? undefined : domainOfType(type);
+  return domain ? [domain] : "anything";
+};
+
+/**
  * Whether a column of the source type holds what the fallback `UPDATE` writes for a literal of the
  * target type, and converts it to that literal.
  */
@@ -1289,7 +1308,7 @@ const writableInSource = (
   const source = numberOf(from);
   const target = numberOf(to);
   if (textTypes.has(from.name) && (target || to.name === "year")) {
-    const written = target ? fallbackText(target, Number(value)) : yearText(Number(value));
+    const written = writtenText(to, value);
     return written !== undefined && storedUnchanged(from, written) !== undefined;
   }
   if (textTypes.has(to.name) || isMemberType(to)) {
@@ -1313,6 +1332,44 @@ const writableInSource = (
   );
 };
 
+const nullable = (column: DatabaseColumn) =>
+  !column.constraints.some((item) => item.kind === "NotNull");
+
+/**
+ * The domain of the value that the fallback `UPDATE` writes into the source column: the literal, or
+ * for a text source the text written for it. `undefined` when that value is not proven.
+ */
+const writtenInSource = (
+  from: DataType,
+  to: DataType,
+  value: TypeChangeLiteral,
+): ValueDomain | undefined => {
+  if (value === null) {
+    return { null: "always", values: [] };
+  }
+  const target = numberOf(to);
+  if (textTypes.has(from.name) && (target || to.name === "year")) {
+    const written = writtenText(to, value as number | boolean | string);
+    return written === undefined ? undefined : storedUnchanged(from, written);
+  }
+  return storedUnchanged(from, value as number | boolean | string);
+};
+
+/**
+ * Whether no value of `written` passes the CHECK constraints or NOT NULL of `side`, a column of
+ * `type`.
+ */
+const neverFitsSide = (
+  written: ValueDomain,
+  side: TypeChange["after" | "before"],
+  type: DataType,
+): boolean =>
+  fitsInto(written, {
+    checks: checksOf(side),
+    nullable: nullable(side.column),
+    values: acceptedValues(type),
+  })._tag === "NeverFits";
+
 /**
  * Why the fallback `UPDATE`, which writes the literal in the source type before the conversion,
  * cannot leave the literal in the converted column (ADR 0065 Decision 6, Precision g).
@@ -1326,8 +1383,6 @@ const validateFallback = (
   }
   const from = typeOf(before.column);
   const to = typeOf(after.column);
-  const nullable = (column: DatabaseColumn) =>
-    !column.constraints.some((item) => item.kind === "NotNull");
   let stored: ValueDomain = { null: "always", values: [] };
   if (value === null) {
     if (!nullable(before.column) || !nullable(after.column)) {
@@ -1348,13 +1403,12 @@ const validateFallback = (
       return `The fallback literal is not a value of the source type ${typeLabel(from)}, in which the UPDATE writes it before the conversion; answer accept_failure.`;
     }
   }
-  const accepted = to.name === "set" ? undefined : domainOfType(to);
-  return fitsInto(stored, {
-    checks: checksOf(after),
-    nullable: nullable(after.column),
-    values: accepted ? [accepted] : "anything",
-  })._tag === "NeverFits"
-    ? "The fallback literal violates a CHECK constraint."
+  if (neverFitsSide(stored, after, to)) {
+    return "The fallback literal violates a CHECK constraint.";
+  }
+  const written = writtenInSource(from, to, value);
+  return written !== undefined && neverFitsSide(written, before, from)
+    ? "The fallback literal violates a CHECK constraint of the table before the change, which the UPDATE must satisfy; answer accept_failure."
     : undefined;
 };
 

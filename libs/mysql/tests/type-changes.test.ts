@@ -441,8 +441,13 @@ test("mysql: a fallback fits when the source can hold it and converts to it exac
     ["BIGINT", "INT, CHECK (c IN (0, 1))", 1],
     ["BIGINT", "INT, CHECK (c BETWEEN 0 AND 9)", 9],
     ["BIGINT", "INT, CHECK (c > 0)", null],
+    // A literal that satisfies the CHECK of the table before the change.
+    ["BIGINT, CHECK (c > 0)", "INT", 1],
+    ["BIGINT, CHECK (c > 0)", "INT", null],
     // A CHECK core cannot evaluate is left to the server.
     ["BIGINT", "INT, CHECK (ABS(c) > 5)", 1],
+    ["BIGINT, CHECK (ABS(c) > 5)", "INT", 1],
+    ["VARCHAR(9), CHECK (c <> '0')", "INT", 0],
     ["VARCHAR(9)", "VARCHAR(3)", "abc"],
     ["TEXT", "TINYTEXT", ""],
     ["VARCHAR(9)", "CHAR(3)", "ab"],
@@ -508,6 +513,7 @@ test("mysql: a refused fallback says why", () => {
   const source = /not a value of the source type .*accept_failure/;
   const nullable = /requires a nullable column/;
   const check = /violates a CHECK constraint/;
+  const sourceCheck = /CHECK constraint of the table before the change/;
   for (const [from, to, value, reason] of [
     ["BIGINT", "INT", 2147483648, target],
     ["BIGINT", "INT", 1.5, target],
@@ -548,6 +554,12 @@ test("mysql: a refused fallback says why", () => {
     ["VARCHAR(20)", "FLOAT", 16777216, source],
     ["VARCHAR(90)", "DOUBLE", 1e300, target],
     ["VARCHAR(9)", "VARCHAR(3) COLLATE utf8mb4_0900_bin, CHECK (c <> 'x')", "x", check],
+    // The CHECK of the table before the change still holds when the UPDATE writes the literal.
+    ["BIGINT, CHECK (c > 0)", "INT", 0, sourceCheck],
+    ["BIGINT, CHECK (c > 0)", "INT, CHECK (c >= 0)", 0, sourceCheck],
+    ["VARCHAR(9) COLLATE utf8mb4_0900_bin, CHECK (c <> '0')", "INT", 0, sourceCheck],
+    ["INT, CHECK (c > 0)", "VARCHAR(5)", "-7", sourceCheck],
+    ["BIGINT, CHECK (c IS NOT NULL)", "INT", null, sourceCheck],
   ] as const) {
     assert.match(reasonOf(from, to, value) ?? "", reason, `${from} → ${to}: ${value}`);
   }
