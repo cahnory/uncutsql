@@ -1098,6 +1098,25 @@ uncutsql codegen
   that returns JSON as text.
 - External tables get no generated types, and a foreign key to one adds no brand to its column.
 
+### MySQL
+
+The database of the URL and those of [`managedSchemas`](#managed-schemas) are extracted. A
+directory destination gets one file per object, in a folder named after its database:
+
+| File                                        | Content                                                  |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `0-databases/<database>/database.uncut.sql` | A database of `managedSchemas`                           |
+| `1-externals/<database>/<table>.uncut.sql`  | `DECLARE EXTERNAL TABLE` for a table of another database |
+| `2-tables/<database>/<table>.uncut.sql`     | One table with its indexes and constraints               |
+| `3-views/<database>/<view>.uncut.sql`       | One view                                                 |
+
+The database of the URL has no `0-databases` file, and its objects are written unqualified. A name
+that is not a portable file name, or that differs from another only by case, becomes `~` and a hash
+of the name. MySQL stores a view in its own spelling, so migrations that wrote it otherwise differ
+from the extracted file, and `generate` recreates the view. The
+[MySQL driver](../mysql-driver/README.md#extract-an-existing-database) lists what is extracted,
+ignored and reported.
+
 ## Compact old migrations
 
 ```sh

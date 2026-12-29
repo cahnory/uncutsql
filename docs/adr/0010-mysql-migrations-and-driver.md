@@ -574,16 +574,16 @@ Comments, grants, `AUTO_INCREMENT` counters, `CREATE_OPTIONS` and view definers 
 
 Earlier files stay committed when a later one fails, and the error lists them.
 
-| Operation    | In scope     | Reason                                                                                                                                                                                                                                      |
-| ------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apply`      | Yes          | DIA-10 item 1                                                                                                                                                                                                                               |
-| `checkpoint` | Yes          | Read-only and lock-free. It reads only `__uncutsql_migrations`; a missing table is `{ id: 0, sha256: null }`                                                                                                                                |
-| `rollback`   | Yes          | Decision 5                                                                                                                                                                                                                                  |
-| `adopt`      | Not exported | Replaying a prefix needs a scratch database (`CREATE` privilege on a new database), and intermediate snapshots cannot be read back. The CLI reports "Driver does not support adoption" (`libs/cli/src/apply.ts:187-191`)                    |
-| `compact`    | Not exported | Needs a data dump and a restore check                                                                                                                                                                                                       |
-| `extract`    | Not exported | Deparsed text is outside the subset (introducers), and the canonical model has no expressions, so no schema file can be produced. The CLI reports "Driver does not support schema extraction" (`libs/cli/src/commands/database.ts:142-144`) |
+| Operation    | In scope     | Reason                                                                                                                                                                                                                   |
+| ------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apply`      | Yes          | DIA-10 item 1                                                                                                                                                                                                            |
+| `checkpoint` | Yes          | Read-only and lock-free. It reads only `__uncutsql_migrations`; a missing table is `{ id: 0, sha256: null }`                                                                                                             |
+| `rollback`   | Yes          | Decision 5                                                                                                                                                                                                               |
+| `adopt`      | Not exported | Replaying a prefix needs a scratch database (`CREATE` privilege on a new database), and intermediate snapshots cannot be read back. The CLI reports "Driver does not support adoption" (`libs/cli/src/apply.ts:187-191`) |
+| `compact`    | Not exported | Needs a data dump and a restore check                                                                                                                                                                                    |
+| `extract`    | Yes          | ADR 0065 Decision 11, which amends this row                                                                                                                                                                              |
 
-`executor: MigrationExecutor<MysqlExecutionError> = { apply, checkpoint, rollback, dialect: "mysql" }`.
+`executor: MigrationExecutor<MysqlExecutionError> = { apply, checkpoint, extract, rollback, dialect: "mysql" }`.
 
 ### Harness reuse
 

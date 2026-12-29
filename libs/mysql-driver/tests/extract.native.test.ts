@@ -10,6 +10,7 @@ import type { Connection } from "mysql2/promise";
 import { formatExtractOmissions } from "@uncutsql/core";
 import type { ExtractResult } from "@uncutsql/core";
 import { dialect, toDatabaseSchema } from "@uncutsql/mysql";
+import { schemas } from "@uncutsql/mysql/conformance";
 import { nativeServer, quoteName } from "@uncutsql/mysql/native-testing";
 
 import { readConnectionIdentity } from "../src/connection.ts";
@@ -18,6 +19,7 @@ import { externalMismatches } from "../src/externals.ts";
 import { executor } from "../src/index.ts";
 import { externalCheckOptions, mysqlProfile } from "../src/profile.ts";
 import { interceptStatements } from "./fake-server.ts";
+import { assertRoundTrip } from "./round-trip.ts";
 import { runDatabases } from "./run-databases.ts";
 
 const server = nativeServer();
@@ -323,3 +325,18 @@ test("extract: scope errors name the database", { skip: server.skip }, () =>
     );
   }),
 );
+
+test("extract loses nothing of any valid schema fixture", { skip: server.skip }, async (t) => {
+  const cluster = await server.cluster();
+  for (const fixture of schemas) {
+    await t.test(fixture.file, () =>
+      assertRoundTrip({
+        cluster,
+        database: app,
+        setup: async (client) => {
+          await client.query(fixture.text);
+        },
+      }),
+    );
+  }
+});

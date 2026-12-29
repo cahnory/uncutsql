@@ -292,6 +292,18 @@ Limits:
   "Cannot write the extracted schema: …" (or names the table in the self-check) and writes nothing.
 - The declarations are not run through the ownership rules of the apply-time check for
   non-ASCII database names under `lower_case_table_names` 1 or 2.
+- The server writes string literals in expressions with a charset introducer and qualifies and
+  parenthesizes view queries: a check, default or generated column holding a string, and a view
+  with a join, are omissions.
+- The server stores a view in its own spelling, so `generate` from extracted files, against
+  migrations that wrote the view otherwise, recreates it.
+- A refused column or constraint is reported under its own name; the line does not say that its
+  table is left out.
+
+The round trip (`tests/round-trip.ts`, exported in development only as
+`./round-trip-testing`) runs on the valid schema fixtures and, from
+`apps/syntax-coverage/tests/mysql-extract.test.ts`, on the coverage setups. A schema with an
+omission is checked for lost objects and read back, but not rebuilt.
 
 ## Targets
 

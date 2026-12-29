@@ -4,9 +4,17 @@
 // `UNCUTSQL_MYSQL_URL` selects an external server and `UNCUTSQL_MYSQL=off` skips the file.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -219,6 +227,84 @@ CREATE TABLE log (note VARCHAR(10));`;
       }
     });
   },
+);
+
+/** The files under `directory`, by path, with their bytes. */
+const filesOf = (directory: string) =>
+  Object.fromEntries(
+    readdirSync(directory, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .toSorted()
+      .map((path) => [relative(directory, path), readFileSync(path)]),
+  );
+
+/** A schema in the spelling that `extract` writes: charsets, names, supporting indexes
+ * and qualified view columns. */
+const spelled = `CREATE TABLE authors (
+  id INT NOT NULL,
+  name VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  PRIMARY KEY (id)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE TABLE books (
+  id INT NOT NULL,
+  author_id INT NOT NULL,
+  price INT NOT NULL DEFAULT 10,
+  total INT GENERATED ALWAYS AS (price * 2) STORED,
+  PRIMARY KEY (id),
+  KEY books_author (author_id),
+  KEY books_by_price (price),
+  CONSTRAINT books_author_fk FOREIGN KEY (author_id) REFERENCES authors (id),
+  CONSTRAINT books_priced CHECK (price > 0)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE VIEW prices AS SELECT books.id AS id, books.price AS price FROM books;`;
+
+test("CLI extracts a MySQL database that generate and apply rebuild", { skip: server.skip }, () =>
+  server.withDatabase(async (client) => {
+    const [rows] = await client.query("SELECT DATABASE() AS db");
+    const database = String((rows as unknown as Record<string, unknown>[])[0]!["db"]);
+    const target = await server.target(database);
+    const source = project();
+    const rebuilt = project();
+    const ok = (cwd: string, args: string[], input = "") => {
+      const result = run(cwd, args, input);
+      assert.equal(result.status, 0, result.stderr);
+      return result;
+    };
+    try {
+      ok(source, ["generate", "-"], spelled);
+      ok(source, ["apply", target]);
+      ok(source, ["extract", target, "extracted"]);
+      const extracted = filesOf(join(source, "extracted"));
+      assert.deepEqual(Object.keys(extracted), [
+        join("2-tables", database, "authors.uncut.sql"),
+        join("2-tables", database, "books.uncut.sql"),
+        join("3-views", database, "prices.uncut.sql"),
+      ]);
+      assert.match(ok(source, ["generate", "extracted"]).stdout, /^No schema changes\.$/m);
+
+      await client.query("CREATE PROCEDURE untouched() SELECT 1");
+      const omission = `unsupported procedure ${database}.untouched`;
+      const refused = run(source, ["extract", target, "refused"]);
+      assert.equal(refused.status, 1, refused.stdout);
+      assert.ok(refused.stderr.includes(`Cannot extract 1 objects:\n${omission}`), refused.stderr);
+      assert.ok(!existsSync(join(source, "refused")));
+      const partial = ok(source, ["extract", target, "partial", "--allow-omissions"]);
+      assert.ok(partial.stderr.includes(`Omitted 1 objects:\n${omission}`), partial.stderr);
+      assert.deepEqual(filesOf(join(source, "partial")), extracted);
+
+      // The same database, emptied, so that the files have the same paths.
+      await client.query(`DROP DATABASE \`${database}\``);
+      await client.query(`CREATE DATABASE \`${database}\``);
+      ok(rebuilt, ["generate", join(source, "extracted")]);
+      ok(rebuilt, ["apply", target]);
+      ok(rebuilt, ["extract", target, "extracted"]);
+      assert.deepEqual(filesOf(join(rebuilt, "extracted")), extracted);
+    } finally {
+      rmSync(source, { recursive: true });
+      rmSync(rebuilt, { recursive: true });
+    }
+  }),
 );
 
 test("the CLI package has no MySQL dependency", () => {

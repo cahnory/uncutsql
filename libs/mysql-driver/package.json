@@ -17,7 +17,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./package.json": "./package.json",
-    "./testing": "./src/hook.ts"
+    "./testing": "./src/hook.ts",
+    "./round-trip-testing": "./tests/round-trip.ts"
   },
   "publishConfig": {
     "exports": {
