@@ -32,6 +32,11 @@ export interface ValueContext {
   readonly reads: (node: unknown) => readonly ColumnRef[];
   /** The table whose row the expression reads; absent when it reads no row of it. */
   readonly table?: DatabaseTable | undefined;
+  /**
+   * How many assignments of the statement wrote each column before the expression: the `version` it
+   * reads. A column without an entry is read as before the statement.
+   */
+  readonly versions?: ReadonlyMap<string, number>;
 }
 
 interface Typed {
@@ -74,11 +79,16 @@ const boundColumn = (value: Expression, context: ValueContext) =>
     ? context.table?.columns.find((column) => column.key === foldKey(value.column))
     : undefined;
 
-const columnValue = (column: DatabaseColumn, table: DatabaseTable): ValueExpression => ({
-  _tag: "Column",
-  column: column.key,
-  table: table.identity,
-});
+/** A read of `column`, a column of the context's table. */
+const columnValue = (column: DatabaseColumn, context: ValueContext): ValueExpression => {
+  const version = context.versions?.get(column.key);
+  return {
+    _tag: "Column",
+    column: column.key,
+    table: context.table!.identity,
+    ...(version === undefined ? {} : { version }),
+  };
+};
 
 /** A `Convert` to `to`, or the value itself when the types hold the same values. */
 const converted = (
@@ -335,7 +345,7 @@ const typed = (value: Expression, context: ValueContext): Typed | undefined => {
   switch (value._tag) {
     case "ColumnReference": {
       const column = boundColumn(value, context);
-      return column && { type: typeOf(column), value: columnValue(column, context.table!) };
+      return column && { type: typeOf(column), value: columnValue(column, context) };
     }
     case "CastExpression": {
       const type = castType(value.type);
@@ -457,7 +467,7 @@ const operand = (
   const other = boundColumn(value, context);
   if (other) {
     return sameType(typeOf(other), typeOf(column)) && exactComparison(other)
-      ? columnValue(other, context.table!)
+      ? columnValue(other, context)
       : undefined;
   }
   const constant = constantOf(value);
@@ -481,7 +491,7 @@ export const loweredCondition = (value: Expression, context: ValueContext): Cond
     case "IsExpression": {
       const column = value.test === "NULL" ? boundColumn(value.expression, context) : undefined;
       return column
-        ? { _tag: "IsNull", negated: value.negated, value: columnValue(column, context.table!) }
+        ? { _tag: "IsNull", negated: value.negated, value: columnValue(column, context) }
         : unmodeled;
     }
     case "NotExpression":
@@ -502,7 +512,7 @@ export const loweredCondition = (value: Expression, context: ValueContext): Cond
       if (!op || !column || !exactComparison(column)) {
         return unmodeled;
       }
-      const first = left ? columnValue(left, context.table!) : operand(value.left, column, context);
+      const first = left ? columnValue(left, context) : operand(value.left, column, context);
       const second = operand(value.right, column, context);
       return first && second ? { _tag: "Compare", left: first, op, right: second } : unmodeled;
     }

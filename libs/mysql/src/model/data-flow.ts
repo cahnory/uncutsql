@@ -408,27 +408,33 @@ const insertAssignments = (
 
 /**
  * The assignments of an `UPDATE`, which MySQL applies left to right: a value that reads a column
- * written before it reads the new value, which the flow model does not state, so it is opaque.
+ * written before it reads the new value, stated by the read's `version`. An unmodeled part has no
+ * version: it lists the columns those values were computed from.
  */
 const updateAssignments = (statement: Update, table: DatabaseTable): DataFlow["assignments"] => {
-  const written = new Set<string>();
-  const values = new Map<string, ValueExpression>();
-  const context = { reads: (node: unknown) => referenced(node, table), table };
-  for (const assignment of statement.assignments) {
+  const versions = new Map<string, number>();
+  /** What the value each written column holds was computed from, before the statement. */
+  const origins = new Map<string, readonly ColumnRef[]>();
+  const context = {
+    reads: (node: unknown) =>
+      columnRefs(referenced(node, table).flatMap((read) => origins.get(read.column) ?? [read])),
+    table,
+    versions,
+  };
+  const assignments = statement.assignments.map((assignment) => {
     const column = columnOf(table, foldKey(assignment.column))!;
-    const reads = referenced(assignment.value, table);
-    const value = reads.some((read) => written.has(read.column))
-      ? undefined
-      : assignedValue(assignment.value, column, context);
-    values.set(column.key, value ?? opaque(reads));
-    written.add(column.key);
-  }
-  for (const column of table.columns) {
-    if (find(column, "OnUpdate") && !values.has(column.key)) {
-      values.set(column.key, now);
-    }
-  }
-  return [...values].map(([column, value]) => ({ column, value }));
+    const reads = context.reads(assignment.value);
+    const value = assignedValue(assignment.value, column, context) ?? opaque(reads);
+    origins.set(column.key, reads);
+    versions.set(column.key, (versions.get(column.key) ?? 0) + 1);
+    return { column: column.key, value };
+  });
+  return [
+    ...assignments,
+    ...table.columns
+      .filter((column) => find(column, "OnUpdate") && !versions.has(column.key))
+      .map((column) => ({ column: column.key, value: now })),
+  ];
 };
 
 /** The tables that the referential actions of the foreign keys write, transitively. */

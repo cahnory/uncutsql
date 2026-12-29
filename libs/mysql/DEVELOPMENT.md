@@ -745,11 +745,14 @@ facts: `tests/native/data-flow.ts` (8.4.13.1).
 | value of another type than the column        | implicit `Convert`                                    |
 
 - Opaque: every other expression (arithmetic, `||` which is `OR`, `LENGTH` which counts bytes,
-  `COLLATE`, other functions); a value of an `UPDATE` that reads a column assigned before it; an
-  `INSERT` value that names a column (it reads the new row); a non-constant value of an
+  `COLLATE`, other functions); an `INSERT` value that names a column (it reads the new row); a non-constant value of an
   `AUTO_INCREMENT` column; an expression default; every column of an `INSERT` without a column
   list into an external table.
 - Conditions: `IS [NOT] NULL`, comparisons, `AND`, `OR`, `NOT`; the rest is `OpaqueCondition`.
+- Left to right (ADR 0065 Decision 3.5): a `SET` value reads a column assigned before it with that
+  read's `version`, every assignment listed, repeated columns included. An `Opaque` part lists the
+  columns those values were computed from. `WHERE` has no version. A generated column read after
+  its base was assigned still holds the value from before the statement (native probe, 8.4.13.1).
   Text, `ENUM` and `SET` compare only under `utf8mb4_0900_bin` or `binary`.
 - A conversion fails or keeps the value (`error`) when it is lossless or from an integer to a
   number; every other one is `garbage`.

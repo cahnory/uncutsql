@@ -871,6 +871,48 @@ const nullChecks = (extra: Partial<DataFlow>) => {
   ];
 };
 
+/** A read of `name` of `users` after its first assignment of the flow. */
+const assignedRead = (name: string, version = 1): ValueExpression => ({
+  _tag: "Column",
+  column: name,
+  table: users,
+  version,
+});
+const updates = (assignments: DataFlow["assignments"], extra: Partial<DataFlow> = {}): DataFlow =>
+  data([], { assignments, target: users, ...extra });
+
+test("a versioned read carries the assigned value, not the column it names", () => {
+  // MySQL's `SET first = full, id = first` leaves the starting `first` nowhere.
+  const flow = updates([
+    { column: "first", value: column("full") },
+    { column: "id", value: assignedRead("first") },
+  ]);
+  const refused = run([flow, structure(drop("first"), drop("full"))], [], {
+    after: keeping("id"),
+  }).refusals.map((item) => item.column);
+  assert.deepEqual(refused, ["first"]);
+});
+
+test("a versioned read is judged by the domain of the assigned value", () => {
+  const domains = { reads: [], targets: [into("first"), into("id")] };
+  const chain = (version: number) =>
+    updates(
+      [
+        { column: "first", value: numberText },
+        { column: "id", value: assignedRead("first", version) },
+      ],
+      { domains },
+    );
+  assert.deepEqual(
+    fitRefusals(chain(1)).map((item) => item.column),
+    ["first", "id"],
+  );
+  assert.deepEqual(
+    fitRefusals(chain(2)).map((item) => item.column),
+    ["first"],
+  );
+});
+
 test("an altered literal is refused, also as a CASE result", () => {
   const altered: ValueExpression = {
     _tag: "Literal",

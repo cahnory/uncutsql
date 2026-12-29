@@ -1095,6 +1095,10 @@ decisions line, answered entries sorted by key. Generate's `MigrationDecisions` 
 `StatementFlow = DataFlow | StructureFlow`, produced by the optional `Dialect.toDataFlow`. Core
 reads only these values.
 
+A column read may have a `version` (its doc comment is the contract). `statementGroups` and
+`superficiallyEqual` substitute the named value before anything reads the flow, so no other code
+knows versions.
+
 Of the dialects' lowering helpers, `opaque` is shared. `columnRefs`, `tables`, `same`, guard
 recognition and structure steps stay in each dialect: they key, normalize and recognize by the
 dialect's names and AST, so one copy would change PostgreSQL's or SQLite's flows.

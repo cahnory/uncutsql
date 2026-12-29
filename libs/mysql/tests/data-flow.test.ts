@@ -428,18 +428,41 @@ test("mysql: conditions compare only what a collation keeps apart", () => {
   assert.deepEqual(shape("a BETWEEN 1 AND b"), filtered(unmodeled("a", "b")));
 });
 
-test("mysql: UPDATE never reads a column assigned earlier as a plain column", () => {
-  const found = values(`${columns} UPDATE t SET a = b, b = a, n = a;`);
-  assert.deepEqual(bare(found), {
-    a: read("b"),
-    b: opaque(column("a")),
-    n: opaque(column("a")),
-    u: now,
+test("mysql: UPDATE reads a column assigned earlier in the statement by its version", () => {
+  const assigned = (source: string) =>
+    (bare(last(source).assignments) as { column: string; value: unknown }[]).map(
+      ({ column, value }) => [column, value],
+    );
+  const version = (name: string, count = 1) => ({ ...read(name), version: count });
+  assert.deepEqual(assigned(`${columns} UPDATE t SET a = b, b = a;`), [
+    ["a", read("b")],
+    ["b", version("a")],
+    ["u", now],
+  ]);
+  assert.deepEqual(assigned(`${columns} UPDATE t SET a = b, a = a, b = a, u = u;`), [
+    ["a", read("b")],
+    ["a", version("a")],
+    ["b", version("a", 2)],
+    ["u", read("u")],
+  ]);
+  // An unmodeled part lists the columns the assigned values were computed from.
+  assert.deepEqual(assigned(`${columns} UPDATE t SET a = b, n = a + 1, b = n + a;`).slice(1, 3), [
+    ["n", opaque(column("b"))],
+    ["b", opaque(column("b"))],
+  ]);
+  const nested = assigned(`
+    CREATE TABLE t (a INT, b INT, c BIGINT);
+    UPDATE t SET a = 1, b = CASE WHEN a > 0 THEN 1 ELSE 2 END, c = a
+    WHERE a IS NULL;`);
+  assert.deepEqual(
+    (nested[1]![1] as { branches: { when: { left: unknown } }[] }).branches[0]!.when.left,
+    version("a"),
+  );
+  assert.deepEqual((nested[2]![1] as { value: unknown }).value, version("a"));
+  assert.deepEqual(last(`${columns} UPDATE t SET a = 1, b = a WHERE a IS NULL;`).rows.shape, {
+    _tag: "Filtered",
+    condition: { _tag: "IsNull", negated: false, value: read("a") },
   });
-  const conditional = values(`
-    CREATE TABLE t (a INT, b INT);
-    UPDATE t SET a = 1, b = CASE WHEN a > 0 THEN 1 ELSE 2 END;`);
-  assert.deepEqual(conditional["b"], opaque(column("a")));
 });
 
 test("mysql: UPDATE states defaults, ON UPDATE CURRENT_TIMESTAMP, domains and rows", () => {

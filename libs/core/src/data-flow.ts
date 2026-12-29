@@ -26,7 +26,17 @@ export interface ColumnRef {
 export type ValueExpression =
   | (ColumnRef & {
       readonly _tag: "Column";
-      /** The state of the column the statement reads (ADR 0048 Decision 4). */
+      /**
+       * Which state of the column the statement reads (ADR 0048 Decision 4, ADR 0065 Decision 3.5).
+       * Absent: the state before the statement, and the only spelling of it: a dialect never emits
+       * 0. `n`, at least 1: the value the column holds after the first `n` assignments to it in this
+       * flow, counted in `assignments` order, so `n` never exceeds the assignments to the column that
+       * precede the reading one, and that order is meaningful in a flow that has a version. It names
+       * a value of the same row of a single-table `UPDATE` only. Core reads a version that no
+       * preceding assignment backs as `Opaque`, never as the value before the statement.
+       * `Opaque.reads` and `OpaqueCondition.reads` have no version: they name columns before the
+       * statement, those an assigned value was computed from.
+       */
       readonly version?: number;
     })
   | {
@@ -577,6 +587,140 @@ export const columnsRead = (value: ValueExpression): readonly ColumnRef[] =>
 export const valueReads = (value: ValueExpression): readonly ColumnRef[] =>
   readsOf(value, () => []);
 
+/** What a read of a column becomes; `undefined` when it is not known. */
+export type ColumnRead = (
+  ref: Extract<ValueExpression, { readonly _tag: "Column" }>,
+) => ValueExpression | undefined;
+
+/** Each column the values read, once. */
+export const readsIn = (values: readonly ValueExpression[]): readonly ColumnRef[] => {
+  const found = new Map<string, ColumnRef>();
+  for (const { column, table } of values.flatMap(columnsRead)) {
+    found.set(JSON.stringify([tableKey(table), column]), { column, table });
+  }
+  return [...found.values()];
+};
+
+const composeReads = (reads: readonly ColumnRef[], read: ColumnRead): readonly ColumnRef[] =>
+  readsIn(reads.map((ref) => read({ _tag: "Column", ...ref }) ?? { _tag: "Opaque", reads: [] }));
+
+/** `value` with each column it reads replaced by what `read` gives for it. */
+export const compose = (value: ValueExpression, read: ColumnRead): ValueExpression => {
+  switch (value._tag) {
+    case "Column": {
+      return read(value) ?? { _tag: "Opaque", reads: [] };
+    }
+    case "Opaque": {
+      return { _tag: "Opaque", reads: composeReads(value.reads, read) };
+    }
+    case "Convert": {
+      return { ...value, value: compose(value.value, read) };
+    }
+    case "Call": {
+      return { ...value, args: value.args.map((arg) => compose(arg, read)) };
+    }
+    case "Case": {
+      return {
+        _tag: "Case",
+        branches: value.branches.map((branch) => ({
+          // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+          then: compose(branch.then, read),
+          when: composeCondition(branch.when, read),
+        })),
+        else: compose(value.else, read),
+      };
+    }
+    default: {
+      return value;
+    }
+  }
+};
+
+export const composeCondition = (condition: Condition, read: ColumnRead): Condition => {
+  switch (condition._tag) {
+    case "IsNull": {
+      return { ...condition, value: compose(condition.value, read) };
+    }
+    case "Compare": {
+      return {
+        ...condition,
+        left: compose(condition.left, read),
+        right: compose(condition.right, read),
+      };
+    }
+    case "And":
+    case "Or": {
+      return {
+        ...condition,
+        conditions: condition.conditions.map((item) => composeCondition(item, read)),
+      };
+    }
+    case "Not": {
+      return { _tag: "Not", condition: composeCondition(condition.condition, read) };
+    }
+    case "OpaqueCondition": {
+      return { _tag: "OpaqueCondition", reads: composeReads(condition.reads, read) };
+    }
+  }
+};
+
+const isVersioned = (ref: ColumnRef) => "version" in ref && ref.version !== undefined;
+
+/**
+ * `flow` with each versioned read replaced by the value it names, so that every read is of the state
+ * before the statement. Composition, the checks and the comparison of flows read flows through it:
+ * nothing else interprets `version`.
+ */
+const withoutVersions = (flow: DataFlow): DataFlow => {
+  const { assignments, rows, target, write } = flow;
+  const { shape, sources } = rows;
+  const conditions = shape._tag === "Filtered" ? conditionValues(shape.condition) : [];
+  const values = [...assignments.map(({ value }) => value), ...conditions];
+  if (!values.some((value) => columnsRead(value).some(isVersioned))) {
+    return flow;
+  }
+  // A value of the statement is that of the same row only in a single-table update.
+  const ownRow =
+    write === "update" &&
+    target !== undefined &&
+    sources.length === 1 &&
+    sameTable(sources[0]!, target) &&
+    shape._tag !== "MayMultiply";
+  const assigned = new Map<string, ValueExpression[]>();
+  const read: ColumnRead = (ref) => {
+    const { column, table, version } = ref;
+    if (version === undefined) {
+      return ref;
+    }
+    const found =
+      ownRow && sameTable(table, target) ? assigned.get(column)?.[version - 1] : undefined;
+    return found ?? { _tag: "Opaque", reads: [{ column, table }] };
+  };
+  return {
+    ...flow,
+    assignments: assignments.map(({ column, value }) => {
+      const resolved = compose(value, read);
+      assigned.set(column, [...(assigned.get(column) ?? []), resolved]);
+      return { column, value: resolved };
+    }),
+    // A condition reads before any assignment, so no version of one is backed.
+    rows:
+      shape._tag === "Filtered"
+        ? {
+            ...rows,
+            shape: {
+              _tag: "Filtered",
+              condition: composeCondition(shape.condition, (ref) =>
+                ref.version === undefined
+                  ? ref
+                  : { _tag: "Opaque", reads: [{ column: ref.column, table: ref.table }] },
+              ),
+            },
+          }
+        : rows,
+  };
+};
+
 const conditionHasOpaque = (condition: Condition): boolean =>
   conditionValues(condition).some(hasOpaque);
 
@@ -856,14 +1000,15 @@ const unpredictable = (flow: DataFlow): DataFlow => ({
 
 /**
  * The flows of each statement, in order, as composition and the checks read them (ADR 0054
- * Decision 2): writes of one statement that may meet on a row are unpredictable. Applying it again
- * changes nothing.
+ * Decision 2): no read has a version, and writes of one statement that may meet on a row are
+ * unpredictable. Applying it again changes nothing.
  */
 export const statementGroups = (
   flows: readonly StatementFlow[],
 ): readonly (readonly StatementFlow[])[] => {
   const groups: StatementFlow[][] = [];
-  for (const flow of flows) {
+  for (const item of flows) {
+    const flow = item._tag === "DataFlow" ? withoutVersions(item) : item;
     const group = groups.at(-1);
     if (group?.[0]!.statement === flow.statement && group[0].document === flow.document) {
       group.push(flow);
@@ -1040,12 +1185,20 @@ const comparable = ({
   });
 
 /**
- * Structural equality of two data flows, whatever their location and assignment order. False
- * whenever either flow holds an unmodeled part, even when they are the same object: an
- * equivalence that cannot be proven is a difference (ADR 0048, Decision 6).
+ * Structural equality of two data flows, whatever their location and assignment order; the order a
+ * version depends on is resolved first. False whenever either flow holds an unmodeled part, even
+ * when they are the same object: an equivalence that cannot be proven is a difference (ADR 0048,
+ * Decision 6).
  */
-export const superficiallyEqual = (a: DataFlow, b: DataFlow): boolean =>
-  !hasUnmodeled(a) && !hasUnmodeled(b) && schemaValueEqual(comparable(a), comparable(b));
+export const superficiallyEqual = (a: DataFlow, b: DataFlow): boolean => {
+  const first = withoutVersions(a);
+  const second = withoutVersions(b);
+  return (
+    !hasUnmodeled(first) &&
+    !hasUnmodeled(second) &&
+    schemaValueEqual(comparable(first), comparable(second))
+  );
+};
 
 const writesEveryTable = (flow: DataFlow) =>
   flow.sideWrites === "every table" || (flow.write !== "none" && !flow.target);
