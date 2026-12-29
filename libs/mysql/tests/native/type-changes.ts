@@ -181,6 +181,53 @@ interface Failure {
   readonly found: unknown;
 }
 
+const encodedGuards = (conversion: Parameters<typeof guardPredicates>[0]) =>
+  guardPredicates(conversion, { failure: true, loss: true }).map((expression) =>
+    encode("__uncutsql_guard_1", expression),
+  );
+
+/** Which of the guards the rows of `t` pass. */
+const passing = async (
+  client: Connection,
+  guards: readonly string[],
+  label: string,
+  failures: Failure[],
+) => {
+  const passed: boolean[] = [];
+  for (const guard of guards) {
+    const errno = await errnoOf(client, `ALTER TABLE t ADD ${guard}`);
+    if (errno !== undefined && errno !== 3819) {
+      failures.push({ case: `${label}: guard`, found: errno });
+    }
+    passed.push(errno === undefined);
+    if (errno === undefined) {
+      await client.query("ALTER TABLE t DROP CHECK __uncutsql_guard_1");
+    }
+  }
+  return passed;
+};
+
+/** Whether the guards of a conversion pass exactly what the server converts and keeps. */
+const agrees = (
+  conversion: Parameters<typeof guardPredicates>[0],
+  found: {
+    readonly convertible: boolean;
+    readonly kept: boolean;
+    readonly passed: readonly boolean[];
+  },
+) => {
+  const { convertible, kept, passed } = found;
+  const expected = [
+    ...(conversion.convertible ? [convertible] : []),
+    ...(conversion.kept ? [!convertible || kept] : []),
+  ];
+  return (
+    (conversion.convertible !== undefined || convertible) &&
+    (conversion.kept !== undefined || !convertible || kept) &&
+    JSON.stringify(passed) === JSON.stringify(expected)
+  );
+};
+
 const checkPair = async (
   client: Connection,
   from: string,
@@ -193,9 +240,7 @@ const checkPair = async (
     before: { column: columnOf(from) },
   });
   assert.ok(typeof conversion === "object", `${from} → ${to} has no conversion`);
-  const guards = guardPredicates(conversion, { failure: true, loss: true }).map((expression) =>
-    encode("__uncutsql_guard_1", expression),
-  );
+  const guards = encodedGuards(conversion);
   for (const value of values) {
     await client.query("DROP TABLE IF EXISTS t");
     await client.query(`CREATE TABLE t (c ${from})`);
@@ -204,17 +249,7 @@ const checkPair = async (
       continue;
     }
     const source = await valueOf(client, read(from));
-    const passed: boolean[] = [];
-    for (const guard of guards) {
-      const errno = await errnoOf(client, `ALTER TABLE t ADD ${guard}`);
-      if (errno !== undefined && errno !== 3819) {
-        failures.push({ case: `${from} ${value} → ${to}: guard`, found: errno });
-      }
-      passed.push(errno === undefined);
-      if (errno === undefined) {
-        await client.query("ALTER TABLE t DROP CHECK __uncutsql_guard_1");
-      }
-    }
+    const passed = await passing(client, guards, `${from} ${value} → ${to}`, failures);
     const refused = (await errnoOf(client, `ALTER TABLE t MODIFY c ${to}`)) !== undefined;
     let convertible = !refused;
     let kept = false;
@@ -241,21 +276,273 @@ const checkPair = async (
           (await valueOf(client, read(from))) === source;
       }
     }
-    const expected = [
-      ...(conversion.convertible ? [convertible] : []),
-      ...(conversion.kept ? [!convertible || kept] : []),
-    ];
-    if (
-      (!conversion.convertible && !convertible) ||
-      (!conversion.kept && convertible && !kept) ||
-      JSON.stringify(passed) !== JSON.stringify(expected)
-    ) {
+    if (!agrees(conversion, { convertible, kept, passed })) {
       failures.push({
         case: `${from} ${value} → ${to}`,
         found: { convertible, kept, passed, source },
       });
     }
   }
+};
+
+// ---------------------------------------------------------------------------
+// Text types.
+
+const repeated = (text: string, times: number) => `REPEAT('${text}', ${times})`;
+
+const textValues = [
+  "''",
+  "' '",
+  "'a'",
+  "'abc'",
+  "'abc '",
+  "'abc   '",
+  "'abcd'",
+  "'ab d'",
+  "'ab\t'",
+  "'abc\t'",
+  "'ab \t'",
+  "'abc\n'",
+  "'abc\r '",
+  "CONCAT('abc', CHAR(11, 12 USING utf8mb4))",
+  "'abc '",
+  "'é'",
+  "'ééé'",
+  "'éééé '",
+  "'€Š’'",
+  "'ǅ'",
+  "'日本語'",
+  "'￿'",
+  "'😀'",
+  "'ab😀 '",
+  "CHAR(0 USING utf8mb4)",
+  repeated("a", 255),
+  `CONCAT(${repeated("a", 255)}, '  ')`,
+  repeated("a", 256),
+  repeated("é", 127),
+  repeated("é", 128),
+  repeated("é", 255),
+  repeated("€", 85),
+  repeated("€", 86),
+  repeated(" ", 300),
+  repeated("a", 300),
+  "NULL",
+];
+
+/** Values on both sides of the limit of `TEXT`, for the longer source types. */
+const longValues = [
+  repeated("a", 65_535),
+  repeated("a", 65_536),
+  `CONCAT(${repeated("a", 65_535)}, ' ')`,
+  repeated("é", 32_768),
+  repeated("€", 21_846),
+];
+
+const textShapes = [
+  "CHAR(3)",
+  "CHAR(255)",
+  "VARCHAR(3)",
+  "VARCHAR(255)",
+  "VARCHAR(300)",
+  "TINYTEXT",
+  "TEXT",
+  "MEDIUMTEXT",
+  "LONGTEXT",
+];
+
+const isVarchar = (type: string) => type.startsWith("VARCHAR");
+const isText = (type: string) => type.endsWith("TEXT");
+
+/** A text column as the files declare it, on a table of the charset the server really has. */
+interface TextColumn {
+  readonly charset?: string;
+  readonly physical?: string;
+  readonly type: string;
+}
+
+const declared = ({ charset, type }: TextColumn) =>
+  charset === undefined ? type : `${type} CHARACTER SET ${charset}`;
+
+const described = (column: TextColumn) =>
+  column.physical === undefined ? declared(column) : `${column.type} (${column.physical} table)`;
+
+const textRead = "SELECT CAST(c AS CHAR) AS v FROM t";
+
+const trimmed = (text: string) => text.replace(/ +$/, "");
+
+/**
+ * Whether the guard must pass a value the server converted to `stored`. It passes one that keeps
+ * everything but trailing spaces, and under Precision m only one that keeps every character.
+ */
+const passes = (strict: boolean, source: string, stored: string) =>
+  strict ? stored === source : trimmed(stored) === trimmed(source);
+
+/**
+ * Whether `stored` is `source` without some trailing whitespace: the strict `MODIFY` cuts excess
+ * tabs and line breaks as it cuts spaces.
+ */
+const cutWhitespace = (source: string, stored: string) =>
+  source.startsWith(stored) && /^\s*$/.test(source.slice(stored.length));
+
+const checkTextPair = async (
+  client: Connection,
+  from: TextColumn,
+  to: TextColumn,
+  values: readonly string[],
+  failures: Failure[],
+) => {
+  const conversion = typeConversion({
+    after: { column: columnOf(declared(to)) },
+    before: { column: columnOf(declared(from)) },
+  });
+  if (conversion === undefined) {
+    return;
+  }
+  const pair = `${described(from)} → ${declared(to)}`;
+  assert.ok(conversion !== "unsupported", `${pair} is unsupported`);
+  const guards = encodedGuards(conversion);
+  // Precision m: the guard may refuse excess trailing spaces that the server cuts.
+  const strict =
+    (isVarchar(from.type) && isVarchar(to.type)) || (isText(from.type) && isText(to.type));
+  const options = from.physical === undefined ? "" : ` CHARACTER SET ${from.physical}`;
+  for (const value of values) {
+    await client.query("DROP TABLE IF EXISTS t");
+    await client.query(`CREATE TABLE t (c ${declared(from)})${options}`);
+    if ((await errnoOf(client, `INSERT INTO t VALUES (${value})`)) !== undefined) {
+      continue;
+    }
+    const source = await valueOf(client, textRead);
+    const label = `${pair}: ${value}`;
+    const passed = await passing(client, guards, label, failures);
+    const refused = (await errnoOf(client, `ALTER TABLE t MODIFY c ${declared(to)}`)) !== undefined;
+    const stored = refused ? "" : await valueOf(client, textRead);
+    const kept = !refused && stored === source;
+    if (!refused && !kept && !cutWhitespace(source, stored)) {
+      failures.push({ case: label, found: "the server changed more than trailing whitespace" });
+    }
+    const convertible = !refused && passes(strict, source, stored);
+    if (!agrees(conversion, { convertible, kept, passed })) {
+      failures.push({ case: label, found: { convertible, kept, passed, refused } });
+    }
+  }
+};
+
+/** Source columns of each declared charset, and of no declared one on tables of two charsets. */
+const charsetSources = (type: string): readonly TextColumn[] => [
+  { physical: "utf8mb4", type },
+  { physical: "latin1", type },
+  ...["utf8mb4", "utf8mb3", "latin1", "ascii"].map((charset) => ({ charset, type })),
+];
+
+const charsetShapes = [
+  ["VARCHAR(10)", "VARCHAR(10)"],
+  ["VARCHAR(10)", "VARCHAR(3)"],
+  ["VARCHAR(10)", "CHAR(3)"],
+  ["CHAR(10)", "CHAR(3)"],
+  ["VARCHAR(300)", "TINYTEXT"],
+  ["TINYTEXT", "TINYTEXT"],
+  ["TINYTEXT", "VARCHAR(255)"],
+  ["TEXT", "TEXT"],
+  ["TINYTEXT", "LONGTEXT"],
+] as const;
+
+const registerTextProbes = (
+  native: (name: string, body: (client: Connection) => Promise<void>) => void,
+): void => {
+  const assertNone = (failures: readonly Failure[]) =>
+    assert.deepEqual(failures.slice(0, 40), [], `${failures.length} mismatches`);
+
+  for (const from of ["CHAR(10)", "VARCHAR(10)", ...textShapes.slice(3)]) {
+    native(`MYF-07: guard predicates match MODIFY from ${from} to text types`, async (client) => {
+      const failures: Failure[] = [];
+      const long = ["TEXT", "MEDIUMTEXT", "LONGTEXT"].includes(from);
+      for (const to of textShapes) {
+        if (from !== to) {
+          await checkTextPair(
+            client,
+            { type: from },
+            { type: to },
+            long ? [...textValues, ...longValues] : textValues,
+            failures,
+          );
+        }
+      }
+      assertNone(failures);
+    });
+  }
+
+  native("MYF-07: a MEDIUMTEXT holds 16777215 bytes", async (client) => {
+    const failures: Failure[] = [];
+    await checkTextPair(
+      client,
+      { type: "LONGTEXT" },
+      { type: "MEDIUMTEXT" },
+      [repeated("a", 16_777_215), repeated("a", 16_777_216)],
+      failures,
+    );
+    assertNone(failures);
+  });
+
+  for (const [from, to] of charsetShapes) {
+    native(
+      `MYF-07: guard predicates match MODIFY from ${from} to ${to} across charsets`,
+      async (client) => {
+        const failures: Failure[] = [];
+        for (const source of charsetSources(from)) {
+          const targets = [
+            ...(source.charset === undefined ? [undefined] : []),
+            "utf8mb4",
+            "utf8mb3",
+            "latin1",
+            "ascii",
+          ];
+          for (const charset of targets) {
+            const target = { ...(charset === undefined ? {} : { charset }), type: to };
+            // Without a declared charset, MODIFY takes the one of the table.
+            await checkTextPair(client, source, target, textValues, failures);
+          }
+        }
+        assertNone(failures);
+      },
+    );
+  }
+
+  native(
+    "MYF-07: each narrower charset holds exactly the characters its guard passes",
+    async (client) => {
+      const codes: number[] = [];
+      for (let code = 0; code <= 0xff_ff; code++) {
+        if (code < 0xd8_00 || code > 0xdf_ff) {
+          codes.push(code);
+        }
+      }
+      codes.push(0x1_00_00, 0x1_f6_00, 0x10_ff_ff);
+      for (const charset of ["ascii", "latin1", "utf8mb3"]) {
+        await client.query("DROP TABLE IF EXISTS t");
+        await client.query("CREATE TABLE t (i INT PRIMARY KEY, c VARCHAR(1))");
+        for (let at = 0; at < codes.length; at += 4000) {
+          await client.query("INSERT INTO t VALUES ?", [
+            codes.slice(at, at + 4000).map((code) => [code, String.fromCodePoint(code)]),
+          ]);
+        }
+        const conversion = typeConversion({
+          after: { column: columnOf(`VARCHAR(1) CHARACTER SET ${charset}`) },
+          before: { column: columnOf("VARCHAR(1)") },
+        });
+        assert.ok(typeof conversion === "object" && conversion.convertible);
+        const check = encode("__uncutsql_guard_1", conversion.convertible);
+        const convertible = check.slice(check.indexOf("CHECK (") + "CHECK (".length, -1);
+        // CONVERT writes ? for a character the charset does not hold.
+        const [rows] = await client.query<RowDataPacket[]>(
+          `SELECT i FROM t WHERE (${convertible}) <> (HEX(CONVERT(c USING ${charset})) <> '3F' OR i = 63)`,
+        );
+        assert.deepEqual(rows.slice(0, 20), [], `${charset}: ${rows.length} code points differ`);
+        // The strict MODIFY agrees.
+        await client.query(`DELETE FROM t WHERE NOT (${convertible})`);
+        await client.query(`ALTER TABLE t MODIFY c VARCHAR(1) CHARACTER SET ${charset}`);
+      }
+    },
+  );
 };
 
 export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: string): void => {
@@ -267,6 +554,8 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
       }),
     );
   };
+
+  registerTextProbes(native);
 
   for (const from of numbers) {
     native(`MYF-07: guard predicates match MODIFY from ${from}`, async (client) => {
@@ -314,24 +603,37 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
       ["DOUBLE", "INT"],
       ["DOUBLE", "FLOAT"],
       ["FLOAT", "SMALLINT"],
+      ["VARCHAR(10)", "VARCHAR(3)"],
+      ["TEXT", "TINYTEXT"],
+      ["VARCHAR(10)", "CHAR(3)"],
+      ["TEXT", "VARCHAR(3)"],
+      ["VARCHAR(300)", "TINYTEXT"],
+      ["VARCHAR(10) CHARACTER SET utf8mb4", "VARCHAR(10) CHARACTER SET latin1"],
+      ["TINYTEXT CHARACTER SET latin1", "TINYTEXT CHARACTER SET utf8mb4"],
     ] as const) {
-      const literal = to === "BOOLEAN" ? true : 1;
+      const textual = /CHAR|TEXT/.test(to);
+      const literal = textual ? "z" : to === "BOOLEAN" ? true : 1;
+      const strict =
+        (isVarchar(from) && isVarchar(to)) || (/^\w*TEXT/.test(from) && /^\w*TEXT/.test(to));
       const table = (type: string) =>
         `CREATE TABLE t (i INT NOT NULL, c ${type}, at TIMESTAMP NULL ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (i))`;
-      const values = floats.includes(from)
-        ? floatValues
-        : decimals.includes(from)
-          ? decimalValues
-          : integerValues;
+      const values = textual
+        ? textValues
+        : floats.includes(from)
+          ? floatValues
+          : decimals.includes(from)
+            ? decimalValues
+            : integerValues;
+      const sql = textual ? `'${literal}'` : String(literal);
       await client.query("DROP TABLE IF EXISTS t");
       await client.query(`CREATE TABLE t (c ${to})`);
-      await client.query(`INSERT INTO t VALUES (${literal})`);
+      await client.query(`INSERT INTO t VALUES (${sql})`);
       const written = await valueOf(client, read(to));
       // What each stored value becomes when the server converts it alone.
       const expected: { at: string; c: string | null; i: number }[] = [];
       const stored: string[] = [];
       let replaced = 0;
-      for (const value of [...values, "NULL"]) {
+      for (const value of new Set([...values, "NULL"])) {
         await client.query("DROP TABLE IF EXISTS t");
         await client.query(`CREATE TABLE t (c ${from})`);
         if ((await errnoOf(client, `INSERT INTO t VALUES (${value})`)) !== undefined) {
@@ -342,6 +644,7 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
         const converted = refused ? "" : await valueOf(client, read(to));
         const fails =
           refused ||
+          (textual && !passes(strict, source, converted)) ||
           (source !== "null" &&
             floats.includes(from) &&
             !floats.includes(to) &&
@@ -403,5 +706,24 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
     }
     const [rows] = await client.query<RowDataPacket[]>("SELECT m, d, id FROM b");
     assert.deepEqual(rows, [{ d: 0.5, id: 1, m: 5 }]);
+  });
+
+  native("MYF-07: the generated script of text and charset changes runs", async (client) => {
+    const before = "CREATE TABLE t (l VARCHAR(9), m TEXT, c VARCHAR(9))";
+    const after =
+      "CREATE TABLE t (l VARCHAR(5) CHARACTER SET latin1, m TINYTEXT CHARACTER SET utf8mb3, c CHAR(5))";
+    const script = migrationScript(modelOf(before), modelOf(after), {
+      "t.c:failure": { fallback: { literal: "x" } },
+      "t.c:loss": { action: "guard" },
+      "t.l:failure": { action: "accept_failure" },
+      "t.m:failure": { action: "accept_failure" },
+    });
+    await client.query(before);
+    await client.query("INSERT INTO t VALUES ('é€', 'é日', 'too long')");
+    for (const statement of scriptStatements(script)) {
+      await client.query(statement);
+    }
+    const [rows] = await client.query<RowDataPacket[]>("SELECT l, m, c FROM t");
+    assert.deepEqual(rows, [{ c: "x", l: "é€", m: "é日" }]);
   });
 };

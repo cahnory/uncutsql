@@ -22,9 +22,12 @@ import {
   lossless,
   sameType,
   storedConstant,
+  textChecks,
+  textTypes,
   typeLabel,
   typeOf,
 } from "../model/data-flow-domains.ts";
+import type { Constant, TextChecks } from "../model/data-flow-domains.ts";
 import { loweredCondition } from "../model/data-flow-values.ts";
 import type { DataType } from "../model/data-type.ts";
 
@@ -341,6 +344,71 @@ const keptNumber = (
 };
 
 // ---------------------------------------------------------------------------
+// Text types.
+
+/**
+ * A character that each narrower charset does not hold. MySQL's latin1 is cp1252 with the bytes
+ * cp1252 leaves undefined read as the C1 controls of the same number.
+ */
+const unrepresentable: Readonly<Record<string, string>> = {
+  ascii: "[^[:ascii:]]",
+  latin1: "[^[:ascii:]\u0081\u008d\u008f\u0090\u009d\u00a0-\u00ff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]",
+  utf8mb3: "[\u{10000}-\u{10ffff}]",
+};
+
+const textConversion = (
+  checks: TextChecks,
+  from: DataType,
+  to: DataType,
+  value: Expression,
+): { readonly convertible: Expression | undefined; readonly kept: Expression | undefined } => {
+  const own = "charset" in from ? from.charset : undefined;
+  const charset = "charset" in to ? to.charset : undefined;
+  // The bytes the value takes in the target charset.
+  const bytes = (of: Expression) => {
+    if (charset === undefined || charset === own) {
+      return call("LENGTH", of);
+    }
+    return charset === "ascii" || charset === "latin1"
+      ? call("CHAR_LENGTH", of)
+      : call("LENGTH", cast(of, { name: "char" }));
+  };
+  const fits = (of: Expression) =>
+    and([
+      ...(checks.characters === undefined
+        ? []
+        : [binary(call("CHAR_LENGTH", of), "<=", literal(`${checks.characters}`))]),
+      ...(checks.bytes === undefined ? [] : [binary(bytes(of), "<=", literal(`${checks.bytes}`))]),
+    ]);
+  const trimmed = call("RTRIM", value);
+  const fit = fits(checks.spaces === undefined ? value : trimmed);
+  return {
+    convertible: and([
+      ...(checks.repertoire === undefined
+        ? []
+        : [
+            {
+              _tag: "NotExpression" as const,
+              operand: call(
+                "REGEXP_LIKE",
+                cast(value, { name: "char" }),
+                text(unrepresentable[checks.repertoire]!),
+                text("c"),
+              ),
+            },
+          ]),
+      ...(fit ? [fit] : []),
+    ]),
+    kept:
+      checks.spaces === "stripped"
+        ? binary(call("CHAR_LENGTH", value), "=", call("CHAR_LENGTH", trimmed))
+        : checks.spaces === "cut"
+          ? fits(value)
+          : undefined,
+  };
+};
+
+// ---------------------------------------------------------------------------
 // Conversions.
 
 const generation = (column: DatabaseColumn) =>
@@ -369,12 +437,18 @@ export const typeConversion = ({
   }
   const source = numberOf(from);
   const target = numberOf(to);
-  if (!source || !target) {
+  const checks = textChecks(from, to);
+  const value: Expression = { _tag: "ColumnReference", column: before.column.name };
+  let convertible: Expression | undefined;
+  let kept: Expression | undefined;
+  if (source && target) {
+    convertible = convertibleNumber(source, target, value);
+    kept = keptNumber(source, target, value);
+  } else if (typeof checks === "object") {
+    ({ convertible, kept } = textConversion(checks, from, to, value));
+  } else {
     return lossless(from, to) ? { classification: "lossless" } : "unsupported";
   }
-  const value: Expression = { _tag: "ColumnReference", column: before.column.name };
-  const convertible = convertibleNumber(source, target, value);
-  const kept = keptNumber(source, target, value);
   return {
     classification: kept
       ? convertible
@@ -467,7 +541,9 @@ export const fallbackExpression = (value: TypeChangeLiteral): Expression =>
     ? { _tag: "NullLiteral" }
     : typeof value === "boolean"
       ? { _tag: "BooleanLiteral", value }
-      : literal(String(value));
+      : typeof value === "string"
+        ? text(value)
+        : literal(String(value));
 
 /** `BETWEEN` and `IN` written as the comparisons they mean, which core evaluates. */
 const comparisons = (expression: Expression): Expression => {
@@ -530,9 +606,16 @@ const checksOf = ({ column, table }: TypeChange["after"]): readonly Condition[] 
   );
 };
 
-/** The domain of a number column of `type` that stores `value` unchanged, if it does. */
-const storedUnchanged = (type: DataType, value: number | boolean): ValueDomain | undefined => {
-  const { domain } = storedConstant(type, { kind: "number", text: String(Number(value)) });
+/** The domain of a column of `type` that stores `value` unchanged, if it does. */
+const storedUnchanged = (
+  type: DataType,
+  value: number | boolean | string,
+): ValueDomain | undefined => {
+  const constant: Constant =
+    typeof value === "string"
+      ? { kind: "string", text: value }
+      : { kind: "number", text: String(Number(value)) };
+  const { domain } = storedConstant(type, constant);
   if (domain === undefined) {
     return undefined;
   }
@@ -564,19 +647,24 @@ const validateFallback = (
   } else {
     const source = numberOf(from);
     const target = numberOf(to);
+    const textual = textTypes.has(to.name);
+    const form = textual ? "string" : to.name === "boolean" ? "boolean" : "number";
     const fits =
-      target !== undefined && typeof value === (to.name === "boolean" ? "boolean" : "number")
-        ? storedUnchanged(to, value as number | boolean)
+      (target !== undefined || textual) && typeof value === form
+        ? storedUnchanged(to, value as number | boolean | string)
         : undefined;
     if (fits === undefined) {
       return `The fallback literal does not fit the target type ${typeLabel(to)}.`;
     }
     stored = fits;
     if (
-      !source ||
-      storedUnchanged(from, value as number | boolean) === undefined ||
+      !(textual ? textTypes.has(from.name) : source) ||
+      storedUnchanged(from, value as number | boolean | string) === undefined ||
       // A decimal or floating value of 2^63 or more does not convert to an integer unchanged.
-      (source.kind !== "integer" && target!.kind === "integer" && Number(value) >= 2 ** 63)
+      (source &&
+        source.kind !== "integer" &&
+        target?.kind === "integer" &&
+        Number(value) >= 2 ** 63)
     ) {
       return `The fallback literal is not a value of the source type ${typeLabel(from)}, in which the UPDATE writes it before the conversion; answer accept_failure.`;
     }

@@ -343,9 +343,22 @@ test(
           join("3-views", database, "order_totals.uncut.sql"),
         ]);
 
-        // The extracted files write the charsets that these migrations leave out: a column that
-        // gains utf8mb4 keeps every value, so the migration asks nothing.
-        succeed(source, ["generate", "extracted"]);
+        // The extracted files write the charsets that these migrations leave out. The TEXT column
+        // `note` may hold characters that take more bytes in utf8mb4, so it asks its failure
+        // question; every other column keeps every value.
+        succeed(source, ["generate", "extracted", "--write-decisions", "decisions.json"]);
+        const path = join(source, "decisions.json");
+        const review = JSON.parse(readFileSync(path, "utf8")) as {
+          decisions: { column?: string; resolution: { action: string } }[];
+        };
+        const pending = review.decisions.filter((item) => item.resolution.action === "pending");
+        assert.deepEqual(
+          pending.map((item) => item.column),
+          ["note"],
+        );
+        pending[0]!.resolution = { action: "accept_failure" };
+        writeFileSync(path, JSON.stringify(review));
+        succeed(source, ["generate", "extracted", "--decisions", "decisions.json"]);
         succeed(source, ["apply", target]);
         assert.match(succeed(source, ["generate", "extracted"]).stdout, /^No schema changes\.$/m);
 

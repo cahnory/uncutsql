@@ -191,23 +191,27 @@ const redefinitionSteps = (
   ) {
     const read: ValueExpression = { _tag: "Column", column, table: identity };
     const conversion = typeConversion({ after: { column: after }, before: { column: before } });
+    const classification = typeof conversion === "object" ? conversion.classification : undefined;
     steps.push({
       _tag: "ColumnConverted",
-      ...(typeof conversion === "object" ? { classification: conversion.classification } : {}),
+      ...(classification === undefined ? {} : { classification }),
       column,
       table: identity,
-      value: schemaValueEqual(storedType(before.dataType), storedType(after.dataType))
-        ? read
-        : {
-            _tag: "Convert",
-            // Not proven: the server may round or cut a value.
-            failure: "garbage",
-            from: typeLabel(before.dataType),
-            kind: "implicit",
-            mayError: true,
-            to: typeLabel(after.dataType),
-            value: read,
-          },
+      // A change of charset or collation that keeps every value reads the column as it is.
+      value:
+        (classification ?? "lossless") === "lossless" &&
+        schemaValueEqual(storedType(before.dataType), storedType(after.dataType))
+          ? read
+          : {
+              _tag: "Convert",
+              // Not proven: the server may round or cut a value.
+              failure: "garbage",
+              from: typeLabel(before.dataType),
+              kind: "implicit",
+              mayError: true,
+              to: typeLabel(after.dataType),
+              value: read,
+            },
     });
   }
   const was = find(before, "Generated");

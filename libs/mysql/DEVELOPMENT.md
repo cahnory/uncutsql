@@ -796,13 +796,16 @@ ADR 0065 Decision 6. `src/migration/type-change.ts` holds the classification, th
 refusals and `dialect.typeChange`. `conversionKind` is `implicit`.
 
 **Pairs.** Predicates exist between all number types (integers, `BOOLEAN`, `DECIMAL`, `FLOAT`,
-`DOUBLE`), in every direction. Any other pair is allowed only when it is lossless (`lossless` in
+`DOUBLE`) and between all of `CHAR`, `VARCHAR` and the four `TEXT` types, charset changes
+included, in every direction. Any other pair is allowed only when it is lossless (`lossless` in
 `model/data-flow-domains.ts`; a collation alone and `BOOLEAN` ↔ `TINYINT` are lossless) and is
-refused otherwise, including `ENUM` and `SET` label changes. No number pair is refused for want of
-a predicate.
+refused otherwise, including `ENUM` and `SET` label changes. No number or text pair is refused for
+want of a predicate: `ascii`, `latin1` and `utf8mb3` have a repertoire test and `utf8mb4` needs
+none. A profile's own charset as the target of a change of charset is refused
+(`UnsupportedTypeChange`).
 
-**Predicates** (`tests/native/type-changes.ts`, MySQL 8.4.13.1). `convertible` is a range test;
-`kept` holds when converting back recovers the value. A predicate is left out when the source type
+**Number predicates** (`tests/native/type-changes.ts`, MySQL 8.4.13.1). `convertible` is a range
+test; `kept` holds when converting back recovers the value. A predicate is left out when the source type
 proves it true. The server facts they rest on:
 
 - `DECIMAL` rounds half away from zero; `FLOAT` and `DOUBLE` to integer round half to even.
@@ -816,6 +819,30 @@ proves it true. The server facts they rest on:
   `CASE`. A bare `CASE` is not a `CHECK` expression (errno 3812): it is written `(CASE …) IS NOT
   FALSE`.
 
+**Text predicates** (`textChecks` in `model/data-flow-domains.ts`). Each is left out when the
+declared types prove it.
+
+| Pair                                                 | `convertible`             | `kept`                |
+| ---------------------------------------------------- | ------------------------- | --------------------- |
+| `VARCHAR` → `VARCHAR`, `TEXT` → `TEXT`, `CHAR` → any | the value fits            | none                  |
+| `VARCHAR` ↔ `TEXT` types                             | `RTRIM` of the value fits | the value fits        |
+| `VARCHAR` or `TEXT` → `CHAR`                         | `RTRIM` of the value fits | it ends with no space |
+
+"Fits" is `CHAR_LENGTH` for `CHAR(n)` and `VARCHAR(n)`, and bytes in the target charset for
+`TINYTEXT`, `TEXT` and `MEDIUMTEXT` (255, 65535, 16777215): `LENGTH(c)` in the same charset,
+`CHAR_LENGTH(c)` to `ascii` or `latin1`, else `LENGTH(CAST(c AS CHAR))`. All are exact. A change to
+a narrower charset adds `NOT REGEXP_LIKE(CAST(c AS CHAR), <pattern>, 'c')`. A column without a
+declared charset may hold any character, in any charset.
+
+Server facts (MySQL 8.4.13.1):
+
+- MySQL's `latin1` holds ASCII, U+0081, U+008D, U+008F, U+0090, U+009D, U+00A0 to U+00FF and the 27
+  other characters of cp1252 (every code point to U+FFFF probed).
+- `REGEXP_LIKE` of a `latin1` column against a pattern with a supplementary character fails (errno
+  1267), so the repertoire tests read `CAST(c AS CHAR)`.
+- The strict `MODIFY` cuts excess trailing tabs and line breaks too, also where it refuses excess
+  spaces. The guards count them as part of the value, so they are stricter than the server there.
+
 **Refusals** (`UnsupportedTypeChange`): a conversion that is not lossless on an `AUTO_INCREMENT`
 column or on a child foreign-key column with `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE
 CASCADE | SET NULL | SET DEFAULT`; `TIMESTAMP` to or from another type and `TIME` to `DATE` or
@@ -827,7 +854,8 @@ the migration, numbered in the same sequence; the `ALTER TABLE` of phase 7 start
 
 **Fallback.** `validateFallback` accepts a literal that both the source and the target column
 store unchanged (`storedConstant` and core's `fitsInto`), of the target's JSON form (boolean for
-`BOOLEAN`, number otherwise), `NULL` only when the column is nullable on both sides, and no
+`BOOLEAN`, string for a text type, number otherwise; to or from a narrower charset only printable
+ASCII is proven), `NULL` only when the column is nullable on both sides, and no
 `CHECK` of the target table evaluates to false for it (`IN` and `BETWEEN` are read as comparisons;
 a part core cannot evaluate is left to the server). A decimal or floating source takes no literal of
 2^63 or more into an integer. After phase 4, each fallback writes `UPDATE t SET c = <literal>,

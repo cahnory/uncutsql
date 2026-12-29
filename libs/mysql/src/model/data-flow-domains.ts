@@ -95,24 +95,125 @@ export const domainOfType = (type: DataType): SemanticValueDomain | undefined =>
   } as SemanticValueDomain;
 };
 
-/** Whether the two types hold the same values, so that no conversion happens between them. */
+/** The bytes a character takes at most in each charset. */
+const charWidths: Readonly<Record<string, number>> = {
+  ascii: 1,
+  latin1: 1,
+  utf8mb3: 3,
+  utf8mb4: 4,
+};
+
+export const textTypes: ReadonlySet<string> = new Set(["char", "varchar", ...textRanks]);
+
+type TextType = Extract<DataType, { readonly name: "char" | "varchar" | keyof typeof textBytes }>;
+
+const charsetOf = (type: DataType) => ("charset" in type ? type.charset : undefined);
+
+/** Whether a column of charset `to` holds every character of one of charset `from`. */
+const holdsCharset = (to: string | undefined, from: string | undefined): boolean =>
+  to === undefined ||
+  to === "utf8mb4" ||
+  to === from ||
+  from === "ascii" ||
+  (to === "utf8mb3" && from === "latin1");
+
+/**
+ * How many times more bytes a value can take once converted. A column without a declared charset
+ * may hold any character, in any charset.
+ */
+const byteGrowth = (from: string | undefined, to: string | undefined): number => {
+  const same =
+    from === to ||
+    from === "ascii" ||
+    to === "ascii" ||
+    to === "latin1" ||
+    (from === "utf8mb3" && to === "utf8mb4") ||
+    (from === "utf8mb4" && (to === "utf8mb3" || to === undefined));
+  return same ? 1 : 3;
+};
+
+/** What a value of a text column must satisfy to be stored in another text column. */
+export interface TextChecks {
+  /** The bytes the target holds, when a source value can take more. */
+  readonly bytes?: number;
+  /** The characters the target holds, when a source value can hold more. */
+  readonly characters?: number;
+  /** The target charset, when it does not hold every character of the source. */
+  readonly repertoire?: string;
+  /**
+   * What happens to trailing spaces that do not fit: `VARCHAR` to or from a `TEXT` type cuts them,
+   * and a `CHAR` target drops every one. Absent when they count as part of the value (ADR 0065
+   * Decision 6, Precision m) or the source has none.
+   */
+  readonly spaces?: "cut" | "stripped";
+}
+
+/**
+ * The checks of a conversion between `CHAR`, `VARCHAR` and `TEXT` types; `undefined` for another
+ * pair, and `"unsupported"` to a charset whose characters and widths are not known.
+ */
+export const textChecks = (
+  from: DataType,
+  to: DataType,
+): TextChecks | "unsupported" | undefined => {
+  if (!textTypes.has(from.name) || !textTypes.has(to.name)) {
+    return undefined;
+  }
+  const source = from as TextType;
+  const own = charsetOf(from);
+  const charset = charsetOf(to);
+  if (charset !== undefined && charset !== own && !Object.hasOwn(charWidths, charset)) {
+    return "unsupported";
+  }
+  const length = "length" in source ? source.length : undefined;
+  const limit = textBytes[source.name] ?? Number.POSITIVE_INFINITY;
+  const characters = "length" in to && (length ?? limit) > to.length ? to.length : undefined;
+  const sourceBytes =
+    length === undefined
+      ? limit * byteGrowth(own, charset)
+      : length * (charWidths[charset ?? ""] ?? 4);
+  const targetBytes = textBytes[to.name];
+  const bytes = targetBytes !== undefined && sourceBytes > targetBytes ? targetBytes : undefined;
+  const spaces =
+    from.name === "char"
+      ? undefined
+      : to.name === "char"
+        ? "stripped"
+        : (from.name === "varchar") === (to.name === "varchar")
+          ? undefined
+          : "cut";
+  return {
+    ...(characters === undefined ? {} : { characters }),
+    ...(bytes === undefined ? {} : { bytes }),
+    ...(holdsCharset(charset, own) ? {} : { repertoire: charset! }),
+    ...(spaces === undefined ? {} : { spaces }),
+  };
+};
+
+/**
+ * Whether the two types hold the same values, so that no conversion happens between them. A column
+ * without a declared charset may hold characters that take more bytes in `utf8mb4`.
+ */
 export const sameType = (from: DataType, to: DataType): boolean =>
-  schemaValueEqual(storedType(from), storedType(to)) && narrowCharset(from) === narrowCharset(to);
+  schemaValueEqual(storedType(from), storedType(to)) &&
+  narrowCharset(from) === narrowCharset(to) &&
+  !(to.name in textBytes && charsetOf(from) === undefined && charsetOf(to) === "utf8mb4");
 
 const digitsOf = (type: DataType) =>
   ({ bigint: 20, int: 10, mediumint: 8, smallint: 5, tinyint: 3 })[integerName(type) as "int"];
 
-const characters = (type: DataType): number | undefined => {
-  if (type.name === "char" || type.name === "varchar") {
-    return type.length;
-  }
-  return type.name === "enum"
-    ? Math.max(...type.values.map((value) => [...value].length))
-    : undefined;
-};
-
 /** Whether every value of `from` is stored unchanged, and without error, in `to`. */
 export const lossless = (from: DataType, to: DataType): boolean => {
+  const checks = textChecks(from, to);
+  if (checks !== undefined) {
+    return (
+      checks !== "unsupported" &&
+      checks.characters === undefined &&
+      checks.bytes === undefined &&
+      checks.repertoire === undefined &&
+      checks.spaces !== "stripped"
+    );
+  }
   const charset = narrowCharset(to);
   if (charset !== undefined && charset !== narrowCharset(from)) {
     return false;
@@ -152,18 +253,17 @@ export const lossless = (from: DataType, to: DataType): boolean => {
   if ((from.name === "datetime" || from.name === "timestamp") && to.name === "datetime") {
     return from.fsp <= to.fsp;
   }
-  const length = characters(from);
-  if (to.name === "varchar" || (to.name === "char" && from.name === "char")) {
-    return length !== undefined && length <= to.length;
+  if (from.name !== "enum") {
+    return false;
   }
-  if (textRanks.includes(to.name)) {
-    if (textRanks.includes(from.name)) {
-      return textRanks.indexOf(from.name) <= textRanks.indexOf(to.name);
-    }
-    // A character takes at most four bytes.
-    return length !== undefined && length * 4 <= (textBytes[to.name] ?? Number.POSITIVE_INFINITY);
+  const length = Math.max(...from.values.map((value) => [...value].length));
+  if (to.name === "varchar") {
+    return length <= to.length;
   }
-  return false;
+  // A character takes at most four bytes.
+  return (
+    textRanks.includes(to.name) && length * 4 <= (textBytes[to.name] ?? Number.POSITIVE_INFINITY)
+  );
 };
 
 /** How MySQL converts a value of `from` to `to` when it assigns it. */

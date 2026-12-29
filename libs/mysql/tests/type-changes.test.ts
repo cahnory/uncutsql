@@ -61,9 +61,30 @@ test("mysql: the classification of type changes", () => {
     ["VARCHAR(5)", "VARCHAR(9)", "lossless"],
     ["VARCHAR(5) COLLATE utf8mb4_bin", "VARCHAR(5) COLLATE utf8mb4_0900_ai_ci", "lossless"],
     ["TEXT CHARACTER SET ascii", "TEXT CHARACTER SET utf8mb4", "lossless"],
+    ["VARCHAR(9)", "VARCHAR(5)", "may_fail"],
+    ["CHAR(9)", "CHAR(5)", "may_fail"],
+    ["CHAR(9)", "VARCHAR(9)", "lossless"],
+    ["VARCHAR(9)", "CHAR(9)", "may_lose"],
+    ["VARCHAR(9)", "CHAR(5)", "both"],
+    ["VARCHAR(9)", "TINYTEXT", "lossless"],
+    ["VARCHAR(100)", "TINYTEXT", "both"],
+    ["TINYTEXT", "VARCHAR(255)", "lossless"],
+    ["TINYTEXT", "VARCHAR(100)", "both"],
+    ["TEXT", "TINYTEXT", "may_fail"],
+    ["TINYTEXT", "TEXT", "lossless"],
+    ["TEXT", "LONGTEXT CHARACTER SET utf8mb4", "lossless"],
+    ["TINYTEXT CHARACTER SET latin1", "TINYTEXT CHARACTER SET utf8mb4", "may_fail"],
+    ["TEXT CHARACTER SET latin1", "TEXT CHARACTER SET utf8mb4", "may_fail"],
+    ["MEDIUMTEXT CHARACTER SET latin1", "MEDIUMTEXT CHARACTER SET utf8mb4", "may_fail"],
+    ["TINYTEXT", "TINYTEXT CHARACTER SET utf8mb4", "may_fail"],
+    ["TEXT", "TEXT CHARACTER SET utf8mb4", "may_fail"],
+    ["MEDIUMTEXT", "MEDIUMTEXT CHARACTER SET utf8mb4", "may_fail"],
+    ["LONGTEXT", "LONGTEXT CHARACTER SET utf8mb4", "lossless"],
+    ["VARCHAR(100)", "VARCHAR(100) CHARACTER SET utf8mb4", "lossless"],
+    ["TINYTEXT CHARACTER SET utf8mb3", "TINYTEXT CHARACTER SET utf8mb4", "lossless"],
+    ["VARCHAR(9)", "VARCHAR(9) CHARACTER SET latin1", "may_fail"],
+    ["VARCHAR(9) CHARACTER SET latin1", "VARCHAR(9) CHARACTER SET ascii", "may_fail"],
     // Refused: no predicates yet, or a conversion that reads the session.
-    ["TEXT CHARACTER SET latin1", "TEXT CHARACTER SET utf8mb4", undefined],
-    ["VARCHAR(9)", "VARCHAR(5)", undefined],
     ["INT", "VARCHAR(20)", undefined],
     ["TIMESTAMP", "DATETIME", undefined],
     ["DATETIME", "TIMESTAMP", undefined],
@@ -84,6 +105,53 @@ const refusalsOf = (beforeSql: string, afterSql: string) => {
   assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError, afterSql);
   return result.failure.diagnostics.map(({ code, message }) => `${code}: ${message}`);
 };
+
+test("mysql: text changes ask the failure and loss questions of their guards", () => {
+  const guardsOf = (from: string, to: string, resolutions: Resolutions) =>
+    scriptStatements(
+      migrationScript(
+        modelOf(`CREATE TABLE t (c ${from})`),
+        modelOf(`CREATE TABLE t (c ${to})`),
+        resolutions,
+      ),
+    ).slice(0, -1);
+  const guard = (number: number, predicate: string) =>
+    `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_${number} CHECK (${predicate})`;
+  assert.deepEqual(
+    guardsOf("VARCHAR(9)", "VARCHAR(5)", { "t.c:failure": { action: "accept_failure" } }),
+    [guard(1, "CHAR_LENGTH(c) <= 5")],
+  );
+  assert.deepEqual(
+    guardsOf("VARCHAR(9)", "VARCHAR(5)", { "t.c:failure": { fallback: { literal: "it's" } } }),
+    ["UPDATE t SET c = 'it''s' WHERE NOT CHAR_LENGTH(c) <= 5", guard(1, "CHAR_LENGTH(c) <= 5")],
+  );
+  assert.deepEqual(guardsOf("VARCHAR(9)", "CHAR(9)", { "t.c:loss": { action: "guard" } }), [
+    guard(1, "CHAR_LENGTH(c) = CHAR_LENGTH(RTRIM(c))"),
+  ]);
+  assert.deepEqual(
+    guardsOf("VARCHAR(9)", "CHAR(9)", { "t.c:loss": { action: "accept_loss" } }),
+    [],
+  );
+});
+
+test("mysql: the guard of each text change is plumbing", () => {
+  // A failure guard, and a loss guard where trailing spaces can be cut.
+  for (const [from, to, count] of [
+    ["TEXT", "VARCHAR(9) CHARACTER SET ascii", 2],
+    ["TEXT", "VARCHAR(9) CHARACTER SET latin1", 2],
+    ["TEXT", "TINYTEXT CHARACTER SET utf8mb3", 1],
+  ] as const) {
+    const before = `CREATE TABLE t (c ${from})`;
+    const script = migrationScript(modelOf(before), modelOf(`CREATE TABLE t (c ${to})`), {
+      "t.c:failure": { action: "accept_failure" },
+      "t.c:loss": { action: "guard" },
+    });
+    const guards = flowsOf(`${before};\n${script}`).flatMap((flow) =>
+      flow._tag === "DataFlow" ? [flow.guard?.kind] : [],
+    );
+    assert.deepEqual(guards.filter(Boolean), Array(count).fill("type_change"), script);
+  }
+});
 
 test("mysql: refused changes name the restriction and the remedy", () => {
   const remedy =
@@ -150,6 +218,10 @@ test("mysql: a fallback fits when the source can hold it and converts to it exac
     ["BIGINT", "INT, CHECK (c > 0)", null],
     // A CHECK core cannot evaluate is left to the server.
     ["BIGINT", "INT, CHECK (ABS(c) > 5)", 1],
+    ["VARCHAR(9)", "VARCHAR(3)", "abc"],
+    ["TEXT", "TINYTEXT", ""],
+    ["VARCHAR(9)", "CHAR(3)", "ab"],
+    ["VARCHAR(9)", "VARCHAR(3), CHECK (c <> 'x')", "y"],
   ] as const) {
     assert.equal(reasonOf(from, to, value), undefined, `${from} → ${to}: ${value}`);
   }
@@ -181,6 +253,14 @@ test("mysql: a refused fallback says why", () => {
     ["BIGINT", "INT, CHECK (c NOT BETWEEN 0 AND 9)", 9, check],
     ["BIGINT", "INT, CHECK (c IS NOT NULL)", null, check],
     ["BIGINT", "INT GENERATED ALWAYS AS (1) STORED", 1, /generated column/],
+    ["VARCHAR(9)", "VARCHAR(3)", "abcd", target],
+    ["VARCHAR(9)", "VARCHAR(3)", "abc ", target],
+    ["VARCHAR(9)", "CHAR(3)", "a ", target],
+    ["VARCHAR(9)", "VARCHAR(3)", 1, target],
+    ["VARCHAR(9)", "VARCHAR(3) CHARACTER SET latin1", "é", target],
+    ["CHAR(9)", "VARCHAR(3)", "a ", source],
+    ["INT", "VARCHAR(3)", "a", source],
+    ["VARCHAR(9)", "VARCHAR(3) COLLATE utf8mb4_0900_bin, CHECK (c <> 'x')", "x", check],
   ] as const) {
     assert.match(reasonOf(from, to, value) ?? "", reason, `${from} → ${to}: ${value}`);
   }
@@ -262,6 +342,22 @@ test("mysql: the generated fallback script holds nothing authored", () => {
     [before1, after1, { "t.a:failure": { fallback: { literal: 0 } } }],
     [before1, after1, { "t.a:failure": { fallback: { literal: null } } }],
     [fallbackBefore, fallbackAfter, fallbackResolutions],
+    // A change of charset alone, and one to CHAR, are conversions the answers explain.
+    [
+      "CREATE TABLE t (a TEXT)",
+      "CREATE TABLE t (a TEXT CHARACTER SET utf8mb4)",
+      { "t.a:failure": { action: "accept_failure" } },
+    ],
+    [
+      "CREATE TABLE t (a TEXT)",
+      "CREATE TABLE t (a TEXT CHARACTER SET utf8mb4)",
+      { "t.a:failure": { fallback: { literal: "x" } } },
+    ],
+    [
+      "CREATE TABLE t (a VARCHAR(9))",
+      "CREATE TABLE t (a CHAR(9))",
+      { "t.a:loss": { action: "accept_loss" } },
+    ],
   ] as const) {
     const script = migrationScript(modelOf(beforeSql), modelOf(afterSql), resolutions);
     assert.deepEqual(reviewed(beforeSql, afterSql, resolutions, script), {

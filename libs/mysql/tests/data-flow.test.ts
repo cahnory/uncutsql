@@ -177,7 +177,21 @@ test("mysql: MODIFY and CHANGE convert a column whose data type changes", () => 
   ]);
   assert.deepEqual(
     steps(`${base} ALTER TABLE t MODIFY COLUMN b VARCHAR(10) CHARACTER SET latin1;`),
-    [converted("b", read("b"))],
+    [
+      converted(
+        "b",
+        {
+          _tag: "Convert",
+          failure: "garbage",
+          from: "VARCHAR(10)",
+          kind: "implicit",
+          mayError: true,
+          to: "VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci",
+          value: read("b"),
+        },
+        "may_fail",
+      ),
+    ],
   );
   assert.deepEqual(steps(`${base} ALTER TABLE t MODIFY COLUMN c TINYINT;`), [
     converted("c", read("c"), "lossless"),
@@ -368,6 +382,25 @@ test("mysql: UPDATE lowers columns, literals, conversions, CASE and functions", 
     const name = assignment[0]!;
     assert.equal((set(assignment, name) as { _tag: string })._tag, "Opaque", assignment);
   }
+});
+
+test("mysql: an assignment between text charsets converts only when bytes can grow", () => {
+  const tables = `CREATE TABLE t (
+    u TINYTEXT, m TINYTEXT CHARACTER SET utf8mb4,
+    l TINYTEXT CHARACTER SET latin1, w TEXT CHARACTER SET utf8mb4
+  );`;
+  const mayError = (source: string, target: string) =>
+    (
+      bare(values(`${tables} UPDATE t SET ${target} = ${source};`)[target]) as {
+        readonly mayError: boolean;
+      }
+    ).mayError;
+  // A column without a declared charset may hold characters that take more bytes in utf8mb4.
+  assert.equal(mayError("u", "m"), true);
+  // Every latin1 TINYTEXT fits a utf8mb4 TEXT.
+  assert.equal(mayError("l", "w"), false);
+  assert.equal(mayError("l", "m"), true);
+  assert.equal(mayError("u", "w"), false);
 });
 
 test("mysql: a literal the column would store differently is altered", () => {

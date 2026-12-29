@@ -20,6 +20,7 @@ import {
   isLabelled,
   sameType,
   storedConstant,
+  textTypes,
   typeLabel,
   typeOf,
 } from "./data-flow-domains.ts";
@@ -65,15 +66,6 @@ const numeric: ReadonlySet<string> = new Set([
   "tinyint",
   "year",
 ]);
-const textual: ReadonlySet<string> = new Set([
-  "char",
-  "longtext",
-  "mediumtext",
-  "text",
-  "tinytext",
-  "varchar",
-]);
-
 const boundColumn = (value: Expression, context: ValueContext) =>
   value._tag === "ColumnReference"
     ? context.table?.columns.find((column) => column.key === foldKey(value.column))
@@ -202,7 +194,7 @@ const textArgument = (value: Expression, context: ValueContext): Typed | undefin
     return { type, value: literal(constant, type) };
   }
   const found = typed(value, context);
-  return found && textual.has(found.type.name) ? found : undefined;
+  return found && textTypes.has(found.type.name) ? found : undefined;
 };
 
 /** A literal integer of at least `least`. */
@@ -451,7 +443,7 @@ const comparisons: Readonly<Record<string, Comparison>> = {
  */
 const exactComparison = (column: DatabaseColumn): boolean => {
   const type = typeOf(column);
-  if (!textual.has(type.name) && type.name !== "enum" && type.name !== "set") {
+  if (!textTypes.has(type.name) && type.name !== "enum" && type.name !== "set") {
     return type.name !== "json";
   }
   const { collation } = type as { readonly collation?: string };
