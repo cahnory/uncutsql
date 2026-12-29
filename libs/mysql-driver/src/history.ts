@@ -388,6 +388,12 @@ export const startProgress = (
       ${json(state.snapshot)}, ${json(state.fingerprint)}, NULL, UTC_TIMESTAMP(6))`,
   ]);
 
+const progressUpdate = (id: number, done: number, state: LiveState): string =>
+  `UPDATE \`${progressTable}\` SET statements_done = ${done},
+      database_json = ${json(state.snapshot)}, catalog_json = ${json(state.fingerprint)},
+      last_error = NULL, updated_at = UTC_TIMESTAMP(6)
+    WHERE id = ${id}`;
+
 /** Moves the progress row to `done` statements with the live state after them. */
 export const updateProgress = (
   session: MysqlSession,
@@ -395,12 +401,26 @@ export const updateProgress = (
   done: number,
   state: LiveState,
 ): Effect.Effect<void, MysqlExecutionError> =>
-  transaction(session, "Record migration progress", [
-    `UPDATE \`${progressTable}\` SET statements_done = ${done},
-      database_json = ${json(state.snapshot)}, catalog_json = ${json(state.fingerprint)},
-      last_error = NULL, updated_at = UTC_TIMESTAMP(6)
-    WHERE id = ${id}`,
-  ]);
+  transaction(session, "Record migration progress", [progressUpdate(id, done, state)]);
+
+/**
+ * The same update inside the open transaction of a statement group, which must change exactly the
+ * progress row.
+ */
+export const updateProgressInGroup = (
+  session: MysqlSession,
+  id: number,
+  done: number,
+  state: LiveState,
+): Effect.Effect<void, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const label = "Record migration progress";
+    yield* query(session, progressUpdate(id, done, state), label);
+    const [row] = yield* query(session, "SELECT ROW_COUNT() AS affected", label);
+    if (Number(row?.["affected"]) !== 1) {
+      return yield* fail(`${label}: expected to change one row, not ${String(row?.["affected"])}`);
+    }
+  });
 
 /** Records the error that stopped the migration in its progress row. */
 export const recordProgressError = (

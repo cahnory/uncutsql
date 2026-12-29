@@ -1,6 +1,7 @@
 // The MySQL 8.4 LTS driver (ADR 0010): the migration executor. `apply` and `rollback` follow the
 // PostgreSQL driver's loop with Decision 7's differences: a session-level GET_LOCK held for the
-// whole run, and each file run statement by statement with a progress row. `adopt`, `compact` and
+// whole run, and each file run step by step with a progress row: a statement, or a transaction
+// group of data statements (ADR 0065 Decision 4). `adopt`, `compact` and
 // `extract` are not exported. This entry point exposes no mysql2 type.
 
 import { Effect } from "effect";
@@ -44,6 +45,7 @@ import {
   releaseLock,
   startProgress,
   updateProgress,
+  updateProgressInGroup,
 } from "./history.ts";
 import type { HistoryRules, HistoryState, LiveState } from "./history.ts";
 import { StatementHook } from "./hook.ts";
@@ -54,6 +56,7 @@ import type { MysqlDriverProfile } from "./profile.ts";
 import { differsMessage, resumption } from "./progress.ts";
 import { excerpt, scriptProtocol } from "./script.ts";
 import type { ScriptProtocol, ScriptStatement } from "./script.ts";
+import { committedRange, endsStep, runGroup, splitSteps } from "./steps.ts";
 
 export {
   checkNameCase,
@@ -91,7 +94,7 @@ export type {
 // checker export.
 export type { ExternalCatalogQueries } from "./externals.ts";
 export { checkScript, splitScript } from "./script.ts";
-export type { ScriptGuard, ScriptStatement } from "./script.ts";
+export type { ScriptGuard, ScriptStatement, ScriptWrite } from "./script.ts";
 
 const reservedPrefix = "__uncutsql_";
 
@@ -193,10 +196,6 @@ const stateOf = (inspection: Inspection): LiveState => ({
   fingerprint: inspection.fingerprint,
   snapshot: inspection.live.schema,
 });
-
-/** `statements 1–3`, `statement 1` or `no statement`. */
-const committedRange = (done: number): string =>
-  done === 0 ? "no statement" : done === 1 ? "statement 1" : `statements 1–${done}`;
 
 /** Decision 3's message for statement `statement` failing with `cause`. */
 const statementMessage = (
@@ -329,6 +328,8 @@ const runMigrations = <V extends Error, RV>(
     const hook = yield* StatementHook;
     const appliedIds: number[] = [];
     let currentId: number | undefined;
+    // Set when a group's outcome is unknown: the connection is closed, and nothing more runs on it.
+    let abandoned = false;
 
     const verifyDesired = (live: LiveSchema) =>
       Effect.gen(function* () {
@@ -537,19 +538,23 @@ const runMigrations = <V extends Error, RV>(
             }
             const id = next.id;
             const total = statements.length;
+            const steps = splitSteps(statements);
             let from = 0;
             if (progress === undefined) {
               yield* startProgress(session, next, direction, total, stateOf(actual));
             } else {
               const done = progress.statementsDone;
-              if (total !== progress.statementsTotal) {
+              if (total !== progress.statementsTotal || !endsStep(steps, done)) {
                 return yield* fail("Unrecognized migration-progress row");
               }
               from = done;
               // After the last statement, only the verification below remains: it runs again
               // on the live state (a failed one may have been fixed since).
               if (done < total || !(down || id === lastId)) {
-                const following = statements[done];
+                // Only a DDL step can have run without its progress update: a group commits
+                // with it (ADR 0065 Decision 4.4).
+                const following =
+                  statements[done]?.write === undefined ? statements[done] : undefined;
                 const decision = resumption(
                   progress.state,
                   stateOf(actual),
@@ -573,7 +578,29 @@ const runMigrations = <V extends Error, RV>(
                 }
               });
             let state = actual;
-            for (const statement of statements.slice(from)) {
+            for (const step of steps.filter((candidate) => candidate[0].number > from)) {
+              const [statement] = step;
+              if (statement.write !== undefined) {
+                const last = step.at(-1)!.number;
+                state = yield* runGroup({
+                  abandon: Effect.sync(() => {
+                    abandoned = true;
+                    session.destroy();
+                  }),
+                  after: (number) => runHook("after", number),
+                  before: (number) => runHook("before", number),
+                  connection: session,
+                  down,
+                  group: step,
+                  inspect: inspect(driver, session, databases),
+                  migrationId: id,
+                  recordError: (message) => recordProgressError(session, id, message),
+                  total,
+                  updateProgress: (inspection) =>
+                    updateProgressInGroup(session, id, last, stateOf(inspection)),
+                });
+                continue;
+              }
               yield* runHook("before", statement.number);
               yield* Effect.tryPromise({
                 catch: (cause) => cause,
@@ -655,7 +682,11 @@ const runMigrations = <V extends Error, RV>(
             restore(
               acquireLock(session, parsed.database, lock, driver.profile.lock, options.onLockWait),
             ),
-            () => Effect.ensuring(restore(underLock), releaseLock(session, lock)),
+            () =>
+              Effect.ensuring(
+                restore(underLock),
+                Effect.suspend(() => (abandoned ? Effect.void : releaseLock(session, lock))),
+              ),
           ),
         );
       }),
@@ -695,7 +726,7 @@ export const mysqlExecutor = (
   const driver: Driver = {
     history: { dialect: profile.dialect.name, introspection: profile.introspection },
     profile,
-    script: scriptProtocol(profile.trivia),
+    script: scriptProtocol(profile.trivia, profile.dataStatements),
   };
   return {
     apply: (target, migrations, desired, verifySchema, checkpoint, options) =>

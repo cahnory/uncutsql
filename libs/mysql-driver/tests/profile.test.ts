@@ -483,9 +483,12 @@ test("fingerprint: the profile's statements replace MySQL's, and a kind may have
 // trivia.
 
 test("trivia: the script protocol splits and refuses with the grammar's comment rules", async () => {
-  const derived = scriptProtocol({
-    rejected: [{ message: "X comments are not supported", prefix: "/*X!" }],
-  });
+  const derived = scriptProtocol(
+    {
+      rejected: [{ message: "X comments are not supported", prefix: "/*X!" }],
+    },
+    false,
+  );
   const statements = await run(derived.splitScript("/*!50100 a; */ DO 1; /*+ b */ DO 2"));
   assert.deepEqual(
     statements.map(({ sql }) => sql),
@@ -501,7 +504,7 @@ test("trivia: the script protocol splits and refuses with the grammar's comment 
   ]);
 
   // MySQL's protocol uses the grammar's server-neutral messages.
-  const mysql = scriptProtocol(mysqlProfile.trivia);
+  const mysql = scriptProtocol(mysqlProfile.trivia, true);
   assert.equal(
     (await flip(mysql.splitScript("DO /*!1 */ 1"))).message,
     "Invalid migration script: version comments are not supported: the server executes their content (offset 3)",

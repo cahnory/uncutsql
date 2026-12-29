@@ -44,12 +44,24 @@ export interface ScriptGuard {
   readonly table: string;
 }
 
+/** The table a data statement writes, as the server reads its names. */
+export interface ScriptWrite {
+  /** Absent for a table of the connection's database. */
+  readonly database?: string;
+  readonly table: string;
+}
+
 /** One statement of a migration script, numbered from 1 over the whole script. */
 export interface ScriptStatement {
   /** Present when the statement is one of Decision 4's guard forms. */
   readonly guard?: ScriptGuard;
   readonly number: number;
   readonly sql: string;
+  /**
+   * Present for `INSERT`, `UPDATE` and `DELETE`, which do not commit implicitly: they run in a
+   * transaction group (ADR 0065 Decision 4).
+   */
+  readonly write?: ScriptWrite;
 }
 
 /** A script that fails the protocol: "Invalid migration script: <reason>". */
@@ -302,6 +314,118 @@ const allowed = (tokens: readonly Token[]): boolean => {
   }
 };
 
+/** `[database.]table` at `index`, and the index after it. */
+const tableAt = (
+  { sql, tokens }: Statement,
+  index: number,
+): { readonly next: number; readonly write: ScriptWrite } | undefined => {
+  const base = tokens[0]!.start;
+  const text = (token: Extract<Token, { kind: "quoted" | "word" }>) =>
+    token.kind === "quoted" ? token.value : sql.slice(token.start - base, token.end - base);
+  const first = tokens[index];
+  if (!isName(first)) {
+    return undefined;
+  }
+  const second = tokens[index + 2];
+  return symbolAt(tokens, index + 1) === "." && isName(second)
+    ? { next: index + 3, write: { database: text(first), table: text(second) } }
+    : { next: index + 1, write: { table: text(first) } };
+};
+
+/** The index after the parenthesized group that opens at `index`. */
+const groupEnd = (tokens: readonly Token[], index: number): number | undefined => {
+  if (symbolAt(tokens, index) !== "(") {
+    return undefined;
+  }
+  let depth = 0;
+  for (let next = index; next < tokens.length; next++) {
+    const symbol = symbolAt(tokens, next);
+    depth += symbol === "(" ? 1 : symbol === ")" ? -1 : 0;
+    if (depth === 0) {
+      return next + 1;
+    }
+  }
+  return undefined;
+};
+
+/** The clauses of `UPDATE` and `DELETE` that are not allowed (none of them is inside parentheses). */
+const refusedClauses = new Set(["limit", "order", "returning"]);
+
+const hasRefusedClause = (tokens: readonly Token[], index: number): boolean => {
+  let depth = 0;
+  return tokens.slice(index).some((token) => {
+    if (token.kind === "symbol") {
+      depth += token.value === "(" ? 1 : token.value === ")" ? -1 : 0;
+    }
+    return depth === 0 && token.kind === "word" && refusedClauses.has(token.value);
+  });
+};
+
+/** Whether the tokens from `index` are `[(column, …)] VALUES (…)[, (…)]…` and nothing else. */
+const insertsRows = (tokens: readonly Token[], index: number): boolean => {
+  let next = index;
+  if (symbolAt(tokens, next) === "(") {
+    // A column list, not a parenthesized query.
+    if (["select", "table", "values", "with"].includes(wordAt(tokens, next + 1) ?? "")) {
+      return false;
+    }
+    next = groupEnd(tokens, next) ?? tokens.length;
+  }
+  if (wordAt(tokens, next) !== "values") {
+    return false;
+  }
+  let end = groupEnd(tokens, next + 1);
+  while (end !== undefined && symbolAt(tokens, end) === ",") {
+    end = groupEnd(tokens, end + 1);
+  }
+  return end === tokens.length;
+};
+
+/**
+ * The written table of the single-table `INSERT INTO … VALUES`, `UPDATE … SET` and `DELETE FROM`
+ * forms (ADR 0065 Decision 3.1), with no modifier or other clause.
+ */
+const writeOf = (statement: Statement): ScriptWrite | undefined => {
+  const { tokens } = statement;
+  switch (wordAt(tokens, 0)) {
+    case "insert": {
+      const target = wordAt(tokens, 1) === "into" ? tableAt(statement, 2) : undefined;
+      return target !== undefined && insertsRows(tokens, target.next) ? target.write : undefined;
+    }
+    case "update": {
+      const target = tableAt(statement, 1);
+      if (target === undefined) {
+        return undefined;
+      }
+      const set = wordAt(tokens, target.next) === "as" ? target.next + 2 : target.next;
+      return wordAt(tokens, set) === "set" && !hasRefusedClause(tokens, set + 1)
+        ? target.write
+        : undefined;
+    }
+    case "delete": {
+      const target = wordAt(tokens, 1) === "from" ? tableAt(statement, 2) : undefined;
+      if (target === undefined) {
+        return undefined;
+      }
+      return target.next === tokens.length ||
+        (wordAt(tokens, target.next) === "where" && !hasRefusedClause(tokens, target.next + 1))
+        ? target.write
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** Whether the statement is `TRUNCATE [TABLE] [database.]table`. */
+const truncates = (statement: Statement): boolean => {
+  const { tokens } = statement;
+  return (
+    wordAt(tokens, 0) === "truncate" &&
+    tableAt(statement, wordAt(tokens, 1) === "table" ? 2 : 1)?.next === tokens.length
+  );
+};
+
 /** One line of at most 80 characters of a statement, for error messages. */
 export const excerpt = (sql: string): string => {
   const line = sql.replace(/\s+/g, " ");
@@ -310,6 +434,7 @@ export const excerpt = (sql: string): string => {
 
 const checkStatement = (
   statement: Statement,
+  dataStatements: boolean,
 ): Effect.Effect<ScriptStatement, MysqlExecutionError> => {
   const { tokens } = statement;
   const recognized = guardOf(statement);
@@ -333,7 +458,13 @@ const checkStatement = (
       );
     }
   }
-  if (recognized === undefined && !allowed(tokens)) {
+  const write = dataStatements ? writeOf(statement) : undefined;
+  if (
+    recognized === undefined &&
+    write === undefined &&
+    !allowed(tokens) &&
+    !(dataStatements && truncates(statement))
+  ) {
     return Effect.fail(
       invalid(
         `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
@@ -344,6 +475,7 @@ const checkStatement = (
     ...(recognized === undefined ? {} : { guard: recognized.guard }),
     number: statement.number,
     sql: statement.sql,
+    ...(write === undefined ? {} : { write }),
   });
 };
 
@@ -434,15 +566,17 @@ export interface ScriptProtocol {
 
 /**
  * The script protocol of a trivia record (the grammar's): `#`, `-- ` and non-nesting block
- * comments are skipped, and each rejected opening fails with its message and offset.
+ * comments are skipped, and each rejected opening fails with its message and offset. The data
+ * statements are allowed only with `dataStatements`.
  */
-export const scriptProtocol = (trivia: MysqlTrivia): ScriptProtocol => {
+export const scriptProtocol = (trivia: MysqlTrivia, dataStatements: boolean): ScriptProtocol => {
   const scanner = scannerOf(trivia);
   return {
     checkScript: (source) =>
       Effect.flatMap(
         Effect.suspend(() => Effect.fromResult(split(source, scanner))),
-        (statements) => Effect.forEach(statements, checkStatement),
+        (statements) =>
+          Effect.forEach(statements, (statement) => checkStatement(statement, dataStatements)),
       ),
     splitScript: (source) =>
       Effect.suspend(() =>
@@ -456,7 +590,7 @@ export const scriptProtocol = (trivia: MysqlTrivia): ScriptProtocol => {
   };
 };
 
-const mysqlProtocol = scriptProtocol(mysqlTrivia);
+const mysqlProtocol = scriptProtocol(mysqlTrivia, true);
 
 /**
  * Splits a script into its statements with a scanner built on MySQL's trivia (`#`, `-- ` and

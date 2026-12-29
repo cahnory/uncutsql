@@ -35,6 +35,7 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
 | `fingerprint`        | `FingerprintQueries`                                                | MySQL 8.4's four statements                                           |
 | `trivia`             | `MysqlTrivia` (from `@uncutsql/mysql/tokens`)                       | `mysqlTrivia`: `/*!` and `/*+` rejected                               |
 | `guard`              | `MysqlGuardRules`: `{ drop, violationErrno }`                       | `dropCheck` and 3819 (`ER_CHECK_CONSTRAINT_VIOLATED`)                 |
+| `dataStatements`     | `boolean`                                                           | `true` (MariaDB: `false`)                                             |
 | `lock`               | `MysqlLockRules`: `{ timeout, withoutTimeLimit(select) }`           | `-1` and the `SET_VAR(max_execution_time = 0)` hint                   |
 
 - **`dialect`.** `name` is the executor's `dialect` and the value that history rows must hold and
@@ -77,6 +78,11 @@ each field neutrally.
   a positive one is issued again while the result is `0`. `withoutTimeLimit` rewrites the wait's
   `SELECT` so that the server's statement time limit cannot end it. Breaking: a hand-written
   `MysqlDriverProfile` must provide `lock`.
+
+- **`dataStatements`** (ADR 0065 Decision 4.6). Whether the script protocol admits `INSERT`,
+  `UPDATE`, `DELETE` and `TRUNCATE`; `scriptProtocol(trivia, dataStatements)`. Breaking: a
+  hand-written `MysqlDriverProfile` must provide it, and `ScriptStatement` gains `write`
+  (`ScriptWrite`).
 
 Not in the profile: the messages that name MySQL.
 
@@ -129,7 +135,8 @@ Under the lock, each file:
 1. rechecks the history tip, and verifies the live model (`verifySchema(…, "applied")`) and the
    exact catalog fingerprint against the last recorded state;
 2. inserts its row in `__uncutsql_progress`;
-3. runs each statement, then inspects and updates the progress row in its own transaction;
+3. runs each step (`src/steps.ts`): a statement, then an inspection and the progress update in
+   its own transaction; or a statement group (below);
 4. on the last file, verifies `canonicalDatabaseSchema(desired, defaults)`; a rollback verifies
    the previous recorded state instead;
 5. inserts (up) or deletes (down) its `__uncutsql_migrations` row and deletes the progress row in
@@ -140,6 +147,31 @@ the connection's database must hold no table or view, and no declared database m
 `checkpoint` reads only the history table, without the lock; a missing table is
 `{ id: 0, sha256: null }`.
 
+## Statement groups
+
+ADR 0065 Decision 4. Consecutive `INSERT`, `UPDATE` and `DELETE` statements are one group;
+`TRUNCATE` commits implicitly and is a step of its own, as DDL is. A group runs as:
+
+1. `INFORMATION_SCHEMA.TABLES.ENGINE` of every written table must be `InnoDB` (a view and a
+   missing table are refused);
+2. `START TRANSACTION` and the statements (`StatementHook` fires around each);
+3. one inspection, then the progress `UPDATE` to the group's last statement, whose `ROW_COUNT()`
+   must be 1;
+4. `COMMIT`.
+
+A known failure runs `ROLLBACK` and `SHOW WARNINGS`, then records `last_error`. A failed `COMMIT`,
+`ROLLBACK` or `SHOW WARNINGS`, or warning 1196, is an unknown outcome: the connection is
+destroyed and nothing more runs on it, `RELEASE_LOCK` included.
+
+| Failure                       | Message                                                                                                                                                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| statement                     | "Migration 3 stopped at statement 6 of 9 (excerpt): server message. Statements 5–6 were rolled back with their group; statements 1–4 are committed. Fix the cause, then run apply again to resume at statement 5." |
+| before any statement ran      | "Migration 3 stopped before statement 5 of 9: app.t is not an InnoDB table. No statement of its group ran; …"                                                                                                      |
+| inspection or progress update | "Migration 3 stopped after statement 7 of 9: cause. Statements 5–7 were rolled back with their group; …"                                                                                                           |
+| unknown outcome               | "Migration 3 stopped while committing statements 5–7 of 9: cause. The outcome of statements 5–7 is unknown; statements 1–4 are committed. Run apply again to resume from the recorded progress."                   |
+
+A rollback says "The rollback of migration 3" and "run down again".
+
 ## Partial failure and resumption
 
 MySQL commits each DDL statement, so a file can stop part way, in either direction. Its progress
@@ -149,6 +181,10 @@ history row, so `checkpoint` still returns it. A partial migration is completed 
 direction: an up by `apply`, a down by `down`, because a down script assumes a complete up. There is
 no command to discard a partial migration; restoring the database from a backup is the remedy when
 it cannot be completed.
+
+A progress row ends at a step boundary; one inside a group is "Unrecognized migration-progress
+row". A group commits with its progress, so only a DDL step can have run without its update. A
+`TRUNCATE` whose update was lost leaves the live state equal and runs again.
 
 | Message                                                                                                                                                                                                                                                        | Remedy                                                                    |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -257,7 +293,10 @@ driver fails with "@uncutsql/mysql targets MySQL 8.4 LTS" (`src/connection.ts`,
 tokens are refused. Each statement must start with `CREATE DATABASE`, `ALTER DATABASE`,
 `DROP DATABASE`, `CREATE TABLE` (no `TEMPORARY`, `LIKE` or `SELECT`), `DROP TABLE`,
 `RENAME TABLE`, `ALTER TABLE`, `CREATE [SQL SECURITY {DEFINER | INVOKER}] VIEW` or `DROP VIEW`,
-or be exactly a drop guard:
+or, under the profile's `dataStatements`, be `INSERT INTO t [(columns)] VALUES (…), …`,
+`UPDATE t [AS a] SET …` or `DELETE FROM t [WHERE …]` without `ORDER BY`, `LIMIT` or `RETURNING`,
+or `TRUNCATE [TABLE] t`; modifiers, several tables, other sources and `ON DUPLICATE KEY UPDATE`
+are refused. It can also be exactly a drop guard:
 `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` or `… CHECK (col IS NULL)`. No
 statement may name `__uncutsql_migrations`, `__uncutsql_progress` or another `__uncutsql_`
 identifier outside a guard. This protocol targets trusted, generated migrations; it is not a

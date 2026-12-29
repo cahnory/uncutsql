@@ -1782,21 +1782,139 @@ native(
   },
 );
 
-native("a data statement is refused before any write", async () => {
+native("a data statement outside the subset is refused before any write", async () => {
   await withTarget(async (client, target) => {
     const files = [
       migrationSource({
         down: { reason: "Fixture has no rollback SQL." },
         id: 1,
-        up: "CREATE TABLE t (a INT);\nINSERT INTO t VALUES (1)",
+        up: "CREATE TABLE t (a INT);\nINSERT IGNORE INTO t VALUES (1)",
       }),
     ];
     assert.equal(
       (await applyFailure(target, files, modelOf("CREATE TABLE t (a INT)"))).message,
-      "Invalid migration script: statement 2 is not allowed in a migration: INSERT INTO t VALUES (1)",
+      "Invalid migration script: statement 2 is not allowed in a migration: INSERT IGNORE INTO t VALUES (1)",
     );
     for (const table of ["t", "__uncutsql_migrations", "__uncutsql_progress"]) {
       assert.equal(await tableExists(client, table), false, table);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Statement groups (ADR 0065 Decision 4).
+
+const valuesOf = async (client: Connection) =>
+  (await rowsOf(client, "SELECT x FROM t ORDER BY x")).map((row) => row["x"]);
+
+/** Kills the driver's session, the only other one on the harness client's database. */
+const killDriver = async (client: Connection) => {
+  const [session] = await rowsOf(
+    client,
+    "SELECT ID AS id FROM information_schema.processlist WHERE DB = DATABASE() AND ID <> CONNECTION_ID()",
+  );
+  await client.query(`KILL ${Number(session!["id"])}`);
+};
+
+native("groups: a file mixing DDL and data statements applies and rolls back", async () => {
+  const up = [
+    "CREATE TABLE t (x INT, y INT)",
+    "INSERT INTO t (x) VALUES (0), (1), (2)",
+    "UPDATE t SET x = x + 1",
+    "DELETE FROM t WHERE x = 1",
+    "ALTER TABLE t ADD COLUMN z INT",
+    "UPDATE t AS a SET a.z = a.x",
+  ];
+  const file = migrationSource({
+    down: "UPDATE t SET x = x - 1;\nTRUNCATE TABLE t;\nDROP TABLE t",
+    id: 1,
+    up: up.join(";\n"),
+  });
+  const desired = modelOf("CREATE TABLE t (x INT, y INT, z INT)");
+  await withTarget(async (client, target) => {
+    assert.deepEqual(await apply(target, [file], desired), { appliedIds: [1], lastAppliedId: 1 });
+    assert.deepEqual(await valuesOf(client), [2, 3]);
+    assert.deepEqual(await rowsOf(client, "SELECT z FROM t ORDER BY z"), [{ z: 2 }, { z: 3 }]);
+    assert.equal(await progressRow(client), undefined);
+    assert.deepEqual(await Effect.runPromise(rollback(target, file, { tables: [] })), {
+      appliedIds: [],
+      lastAppliedId: 0,
+      rolledBackId: 1,
+    });
+    assert.equal(await tableExists(client, "t"), false);
+  });
+});
+
+const groupFirst = source(
+  1,
+  "CREATE TABLE t (x INT);\nCREATE TABLE p (k INT PRIMARY KEY);\nINSERT INTO t VALUES (0)",
+);
+const groupModel = modelOf("CREATE TABLE t (x INT); CREATE TABLE p (k INT PRIMARY KEY)");
+
+native("groups: a failing statement rolls its group back and applies once on rerun", async () => {
+  const second = source(2, "UPDATE t SET x = x + 1;\nINSERT INTO p VALUES (1)");
+  await withTarget(async (client, target) => {
+    await apply(target, [groupFirst], groupModel);
+    await client.query("INSERT INTO p VALUES (1)");
+    const error = await applyFailure(target, [groupFirst, second], groupModel);
+    assert.equal(
+      error.message,
+      "Migration 2 stopped at statement 2 of 2 (INSERT INTO p VALUES (1)): Duplicate entry '1' for key 'p.PRIMARY'. Statements 1–2 were rolled back with their group; no statement is committed. Fix the cause, then run apply again to resume at statement 1.",
+    );
+    assert.deepEqual(await valuesOf(client), [0]);
+    const row = await progressRow(client);
+    assert.deepEqual([row!["statements_done"], row!["last_error"]], [0, error.message]);
+    await client.query("DELETE FROM p");
+    await apply(target, [groupFirst, second], groupModel);
+    assert.deepEqual(await valuesOf(client), [1]);
+  });
+});
+
+for (const [name, statement, point, done] of [
+  ["inside a group", 1, "after", 0],
+  ["between a group's COMMIT and the next step", 3, "before", 2],
+] as const) {
+  native(`groups: a connection killed ${name} resumes and applies once`, async () => {
+    const second = source(
+      2,
+      "UPDATE t SET x = x + 1;\nINSERT INTO p VALUES (1);\nCREATE TABLE u (a INT)",
+    );
+    const desired = modelOf(
+      "CREATE TABLE t (x INT); CREATE TABLE p (k INT PRIMARY KEY); CREATE TABLE u (a INT)",
+    );
+    await withTarget(async (client, target) => {
+      await apply(target, [groupFirst], groupModel);
+      await Effect.runPromise(
+        Effect.flip(
+          applyHooked(target, [groupFirst, second], desired, async (event) => {
+            if (event.statement === statement && event.point === point) {
+              await killDriver(client);
+            }
+            return false;
+          }),
+        ),
+      );
+      assert.equal((await progressRow(client))!["statements_done"], done);
+      assert.deepEqual(await valuesOf(client), [done === 0 ? 0 : 1]);
+      assert.equal((await rowsOf(client, "SELECT * FROM p")).length, done === 0 ? 0 : 1);
+      await apply(target, [groupFirst, second], desired);
+      assert.deepEqual(await valuesOf(client), [1]);
+      assert.equal((await rowsOf(client, "SELECT * FROM p")).length, 1);
+    });
+  });
+}
+
+native("groups: a write to a view is refused before the transaction", async () => {
+  const file = source(
+    1,
+    "CREATE TABLE t (x INT);\nCREATE VIEW v AS SELECT x FROM t;\nINSERT INTO v VALUES (1)",
+  );
+  await withTarget(async (client, target) => {
+    const error = await applyFailure(target, [file], modelOf("CREATE TABLE t (x INT)"));
+    assert.match(
+      error.message,
+      /^Migration 1 stopped before statement 3 of 3: v is not an InnoDB table\. No statement of its group ran; statements 1–2 are committed\./,
+    );
+    assert.deepEqual(await valuesOf(client), []);
   });
 });

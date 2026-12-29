@@ -153,6 +153,7 @@ export const mariadbFingerprintQueries: FingerprintQueries = (databases) => {
  */
 export const mariadbProfile: MysqlDriverProfile = Object.freeze({
   checkServerVersion,
+  dataStatements: false,
   dialect: Object.freeze({ canonicalDatabaseSchema, name: dialect.name }),
   fingerprint: mariadbFingerprintQueries,
   guard: Object.freeze({ drop: "dropConstraint", violationErrno: 4025 }),

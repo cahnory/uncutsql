@@ -109,9 +109,42 @@ test("refuses every other statement", () => {
     "CALL p()",
     "DO 1",
     "PREPARE s FROM 'SELECT 1'",
-    "INSERT INTO t VALUES (1)",
-    "UPDATE t SET a = 1",
-    "DELETE FROM t",
+    "INSERT t VALUES (1)",
+    "INSERT IGNORE INTO t VALUES (1)",
+    "INSERT LOW_PRIORITY INTO t VALUES (1)",
+    "INSERT INTO t VALUE (1)",
+    "INSERT INTO t SET a = 1",
+    "INSERT INTO t SELECT a FROM u",
+    "INSERT INTO t (SELECT a FROM u)",
+    "INSERT INTO t (a) SELECT a FROM u",
+    "INSERT INTO t TABLE u",
+    "INSERT INTO t WITH c AS (SELECT 1) SELECT * FROM c",
+    "INSERT INTO t PARTITION (p0) VALUES (1)",
+    "INSERT INTO t VALUES (1) AS new",
+    "INSERT INTO t VALUES (1) ON DUPLICATE KEY UPDATE a = 2",
+    "INSERT INTO t VALUES (1) RETURNING a",
+    "INSERT INTO t VALUES (1),",
+    "REPLACE INTO t VALUES (1)",
+    "UPDATE IGNORE t SET a = 1",
+    "UPDATE LOW_PRIORITY t SET a = 1",
+    "UPDATE t, u SET t.a = u.a",
+    "UPDATE t JOIN u ON t.a = u.a SET t.a = 1",
+    "UPDATE t PARTITION (p0) SET a = 1",
+    "UPDATE t SET a = 1 ORDER BY a",
+    "UPDATE t SET a = 1 WHERE a = 2 LIMIT 1",
+    "UPDATE t SET a = 1 RETURNING a",
+    "DELETE IGNORE FROM t",
+    "DELETE QUICK FROM t",
+    "DELETE t FROM t",
+    "DELETE FROM t, u USING t",
+    "DELETE FROM t USING t",
+    "DELETE FROM t AS x",
+    "DELETE FROM t PARTITION (p0)",
+    "DELETE FROM t ORDER BY a",
+    "DELETE FROM t WHERE a = 1 LIMIT 1",
+    "DELETE FROM t WHERE a = 1 RETURNING a",
+    "TRUNCATE t, u",
+    "TRUNCATE TABLE t CASCADE",
     "SELECT 1",
     "GRANT ALL ON *.* TO u",
     "CREATE USER u",
@@ -126,6 +159,46 @@ test("refuses every other statement", () => {
       sql,
     );
   }
+});
+
+test("allows the single-table data statements and names what they write", () => {
+  const statements = check(
+    [
+      "INSERT INTO t VALUES (1, 'a;b'), (2, ')')",
+      "insert into app.`T x` (a, b) values (1, (2))",
+      "UPDATE T SET a = a + 1, b = 'limit' WHERE (a > 0)",
+      "UPDATE app.t AS x SET x.a = 1",
+      "DELETE FROM t",
+      "DELETE FROM app.t WHERE a = 1",
+      "TRUNCATE t",
+      "TRUNCATE TABLE app.t",
+    ].join(";\n"),
+  );
+  assert.deepEqual(
+    statements.map(({ write }) => write),
+    [
+      { table: "t" },
+      { database: "app", table: "T x" },
+      { table: "T" },
+      { database: "app", table: "t" },
+      { table: "t" },
+      { database: "app", table: "t" },
+      undefined,
+      undefined,
+    ],
+  );
+});
+
+test("refuses data statements on the uncutsql tables", () => {
+  for (const sql of [
+    "INSERT INTO __uncutsql_migrations VALUES (1)",
+    "UPDATE `__uncutsql_progress` SET statements_done = 0",
+    "DELETE FROM app.__UNCUTSQL_PROGRESS",
+    "TRUNCATE TABLE __uncutsql_migrations",
+  ]) {
+    assert.match(failure(checkScript(sql)), /cannot access the uncutsql table __uncutsql_/, sql);
+  }
+  assert.match(failure(checkScript("DELETE FROM __uncutsql_x")), /reserved identifier/);
 });
 
 test("recognizes the exact guard forms of Decision 4", () => {

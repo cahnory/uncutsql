@@ -150,6 +150,8 @@ export const fakeServer = (
     existingTables?: string[];
     historyRows?: Row[];
     lowerCaseTableNames?: number;
+    /** Consulted before every other answer; it may throw, as a failing statement would. */
+    override?: (sql: string) => readonly Row[] | undefined;
     progressRow?: Row;
   } = {},
 ): FakeServer => {
@@ -158,6 +160,15 @@ export const fakeServer = (
   const historyRows = [...(init.historyRows ?? [])];
   const existingTables = new Set(init.existingTables ?? []);
   let currentProgress = init.progressRow;
+  // The progress row as of the open transaction's start: a rollback, or the end of the session,
+  // restores it.
+  let transaction: { readonly progress: Row | undefined } | undefined;
+  const rollBack = () => {
+    if (transaction !== undefined) {
+      currentProgress = transaction.progress;
+      transaction = undefined;
+    }
+  };
   // The introspection and fingerprint statements for the managed databases only: the connection
   // database `shop` and the desired namespace `app`. The external database must never appear.
   const managed = databaseList(["shop", "app"]);
@@ -263,7 +274,26 @@ export const fakeServer = (
       existingTables.add("__uncutsql_progress");
       return [];
     }
-    if (sql === "START TRANSACTION" || sql === "COMMIT" || sql === "ROLLBACK") {
+    if (sql === "START TRANSACTION") {
+      transaction = { progress: currentProgress };
+      return [];
+    }
+    if (sql === "COMMIT") {
+      transaction = undefined;
+      return [];
+    }
+    if (sql === "ROLLBACK") {
+      rollBack();
+      return [];
+    }
+    // A statement group's reads: the target's engine, the progress update's count, warnings.
+    if (sql.startsWith("SELECT ENGINE AS engine")) {
+      return [{ engine: "InnoDB" }];
+    }
+    if (sql === "SELECT ROW_COUNT() AS affected") {
+      return [{ affected: 1 }];
+    }
+    if (sql === "SHOW WARNINGS") {
       return [];
     }
     const progressInsert =
@@ -333,12 +363,13 @@ export const fakeServer = (
     end: async () => {},
     query: async (sql) => {
       statements.push(sql);
-      return [rowsFor(sql)];
+      return [init.override?.(sql) ?? rowsFor(sql)];
     },
   };
   return {
     open: async (options) => {
       openedWith.push(options);
+      rollBack();
       return connection;
     },
     openedWith,

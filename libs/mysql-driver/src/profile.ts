@@ -54,6 +54,8 @@ export interface MysqlLockRules {
 export interface MysqlDriverProfile {
   /** Refuses a `VERSION()` outside the supported line. */
   readonly checkServerVersion: (version: string) => Effect.Effect<void, MysqlExecutionError>;
+  /** Whether a migration may hold the data statements, run in transaction groups. */
+  readonly dataStatements: boolean;
   readonly dialect: MysqlDriverDialect;
   /**
    * The external-table catalog statements of ADR 0065 Decision 10.4. Internal: absent means the
@@ -82,6 +84,7 @@ export interface MysqlDriverProfile {
 /** MySQL 8.4's driver profile: `executor` is `mysqlExecutor(mysqlProfile)`. */
 export const mysqlProfile: MysqlDriverProfile = Object.freeze({
   checkServerVersion,
+  dataStatements: true,
   dialect: Object.freeze({ canonicalDatabaseSchema, name: "mysql" }),
   externalTables: mysqlExternalCatalogQueries,
   fingerprint: mysqlFingerprintQueries,

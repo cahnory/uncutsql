@@ -79,9 +79,24 @@ because MySQL commits each DDL statement. Fix the cause, then run apply again to
 statement 4.
 ```
 
+A migration may also hold data statements: `INSERT INTO … VALUES`, single-table `UPDATE` and
+`DELETE FROM` (without `ORDER BY` or `LIMIT`), and `TRUNCATE`. Consecutive `INSERT`, `UPDATE` and
+`DELETE` statements form a group, which runs in one transaction with the progress record: if one
+fails, the whole group is rolled back and the next run repeats it, so `SET x = x + 1` applies
+once. Their tables must use InnoDB. `TRUNCATE` commits on its own, like DDL.
+
+```text
+Migration 3 stopped at statement 6 of 9 (…): <server message>. Statements 5–6 were rolled back
+with their group; statements 1–4 are committed. Fix the cause, then run apply again to resume at
+statement 5.
+```
+
+If the connection is lost while a group runs, commits or rolls back, the message says its outcome
+is unknown: run again, and the recorded progress tells whether it was committed.
+
 Fix the cause (data that violates a new constraint, missing privileges, …) and run `apply`
-again with the same files: it resumes at the failed statement. The same goes for `down`: a
-rollback that stopped half-way is completed by running `down` again.
+again with the same files: it resumes at the failed statement, or at the start of its group. The
+same goes for `down`: a rollback that stopped half-way is completed by running `down` again.
 
 A migration is always completed in the direction it started: run `apply` to finish a partial
 migration before rolling it back. There is no command to discard a partial migration; if it

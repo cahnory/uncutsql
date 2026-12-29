@@ -80,7 +80,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1,F2,F3,F5,F10 done
-    class F0,F4 active
+    class F0,F4,F6 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -398,14 +398,16 @@ These are core halves only: the milestone table marks MYF-05 Active on these lan
 
 ### MYF-06 — Transaction groups and the capability gate
 
-- [ ] Driver: split a file into steps; consecutive statements that do not commit implicitly form a group run as `START TRANSACTION`, statements, progress `UPDATE`, `COMMIT`; one inspection after the group (ADR 0065 Decision 4.1–4.3).
-- [ ] Resumption: the progress row ends at a step boundary; ADR 0010's case 2 applies to DDL steps only (4.4). Native tests interrupt inside a group (connection killed, statement failing) and resume.
-- [ ] Allowlist: the MYF-05 subset and the guard forms of Decision 4.5; reserved temporary names (4.7); the profile states whether data statements are allowed: `mysqlProfile` yes, `mariadbProfile` no (4.6).
-- [ ] Group failure messages (4.8).
-- [ ] Group safety: check `ENGINE = InnoDB` for every target before `START TRANSACTION`; treat warning 1196 after `ROLLBACK` as an unknown outcome; refuse group writes to `__uncutsql_*` tables; inject test hooks without a seam in `src`.
+- [x] Driver: split a file into steps; consecutive statements that do not commit implicitly form a group run as `START TRANSACTION`, statements, progress `UPDATE`, `COMMIT`; one inspection after the group (ADR 0065 Decision 4.1–4.3).
+- [x] Resumption: the progress row ends at a step boundary; ADR 0010's case 2 applies to DDL steps only (4.4). Native tests interrupt inside a group (connection killed, statement failing) and resume.
+- [x] Allowlist: the MYF-05 subset and the guard forms of Decision 4.5; reserved temporary names (4.7); the profile states whether data statements are allowed: `mysqlProfile` yes, `mariadbProfile` no (4.6).
+- [x] Group failure messages (4.8).
+- [x] Group safety: check `ENGINE = InnoDB` for every target before `START TRANSACTION`; treat warning 1196 after `ROLLBACK` as an unknown outcome; refuse group writes to `__uncutsql_*` tables; inject test hooks without a seam in `src`.
 - [ ] CLI: the four `experimental` gates become explicit `supportsDataStatements` capability gates for MySQL and libSQL (Decision 5 and the MYF-R2 user decision); D1 stays refused until its driver and end-to-end behavior are proven and the capability is deliberately enabled. A libSQL native test confirms a finalized data migration applies.
 
 **Progress (2026-12-26): the internal transaction-group runner (Slice B) lands at `2b920402`; every MYF-06 checkbox stays open and the milestone is marked Active.** The exact ten-file mysql-driver slice (+2791/−30) adds the NEW relative-internal `steps.ts` and `group-hook.ts` with their tests; production `checkScript`, profiles, CLI, capabilities, package exports, signatures and the `ScriptStatement` shape are unchanged — exactly 22 root keys and `./testing` retaining only `StatementHook`. The internal order is START → statements → ONE full inspection → UPDATE progress → ROW_COUNT exactly-one → beforeCommit → COMMIT; known failures get a confirmed ROLLBACK before best-effort `last_error`, including at START, while unknown outcomes destroy the connection with no `last_error`, no additional ROLLBACK and no RELEASE_LOCK; step-boundary resumption with done=total verification is proven against an independent pending/committed stateful fake. Reviewer turn 12 is a fresh APPROVE after the START-rollback, explicit/malformed-close and codegen-boundary fixes: 47 tests in the two new files plus the package-boundary test (48 added test calls), driver 178/178, 40/40 mutants killed and restored, zero forbidden derivative names and boundary exit 0. No mixed/TRUNCATE/temporary execution, no public activation, no native proof and no MYF-06 closure; PD-MYF06-A/B/C/D remain pending, and the milestone table marks MYF-06 Active on this internal slice with every checkbox still unchecked. Combined parent proof on the exact combined four-slice working tree before these four commits — pure/static gates only; no native tests, formal benchmark or GUI proof ran: full pure MySQL 1129/1129 (59 files), MariaDB 257/257 (13), mysql-driver 178/178 (10), MariaDB-driver 15/15 (3), CLI 533/533 (35), core 484/484 (37), PostgreSQL 2797/2797 (147), SQLite 1663/1663 (93), libSQL 254/254 (10) and D1 67/67 (6); root types across all 29 projects, format over 2044 files, lint 0/0, plus codegen-boundaries, test-groups and release-publishable all green. The runner was removed by MYF-00 (2026-12-28), to land with the classifier and the DDL/group mix.
+
+**Driver (2026-12-29):** done ([record](../../libs/mysql-driver/DEVELOPMENT.md#statement-groups)); Decision 4.5's guard forms land with MYF-08 and 4.7's `__uncutsql_old_<name>` names with MYF-09, since nothing writes them before.
 
 **Acceptance:** a MySQL draft with an authored `UPDATE` finalizes and applies natively, and a rerun after a failure inside its group applies each row once; MariaDB still refuses data statements, in the CLI and in its driver.
 **Depends on:** MYF-05
@@ -429,6 +431,8 @@ These are core halves only: the milestone table marks MYF-05 Active on these lan
 - [ ] If a reason answers `Guard`, build the temporary-table form inside the group (Decision 7.3, 4.5); otherwise record that none does.
 - [ ] Structure costs from online DDL: `Rewrite`, `IndexBuild`, `Scan`, `Lock` with the metadata lock mode, each action's algorithm proven natively (Decision 7.4).
 
+**Planning (2026-12-29):** the temporary-table guard forms of Decision 4.5 enter the driver's allowlist here, if a fit guard is written.
+
 **Acceptance:** finalize and `generate` answer every MayNotFit write of the MYF-05 subset with the MySQL hook, never the refuse-all fallback; the cost preview of a MySQL migration names its copies and index builds.
 **Depends on:** MYF-05, MYF-07
 **Design:** ADR 0065 Decision 7; ADR 0049. Reuses DMG-16 and DMG-17.
@@ -440,6 +444,8 @@ These are core halves only: the milestone table marks MYF-05 Active on these lan
 - [ ] Down tail with the `AUTO_INCREMENT` warning line (8.5).
 - [ ] The type-change fallback through expand/fill/contract (Decision 6.5).
 - [ ] Rebase, `regenerate` and stale drafts with authored data on MySQL; carry at the core fill point (8.6, ADR 0050).
+
+**Planning (2026-12-29):** the `__uncutsql_old_<name>` names of Decision 4.7 enter the driver's allowlist here.
 
 **Acceptance:** the PostgreSQL data-migration scenarios of DMG-10 and DMG-19 pass on MySQL fixtures natively, up and down; a failed contract resumes forward.
 **Depends on:** MYF-04, MYF-06, MYF-08
