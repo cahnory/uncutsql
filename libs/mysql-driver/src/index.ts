@@ -665,8 +665,11 @@ const runMigrations = <V extends Error, RV>(
                         });
                       }
                       yield* deleteProgress(session, id);
+                      const table = statement.guard.table.replaceAll("`", "");
                       return yield* fail(
-                        `drop_if_empty: \`${statement.guard.table.replaceAll("`", "")}\` contains data. Nothing was applied`,
+                        statement.guard.kind === "drop"
+                          ? `drop_if_empty: \`${table}\` contains data. Nothing was applied`
+                          : `type change: \`${table}\` has values that the conversion refuses or would alter (${excerpt(statement.sql)}). Nothing was applied`,
                       );
                     }
                     const error = new MysqlExecutionError({

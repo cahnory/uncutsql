@@ -425,6 +425,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 **Planning (2026-12-29):** ADR 0065 Decision 6 "Precisions" records the refusals, the guard and fallback layout, the charset rule and the recognition in flows.
 
+**Status (MYF-07-2):** the driver accepts the type-change guard and its `DROP CHECK` under MySQL's protocol, and fails a leading one with the type-change message ([record](../../libs/mysql-driver/DEVELOPMENT.md#script-protocol)); `generate` does not write them yet.
+
 **Acceptance:** for each `may_lose` and `may_fail` pair, a native test shows the guard aborting before any loss and the fallback writing the literal; no generated `MODIFY` changes a type without its question.
 **Depends on:** MYF-05
 **Design:** ADR 0065 Decision 6; ADR 0042.

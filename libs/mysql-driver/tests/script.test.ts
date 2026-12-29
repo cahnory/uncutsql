@@ -3,8 +3,10 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { checkScript, splitScript } from "@uncutsql/mysql-driver";
+import { checkScript, mysqlProfile, splitScript } from "@uncutsql/mysql-driver";
 import type { MysqlExecutionError, ScriptStatement } from "@uncutsql/mysql-driver";
+
+import { scriptProtocol } from "../src/script.ts";
 
 const split = (source: string) => Effect.runSync(splitScript(source)).map(({ sql }) => sql);
 const check = (source: string): readonly ScriptStatement[] => Effect.runSync(checkScript(source));
@@ -217,28 +219,85 @@ test("recognizes the exact guard forms of Decision 4", () => {
       "DROP TABLE audit",
     ].join(";\n"),
   );
-  assert.deepEqual(table?.guard, { constraint: "__uncutsql_guard_1", table: "audit" });
-  assert.deepEqual(column?.guard, { constraint: "__uncutsql_guard_2", table: "app.account" });
-  assert.deepEqual(quoted?.guard, { constraint: "`__uncutsql_guard_10`", table: "`app`.`a b`" });
+  assert.deepEqual(table?.guard, {
+    constraint: "__uncutsql_guard_1",
+    kind: "drop",
+    table: "audit",
+  });
+  assert.deepEqual(column?.guard, {
+    constraint: "__uncutsql_guard_2",
+    kind: "drop",
+    table: "app.account",
+  });
+  assert.deepEqual(quoted?.guard, {
+    constraint: "`__uncutsql_guard_10`",
+    kind: "drop",
+    table: "`app`.`a b`",
+  });
+});
+
+test("recognizes the type-change guard and the DROP CHECK that removes guards", () => {
+  const statements = check(
+    [
+      "ALTER TABLE app.t ADD CONSTRAINT __uncutsql_guard_1 CHECK (CAST(`c` AS SIGNED) = `c` AND `c` <> ')')",
+      "alter table `a b` add constraint `__uncutsql_guard_2` check ((a > 0) OR b = 'x (')",
+      "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_3 CHECK (TRUE)",
+      "ALTER TABLE t DROP CHECK __uncutsql_guard_1, DROP CHECK __uncutsql_guard_2, MODIFY COLUMN c SMALLINT",
+      "ALTER TABLE `app`.`t` DROP CHECK `__uncutsql_guard_3`",
+    ].join(";\n"),
+  );
+  assert.deepEqual(
+    statements.map(({ guard }) => guard),
+    [
+      { constraint: "__uncutsql_guard_1", kind: "type_change", table: "app.t" },
+      { constraint: "`__uncutsql_guard_2`", kind: "type_change", table: "`a b`" },
+      { constraint: "__uncutsql_guard_3", kind: "type_change", table: "t" },
+      undefined,
+      undefined,
+    ],
+  );
 });
 
 test("refuses near-miss guard forms", () => {
   const nearMisses = [
     "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_0 CHECK (FALSE)",
-    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_x CHECK (FALSE)",
-    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (TRUE)",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_x CHECK (TRUE)",
     "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE), DROP COLUMN a",
-    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a IS NOT NULL)",
-    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a + 1 IS NULL)",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a > 0), DROP COLUMN a",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a > 0) foo",
     "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (__uncutsql_x IS NULL)",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a > __uncutsql_guard_2)",
     "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE) ENFORCED",
-    "ALTER TABLE audit DROP CHECK __uncutsql_guard_1",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_other CHECK (a > 0)",
+    "ALTER TABLE audit DROP CHECK __uncutsql_other",
+    "ALTER TABLE audit DROP CHECK __uncutsql_guard_0",
+    "ALTER TABLE audit DROP CHECK (__uncutsql_guard_1)",
+    "ALTER TABLE audit DROP INDEX __uncutsql_guard_1",
+    "ALTER TABLE audit DROP CONSTRAINT __uncutsql_guard_1",
     "ALTER TABLE __uncutsql_x ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)",
+    "ALTER TABLE __uncutsql_x DROP CHECK __uncutsql_guard_1",
     "CREATE TABLE t (a INT, CONSTRAINT __uncutsql_guard_1 CHECK (FALSE))",
   ];
   for (const sql of nearMisses) {
-    assert.match(failure(checkScript(sql)), /reserved identifier/, sql);
+    assert.match(failure(checkScript(sql)), /reserved identifier|uncutsql table/, sql);
   }
+});
+
+test("refuses the type-change guard and DROP CHECK without data statements", () => {
+  const withoutData = scriptProtocol(mysqlProfile.trivia, false);
+  for (const sql of [
+    "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (a > 0)",
+    "ALTER TABLE t DROP CHECK __uncutsql_guard_1, MODIFY COLUMN c SMALLINT",
+  ]) {
+    assert.match(failure(withoutData.checkScript(sql)), /reserved identifier/, sql);
+  }
+  // The drop guards of Decision 4 are recognized as before.
+  assert.equal(
+    Effect.runSync(
+      withoutData.checkScript("ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)"),
+    )[0]?.guard?.kind,
+    "drop",
+  );
 });
 
 test("refuses the history and progress tables and other reserved identifiers", () => {

@@ -36,10 +36,15 @@ interface Statement {
   readonly tokens: readonly Token[];
 }
 
-/** A drop guard of Decision 4, as the SQL text of its table and constraint names. */
+/** A guard of the script protocol, as the SQL text of its table and constraint names. */
 export interface ScriptGuard {
   /** The constraint name as written, for `ALTER TABLE <table> DROP CHECK <constraint>`. */
   readonly constraint: string;
+  /**
+   * `drop` for the exact forms of Decision 4; `type_change` for any other predicate, a type-change
+   * guard of ADR 0065 Decision 6.3.
+   */
+  readonly kind: "drop" | "type_change";
   /** The table name as written, possibly qualified. */
   readonly table: string;
 }
@@ -53,7 +58,7 @@ export interface ScriptWrite {
 
 /** One statement of a migration script, numbered from 1 over the whole script. */
 export interface ScriptStatement {
-  /** Present when the statement is one of Decision 4's guard forms. */
+  /** Present when the statement is a guard (Decision 4, or a type-change guard). */
   readonly guard?: ScriptGuard;
   readonly number: number;
   readonly sql: string;
@@ -213,12 +218,14 @@ const isPlainName = (tokens: readonly Token[], index: number): boolean => {
 };
 
 /**
- * The guard when the statement is exactly one of Decision 4's forms, and the index of its
- * constraint name: `ALTER TABLE [db.]t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` or
- * `… CHECK (column IS NULL)`, with optionally backtick-quoted names.
+ * The guard when the statement is one guard `ALTER TABLE [db.]t ADD CONSTRAINT __uncutsql_guard_<n>
+ * CHECK (…)` alone, and the index of its constraint name, with optionally backtick-quoted names.
+ * The predicate is a `drop` guard when it is one of Decision 4's forms, `FALSE` or `column IS
+ * NULL`. Any other predicate is a `type_change` guard, recognized only with `typeChanges`.
  */
 const guardOf = (
   statement: Statement,
+  typeChanges: boolean,
 ): { readonly guard: ScriptGuard; readonly index: number } | undefined => {
   const { sql, tokens } = statement;
   if (wordAt(tokens, 0) !== "alter" || wordAt(tokens, 1) !== "table" || !isPlainName(tokens, 2)) {
@@ -239,14 +246,20 @@ const guardOf = (
   ) {
     return undefined;
   }
-  const rest = tokens.slice(next + 5);
+  const open = next + 4;
+  if (groupEnd(tokens, open) !== tokens.length) {
+    return undefined;
+  }
+  // The tokens after the opening parenthesis, the closing one included.
+  const rest = tokens.slice(open + 1);
   const tableCheck = rest.length === 2 && wordAt(rest, 0) === "false";
   const columnCheck =
     rest.length === 4 &&
     isPlainName(rest, 0) &&
     wordAt(rest, 1) === "is" &&
     wordAt(rest, 2) === "null";
-  if ((!tableCheck && !columnCheck) || symbolAt(rest, rest.length - 1) !== ")") {
+  const kind = tableCheck || columnCheck ? "drop" : typeChanges ? "type_change" : undefined;
+  if (kind === undefined) {
     return undefined;
   }
   const base = statement.tokens[0]!.start;
@@ -254,10 +267,39 @@ const guardOf = (
   return {
     guard: {
       constraint: slice(constraint),
+      kind,
       table: sql.slice(tokens[2]!.start - base, tokens[next - 1]!.end - base),
     },
     index: next + 2,
   };
+};
+
+/**
+ * The indices of the guard names that an `ALTER TABLE` drops with `DROP CHECK` at depth 0, as in
+ * `ALTER TABLE t DROP CHECK __uncutsql_guard_1, MODIFY c SMALLINT` (ADR 0065 Decision 6.3).
+ */
+const droppedGuardsOf = (tokens: readonly Token[]): readonly number[] => {
+  if (wordAt(tokens, 0) !== "alter" || wordAt(tokens, 1) !== "table") {
+    return [];
+  }
+  const indexes: number[] = [];
+  let depth = 0;
+  tokens.forEach((token, index) => {
+    if (token.kind === "symbol") {
+      depth += token.value === "(" ? 1 : token.value === ")" ? -1 : 0;
+    } else if (
+      depth === 0 &&
+      token.kind === "word" &&
+      token.value === "drop" &&
+      wordAt(tokens, index + 1) === "check"
+    ) {
+      const name = tokens[index + 2];
+      if (isName(name) && guardName.test(name.value.toLowerCase())) {
+        indexes.push(index + 2);
+      }
+    }
+  });
+  return indexes;
 };
 
 /** Words that make `CREATE TABLE` copy another table or a query when they appear at depth 0. */
@@ -447,7 +489,9 @@ const checkStatement = (
   dataStatements: boolean,
 ): Effect.Effect<ScriptStatement, MysqlExecutionError> => {
   const { tokens } = statement;
-  const recognized = guardOf(statement);
+  const recognized = guardOf(statement, dataStatements);
+  // The guard names that a type change drops are reserved too, except in that one position.
+  const dropped = dataStatements ? droppedGuardsOf(tokens) : [];
   for (const [index, token] of tokens.entries()) {
     if (!isName(token)) {
       continue;
@@ -460,7 +504,11 @@ const checkStatement = (
         ),
       );
     }
-    if (name.startsWith(reservedPrefix) && index !== recognized?.index) {
+    if (
+      name.startsWith(reservedPrefix) &&
+      index !== recognized?.index &&
+      !dropped.includes(index)
+    ) {
       return Effect.fail(
         invalid(
           `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,

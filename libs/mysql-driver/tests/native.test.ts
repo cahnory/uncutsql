@@ -1138,6 +1138,54 @@ native(
   },
 );
 
+native(
+  "type-change guard: a failed guard removes the earlier guards and records nothing",
+  async () => {
+    const first = source(1, "CREATE TABLE a (x INT);\nCREATE TABLE b (k INT, note VARCHAR(10))");
+    const firstModel = modelOf("CREATE TABLE a (x INT); CREATE TABLE b (k INT, note VARCHAR(10))");
+    const second = source(
+      2,
+      [
+        "ALTER TABLE `a` ADD CONSTRAINT `__uncutsql_guard_1` CHECK (`x` IS NULL OR `x` >= 0)",
+        "ALTER TABLE `b` ADD CONSTRAINT `__uncutsql_guard_2` CHECK (`note` <> 'bad')",
+        "ALTER TABLE `b` DROP CHECK `__uncutsql_guard_2`, MODIFY `note` INT",
+        "ALTER TABLE `a` DROP CHECK `__uncutsql_guard_1`, MODIFY `x` BIGINT",
+      ].join(";\n"),
+    );
+    const desired = modelOf("CREATE TABLE a (x BIGINT); CREATE TABLE b (k INT, note INT)");
+    const checks = (client: Connection) =>
+      rowsOf(
+        client,
+        "SELECT CONSTRAINT_NAME AS name FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('a', 'b') AND CONSTRAINT_TYPE = 'CHECK'",
+      );
+    await withTarget(async (client, target) => {
+      await apply(target, [first], firstModel);
+      await client.query("INSERT INTO a VALUES (1)");
+      await client.query("INSERT INTO b VALUES (1, 'bad')");
+      const error = await applyFailure(target, [first, second], desired);
+      assert.equal(
+        error.message,
+        "type change: `b` has values that the conversion refuses or would alter (ALTER TABLE `b` ADD CONSTRAINT `__uncutsql_guard_2` CHECK (`note` <> 'bad')). Nothing was applied",
+      );
+      assert.deepEqual(await checks(client), []);
+      assert.equal(await progressRow(client), undefined);
+      assert.deepEqual(await checkpointOf(target), { id: 1, sha256: first.sha256 });
+      assert.deepEqual(
+        (await rowsOf(client, "SELECT note FROM b")).map((row) => row["note"]),
+        ["bad"],
+      );
+
+      // Once the row is fixed, the same file applies.
+      await client.query("UPDATE b SET note = '5'");
+      assert.deepEqual(await apply(target, [first, second], desired), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.deepEqual(await checks(client), []);
+    });
+  },
+);
+
 native("guard: the profile's error number and drop form handle a failed guard", async () => {
   const first = source(1, "CREATE TABLE a (x INT);\nCREATE TABLE b (k INT, note INT)");
   const firstModel = modelOf("CREATE TABLE a (x INT); CREATE TABLE b (k INT, note INT)");

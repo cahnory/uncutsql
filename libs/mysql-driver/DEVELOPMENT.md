@@ -198,6 +198,7 @@ row". A group commits with its progress, so only a DDL step can have run without
 | "The rollback of migration 3 stopped at statement 2 of 5 (excerpt): server message. Statement 1 is committed, … Fix the cause, then run down again to resume at statement 2."                                                                                  | Fix the cause, then run `down` again.                                     |
 | "The rollback of migration 3 stopped at statement 2 of 5; run down again to complete it"                                                                                                                                                                       | Run `down` (with file 3) before `apply`.                                  |
 | "The rollback of migration 3 stopped after statement 1 of 5, and the database differs …. Restore those objects, then run down again."                                                                                                                          | Undo the listed changes, then run `down`.                                 |
+| "type change: \`b\` has values that the conversion refuses or would alter (ALTER TABLE …). Nothing was applied"                                                                                                                                                | Fix the values, or answer the question otherwise.                         |
 | "drop_if_empty: \`audit\` contains data. Nothing was applied"                                                                                                                                                                                                  | Empty the table or column, or answer the decision otherwise.              |
 | The verifier's error after the last statement (for example "Database schema differs …")                                                                                                                                                                        | Undo the reported drift, then run `apply` (or `down`): it verifies again. |
 
@@ -220,6 +221,9 @@ Drop guards (`__uncutsql_guard_<n>` checks) lead a script. If guard k finds data
 guards 1 to k-1 (`ALTER TABLE t DROP CHECK __uncutsql_guard_i`, or `DROP CONSTRAINT` under the
 profile's `guard.drop`), deletes the progress row and
 records nothing. A guard that succeeded refuses any write that would put data back until the drop.
+
+A type-change guard (`kind: "type_change"` of `ScriptGuard`) leads the same way. Its failure fails
+with the "type change" message of the table below, after the same drops and progress deletion.
 
 ## Live introspection
 
@@ -354,10 +358,13 @@ or, under the profile's `dataStatements`, be `INSERT INTO t [(columns)] VALUES (
 or `TRUNCATE [TABLE] t`; modifiers, several tables, other sources and `ON DUPLICATE KEY UPDATE`
 are refused. `ORDER` and `LIMIT` after a dot are column names, and `RETURNING` on `UPDATE` or
 `DELETE` is left to the parser at finalize and to the server. It can also be exactly a drop guard:
-`ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` or `… CHECK (col IS NULL)`. No
-statement may name `__uncutsql_migrations`, `__uncutsql_progress` or another `__uncutsql_`
-identifier outside a guard. This protocol targets trusted, generated migrations; it is not a
-sandbox.
+`ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` or `… CHECK (col IS NULL)`. With
+`dataStatements`, it can also be a type-change guard, `ALTER TABLE t ADD CONSTRAINT
+__uncutsql_guard_<n> CHECK (<any expression>)`, alone in its statement; `ALTER TABLE t` may then
+drop guards among its actions with `DROP CHECK __uncutsql_guard_<n>` at depth 0 (ADR 0065 Decision
+6.3). No statement may name `__uncutsql_migrations`, `__uncutsql_progress` or another
+`__uncutsql_` identifier outside those guards and drops. This protocol targets trusted, generated
+migrations; it is not a sandbox.
 
 ## Tests
 
