@@ -480,11 +480,16 @@ server. The script header is the profile's and keeps MySQL's wording by default.
 
 ## Dialect record
 
-`dialect` (ADR 0010 Decision 6) has `name: "mysql"`, `parse` and `format` over the schema
-document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, `lowerMigration`,
-`encodeMigration`, `normalizeSchema`, `resolveSemanticSchema`, `supportsDropGuards: true` and
-`supportsDataStatements: true` (ADR 0065 Decision 5). It has no
-`emptyDatabaseSchema`, so the CLI's default empty baseline applies.
+`dialect` (ADR 0010 Decision 6) is `src/dialect.ts`. Its members, one group per line:
+
+- Identity and documents: `name` (`"mysql"`), `experimental` (ADR 0040), `parse` and `format` over the schema document ([Grammar hooks](#grammar-hooks)), `combineSchemas` (concatenation in source order).
+- Model and replay: `toDatabaseSchema` and `normalizeSchema` ([Model profile](#model-profile), [Static replay: databases](#static-replay-databases-adr-0036-s6-1)), `resolveSemanticSchema` (ADR 0011), `managedSchemaRules` (`Database`, no predefined ones).
+- Dependencies and externals: `schemaDependencies` (ADR 0065 Decision 1) and `supportsExternals` ([External name comparison](#external-name-comparison)).
+- Migrations: `lowerMigration` and `encodeMigration` ([Lowering profile](#lowering-profile), [Migration script format](#migration-script-format)), `supportsDropGuards: true` and `typeChange` ([Type changes](#type-changes)), `fitGuard` ([Fit guard answers](#fit-guard-answers-adr-0049-decision-2)), the `migrate` layout ([Expand, fill and contract](#expand-fill-and-contract-adr-0065-decision-8)).
+- Data: `supportsDataStatements: true` and `toDataFlow` ([Data statements](#data-statements-adr-0046-subset-adr-0065-decision-3), [Data flows](#data-flows)).
+- Rebase: `editStatements` and `carryStatements` (ADR 0065 Decision 2.3).
+
+It has no `emptyDatabaseSchema`, so the CLI's default empty baseline applies. `languageService` is not a member: it is exported beside `dialect` ([Language service](#language-service-adr-0065-decision-101)).
 
 ### Parser baseline (MSC-01)
 
@@ -1352,8 +1357,12 @@ MySQL 8.4.13.1:
   outside the Basic Multilingual Plane (probed with an emoji on MySQL 8.4.13.1), while queries
   return the real label. The model and generated types are right; introspection reads `?`.
 
-- A JSON-restored model with `externals` (ADR 0024) is refused by name in `fromDatabaseSchema` and
-  in lowering of either model (`UnsupportedExternal`), by MariaDB too.
+- External tables are accepted under MySQL's profile (`supportsExternalTables`). Under a profile
+  without it (MariaDB), replay refuses `DECLARE EXTERNAL TABLE`, `fromDatabaseSchema` refuses a
+  model with externals, and lowering refuses every external, as `UnsupportedExternal`
+  (`database.ts`, `migration/lower.ts`). External
+  functions are `UnsupportedExternal` under every profile, and so is a procedure that targets an
+  external table under MySQL's.
 - `externals.roles`, `externals.databases` and `externals.tablespaces` are not refused:
   `fromDatabaseSchema` writes the model without them (core's `externalObjects` does not list them).
 - `extensions` and `externals.extensions` (ADR 0026) are refused the same way

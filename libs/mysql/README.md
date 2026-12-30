@@ -15,7 +15,10 @@ the migrations that take a database from one schema to the next. It targets
 **MySQL 8.4 LTS**. The [MySQL syntax coverage report](../../docs/syntax-coverage/mysql.md)
 measures the dialect's parsed and modelled coverage form by form against the pinned 8.4.13.1 server.
 
-To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver/README.md).
+To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver/README.md). The
+driver also extracts an existing database, [adopts](../mysql-driver/README.md#adopt-an-existing-database)
+it, and [compacts](../mysql-driver/README.md#compact-old-migrations) old migrations; see
+[Extract an existing database](../mysql-driver/README.md#extract-an-existing-database).
 
 ## Setup
 
@@ -31,6 +34,8 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 `npx uncutsql init` offers both packages.
 
 ## What you can write in a schema
+
+Files of a schema directory load in dependency order, not in file-name order.
 
 - **`CREATE DATABASE`** (or `CREATE SCHEMA`), with a character set and collation. Objects can be
   qualified with a declared database; unqualified objects go to the database you connect to.
@@ -98,6 +103,17 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
   account that runs the migration, so a view with the default `SQL SECURITY DEFINER` runs with
   that account's privileges. MySQL refuses `WITH CHECK OPTION` on a view it cannot update
   (error 1368 at apply).
+
+- **`DECLARE EXTERNAL TABLE database.name (…)`**: a table of another database that your files
+  reference but do not create, such as
+  `DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, email VARCHAR(10) NOT NULL, PRIMARY KEY (id), UNIQUE (email));`.
+  It lists only the columns you rely on (name, type, `NOT NULL`) and `PRIMARY KEY` or `UNIQUE`
+  without names. Its database must be one that your files do not create; the database you
+  connect to is always managed, so it cannot hold an external table. Foreign keys and views may
+  read it. Migrations never create, alter or drop it, and `apply` and `down` check it against the
+  server. See [Confirm external objects](../cli/README.md#confirm-external-objects) and
+  [Managed schemas](../cli/README.md#managed-schemas): `managedSchemas` lists databases, and the
+  database you connect to is not listed.
 
 **Data statements**, checked against the tables as they are at the statement:
 
@@ -223,7 +239,13 @@ unless `supportBigNumbers` is set. `enum` columns generate
 [literal unions](../../docs/codegen.md#enum-columns). The [code generation guide](../../docs/codegen.md#mysql) has
 the settings to copy.
 
-Editor support in VS Code is not available for MySQL yet.
+## Editor support
+
+The [VS Code extension](../../apps/vscode/README.md) gives diagnostics, completion, rename,
+outline, go to definition, find references and hovers, and with `mappers` configured it shows the
+types each mapper gives, for a project configured with this dialect and
+`"experimentalDialect": "mysql"`. Rename is refused when a view, `CHECK`, `DEFAULT`, generated
+column or functional index expression uses the name.
 
 ## Use as a library
 

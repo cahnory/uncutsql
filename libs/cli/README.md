@@ -480,14 +480,15 @@ uncutsql finalize            # checks them and publishes the next numbered migra
 When another migration lands first, see [Stale drafts](#stale-drafts) for a draft and
 [Rebase migrations](#rebase-migrations) for published ones.
 
-On PostgreSQL and SQLite, the values your statements write are checked to fit their columns. These
+On PostgreSQL, SQLite and MySQL, the values your statements write are checked to fit their columns. These
 are refused when the migration is generated (`finalize`, `generate` and `rebase`):
 
 - a value that can never fit, such as an over-long PostgreSQL string;
 - on SQLite, a literal the column would store differently, such as `'0012'` in an `INTEGER` column;
 - a value that the engine may alter without a trace, such as a SQLite `TEXT` column copied into a
-  `NUMERIC` one or a PostgreSQL `varchar(255)` into a `varchar(50)`. Write the conversion with `CAST`
-  to the column's type to accept it.
+  `NUMERIC` one, a PostgreSQL `varchar(255)` into a `varchar(50)`, or a MySQL `DECIMAL(10, 2)`
+  into a `DECIMAL(10, 0)`, which MySQL rounds. Write the conversion with `CAST` to the column's
+  type to accept it.
 
 A dialect that cannot judge such a write refuses it. The statements that `generate` writes get the
 first two checks too, on D1 and libSQL as well: a table rebuild whose copy fills a new
