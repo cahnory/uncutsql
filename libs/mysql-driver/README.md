@@ -119,6 +119,10 @@ A migration may also hold data statements: `INSERT INTO … VALUES`, single-tabl
 fails, the whole group is rolled back and the next run repeats it, so `SET x = x + 1` applies
 once. Their tables must use InnoDB. `TRUNCATE` commits on its own, like DDL.
 
+A [`migrate`](../cli/README.md#migrate-expand-fill-and-contract) migration that stops at a contract
+statement, such as on a row the fill left `NULL`, has committed expand and the fill. Fix the rows by
+hand and run the same command again: it resumes at that statement, and the fill does not run again.
+
 ```text
 Migration 3 stopped at statement 6 of 9 (…): <server message>. Statements 5–6 were rolled back
 with their group; statements 1–4 are committed. Fix the cause, then run apply again to resume at

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -362,6 +363,329 @@ test(
       }
     });
   },
+);
+
+const FILL_POINT = "-- Fill: write the data step here.";
+
+/** A project on its own database, for the `migrate` answer. */
+const migrating = (body: (context: Migrating) => Promise<void>) =>
+  server.withDatabase(async (client) => {
+    const rows = async (sql: string) =>
+      (await client.query(sql))[0] as unknown as Record<string, unknown>[];
+    const [current] = await rows("SELECT DATABASE() AS db");
+    const target = await server.target(String(current!["db"]));
+    const cwd = project();
+    const path = (name: string) => join(cwd, "migrations", name);
+    const history = async () =>
+      (await rows("SELECT id FROM `__uncutsql_migrations` ORDER BY id")).map((row) => row["id"]);
+    /** The columns of `t` in order, and its definition as the server writes it. */
+    const shape = async () => ({
+      columns: (await rows("SHOW COLUMNS FROM t")).map((row) => row["Field"]),
+      table: (await rows("SHOW CREATE TABLE t"))[0]!["Create Table"],
+    });
+    /** `generate` to `schema`, answering `migrate` to every question; returns the output. */
+    const migrate = (schema: string) => {
+      succeed(cwd, ["generate", "-", "--write-decisions=decisions.json"], schema);
+      const file = join(cwd, "decisions.json");
+      const review = JSON.parse(readFileSync(file, "utf8")) as {
+        decisions: { resolution: object }[];
+      };
+      for (const decision of review.decisions) {
+        decision.resolution = { action: "migrate" };
+      }
+      writeFileSync(file, JSON.stringify(review));
+      const result = succeed(cwd, ["generate", "-", "--decisions", "decisions.json"], schema);
+      rmSync(file);
+      return result.stdout;
+    };
+    /** Writes `statements` at the fill point of `file`, or at its end. */
+    const fill = (file: "draft.up.sql" | "draft.down.sql", ...statements: string[]) => {
+      const lines = readFileSync(path(file), "utf8").split("\n");
+      let at = lines.indexOf(FILL_POINT) + 1;
+      assert.notEqual(at, 0, lines.join("\n"));
+      while (lines[at]!.startsWith("-- ")) {
+        at += 1;
+      }
+      lines.splice(at, 0, ...statements);
+      writeFileSync(path(file), lines.join("\n"));
+    };
+    /** `finalize` with every question it lists accepted; returns the questions and the output. */
+    const finalize = () => {
+      succeed(cwd, ["finalize", "--write-decisions"]);
+      const file = path("draft.decisions.json");
+      const review = existsSync(file)
+        ? (JSON.parse(readFileSync(file, "utf8")) as {
+            decisions: { resolution: object }[];
+          })
+        : { decisions: [] };
+      const questions = review.decisions.map((decision) => structuredClone(decision));
+      for (const decision of review.decisions) {
+        decision.resolution = { action: "accept" };
+      }
+      if (questions.length > 0) {
+        writeFileSync(file, JSON.stringify(review));
+      }
+      return { output: succeed(cwd, ["finalize"]).stdout, questions };
+    };
+    try {
+      await body({ cwd, fill, finalize, history, migrate, path, rows, shape, target });
+    } finally {
+      rmSync(cwd, { recursive: true });
+    }
+  });
+
+interface Migrating {
+  cwd: string;
+  fill: (file: "draft.up.sql" | "draft.down.sql", ...statements: string[]) => void;
+  finalize: () => { output: string; questions: object[] };
+  history: () => Promise<unknown[]>;
+  migrate: (schema: string) => string;
+  path: (name: string) => string;
+  rows: (sql: string) => Promise<Record<string, unknown>[]>;
+  shape: () => Promise<{ columns: unknown[]; table: unknown }>;
+  target: string;
+}
+
+/** Takes the loss of what the up added in the draft's down: each guard goes, its answer is `drop`. */
+const dropAdded = (file: string) =>
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8")
+      .replaceAll("drop_if_empty", "drop")
+      .split("\n")
+      .filter((line) => !line.includes("__uncutsql_guard_"))
+      .join("\n"),
+  );
+
+test(
+  "CLI migrates a split column, a retyped column and a fallback on MySQL, up and down",
+  { skip: server.skip },
+  () =>
+    migrating(async ({ cwd, fill, finalize, migrate, path, rows, shape, target }) => {
+      const tables = {
+        p: "code VARCHAR(20) PRIMARY KEY",
+        people: "id INT PRIMARY KEY, full_name VARCHAR(100) NOT NULL, visits INT",
+        t: "id INT PRIMARY KEY, ref VARCHAR(20), visits INT, KEY t_ref (ref), CONSTRAINT t_ref_set CHECK (ref <> ''), CONSTRAINT t_ref_p FOREIGN KEY (ref) REFERENCES p (code)",
+        u: "id INT PRIMARY KEY, code VARCHAR(2), visits INT",
+      };
+      const schema = () =>
+        Object.entries(tables)
+          .map(([name, columns]) => `CREATE TABLE ${name} (${columns});`)
+          .join("\n");
+      const content = async (table: string) => ({
+        columns: (await rows(`SHOW COLUMNS FROM ${table}`)).map((row) => row["Field"]),
+        rows: await rows(`SELECT * FROM ${table} ORDER BY id`),
+      });
+      succeed(cwd, ["generate", "-"], schema());
+      succeed(cwd, ["apply", target]);
+      await rows("INSERT INTO p VALUES ('a'), ('b')");
+      await rows("INSERT INTO people VALUES (1, 'Ada Lovelace', 1), (2, 'Alan Turing', 2)");
+      await rows("INSERT INTO t VALUES (1, 'a', 1), (2, 'b', 2), (3, NULL, 3)");
+      await rows("INSERT INTO u VALUES (1, '12', 1), (2, 'ab', 2), (3, NULL, 3)");
+
+      // A column split into a NOT NULL one.
+      const split = await content("people");
+      tables.people =
+        "id INT PRIMARY KEY, first_name VARCHAR(50) NOT NULL, last_name VARCHAR(50), visits INT";
+      assert.match(migrate(schema()), /^people\.full_name \(removed, migrate\)$/m);
+      assert.match(
+        readFileSync(path("draft.up.sql"), "utf8"),
+        /^-- people\.full_name still holds the old values\.$/m,
+      );
+      fill(
+        "draft.up.sql",
+        "UPDATE people SET first_name = CAST(SUBSTRING_INDEX(full_name, ' ', 1) AS CHAR(50)), last_name = CAST(SUBSTRING_INDEX(full_name, ' ', -1) AS CHAR(50));",
+      );
+      fill(
+        "draft.down.sql",
+        "UPDATE people SET full_name = CAST(CONCAT(first_name, ' ', last_name) AS CHAR(100));",
+      );
+      dropAdded(path("draft.down.sql"));
+      // Writing the columns that the draft adds asks nothing.
+      assert.deepEqual(finalize(), {
+        output:
+          "Finalized migrations/000002.up.sql\nUpdated migrations/uncutsql.lock.json\n" +
+          "Cost preview of 000002.up.sql:\n" +
+          "  statement 2: may update every row of people\n" +
+          "  statement 3: rewrites every row of people and rebuilds its indexes\n",
+        questions: [],
+      });
+      const parts = {
+        columns: ["id", "first_name", "last_name", "visits"],
+        rows: [
+          { first_name: "Ada", id: 1, last_name: "Lovelace", visits: 1 },
+          { first_name: "Alan", id: 2, last_name: "Turing", visits: 2 },
+        ],
+      };
+      succeed(cwd, ["apply", target]);
+      assert.deepEqual(await content("people"), parts);
+      succeed(cwd, ["down", target]);
+      assert.deepEqual(await content("people"), split);
+      succeed(cwd, ["apply", target]);
+      assert.deepEqual(await content("people"), parts);
+
+      // A retyped column in the middle of a table, with an index, a CHECK and a foreign key.
+      const wide = { content: await content("t"), shape: await shape() };
+      tables.t = tables.t.replace("ref VARCHAR(20)", "ref VARCHAR(10)");
+      assert.match(migrate(schema()), /^t\.ref \(type change, migrate\)$/m);
+      assert.match(
+        readFileSync(path("draft.up.sql"), "utf8"),
+        /^-- t\.__uncutsql_old_ref still holds the old values\.$/m,
+      );
+      fill("draft.up.sql", "UPDATE t SET ref = CAST(__uncutsql_old_ref AS CHAR(10));");
+      fill("draft.down.sql", "UPDATE t SET ref = __uncutsql_old_ref;");
+      assert.deepEqual(finalize().questions, []);
+      succeed(cwd, ["apply", target]);
+      const narrow = await shape();
+      assert.deepEqual(narrow.columns, wide.shape.columns);
+      assert.deepEqual(narrow.table, String(wide.shape.table).replace("(20)", "(10)"));
+      assert.deepEqual(await content("t"), wide.content);
+      succeed(cwd, ["down", target]);
+      assert.deepEqual(await shape(), wide.shape);
+      assert.deepEqual(await content("t"), wide.content);
+      succeed(cwd, ["apply", target]);
+      assert.deepEqual(await shape(), narrow);
+      assert.match(succeed(cwd, ["generate", "-"], schema()).stdout, /^No schema changes\.$/m);
+
+      // A fallback that VARCHAR(2) cannot hold is filled by the generated script.
+      tables.u = "id INT PRIMARY KEY, code INT, visits INT";
+      succeed(cwd, ["generate", "-", "--write-decisions=decisions.json"], schema());
+      const file = join(cwd, "decisions.json");
+      const review = JSON.parse(readFileSync(file, "utf8")) as {
+        decisions: { kind: string; resolution: object }[];
+      };
+      for (const decision of review.decisions) {
+        decision.resolution =
+          decision.kind === "type_change_loss"
+            ? { action: "accept_loss" }
+            : { fallback: { literal: 1000 } };
+      }
+      writeFileSync(file, JSON.stringify(review));
+      succeed(cwd, ["generate", "-", "--decisions", "decisions.json"], schema());
+      succeed(cwd, ["apply", target]);
+      assert.deepEqual(await content("u"), {
+        columns: ["id", "code", "visits"],
+        rows: [
+          { code: 12, id: 1, visits: 1 },
+          { code: 1000, id: 2, visits: 2 },
+          { code: null, id: 3, visits: 3 },
+        ],
+      });
+      assert.match(succeed(cwd, ["generate", "-"], schema()).stdout, /^No schema changes\.$/m);
+    }),
+);
+
+test(
+  "CLI resumes a failed MySQL contract up and down, and applies a regenerated carried fill",
+  { skip: server.skip },
+  () =>
+    migrating(async ({ cwd, fill, finalize, history, migrate, path, rows, shape, target }) => {
+      const schema = (columns: string) => `CREATE TABLE t (id INT PRIMARY KEY, ${columns});`;
+      const content = () => rows("SELECT * FROM t ORDER BY id");
+      succeed(cwd, ["generate", "-"], schema("n INT NOT NULL, visits INT NOT NULL"));
+      succeed(cwd, ["apply", target]);
+      await rows("INSERT INTO t VALUES (1, 10, 0), (2, 20, 0), (3, 30, 0)");
+
+      // Each fill leaves one row NULL, and counts its runs in `visits`.
+      migrate(schema("total BIGINT NOT NULL, visits INT NOT NULL"));
+      fill(
+        "draft.up.sql",
+        "UPDATE t SET total = CAST(n + 1 AS SIGNED) WHERE id <> 3;",
+        "UPDATE t SET visits = CAST(visits + 1 AS SIGNED);",
+      );
+      fill(
+        "draft.down.sql",
+        "UPDATE t SET n = CAST(total - 1 AS SIGNED) WHERE id <> 2;",
+        "UPDATE t SET visits = CAST(visits - 1 AS SIGNED);",
+      );
+      dropAdded(path("draft.down.sql"));
+      finalize();
+
+      const stopped = run(cwd, ["apply", target]);
+      assert.equal(stopped.status, 1, stopped.stdout);
+      assert.equal(
+        stopped.stderr,
+        "Migration 2 stopped at statement 4 of 4 (ALTER TABLE t DROP COLUMN n, MODIFY COLUMN total BIGINT NOT NULL): Invalid use of NULL value. Statements 1–3 are committed, because MySQL commits each DDL statement. Fix the cause, then run apply again to resume at statement 4.\n",
+      );
+      assert.deepEqual(await history(), [1]);
+      assert.deepEqual(await content(), [
+        { id: 1, n: 10, total: 11, visits: 1 },
+        { id: 2, n: 20, total: 21, visits: 1 },
+        { id: 3, n: 30, total: null, visits: 1 },
+      ]);
+      await rows("UPDATE t SET total = 100 WHERE id = 3");
+      assert.equal(succeed(cwd, ["apply", target]).stdout, "Applied 000002.up.sql.\n");
+      const filled = [
+        { id: 1, total: 11, visits: 1 },
+        { id: 2, total: 21, visits: 1 },
+        { id: 3, total: 100, visits: 1 },
+      ];
+      assert.deepEqual(await content(), filled);
+      assert.deepEqual((await shape()).columns, ["id", "total", "visits"]);
+
+      const stoppedDown = run(cwd, ["down", target]);
+      assert.equal(stoppedDown.status, 1, stoppedDown.stdout);
+      assert.equal(
+        stoppedDown.stderr,
+        "The rollback of migration 2 stopped at statement 4 of 4 (ALTER TABLE t DROP COLUMN total, MODIFY COLUMN n INT NOT NULL): Invalid use of NULL value. Statements 1–3 are committed, because MySQL commits each DDL statement. Fix the cause, then run down again to resume at statement 4.\n",
+      );
+      assert.deepEqual(await history(), [1, 2]);
+      assert.deepEqual(await content(), [
+        { id: 1, n: 10, total: 11, visits: 0 },
+        { id: 2, n: null, total: 21, visits: 0 },
+        { id: 3, n: 99, total: 100, visits: 0 },
+      ]);
+      await rows("UPDATE t SET n = 20 WHERE id = 2");
+      assert.equal(succeed(cwd, ["down", target]).stdout, "Rolled back 000002.down.sql.\n");
+      assert.deepEqual(await history(), [1]);
+      assert.deepEqual(await content(), [
+        { id: 1, n: 10, visits: 0 },
+        { id: 2, n: 20, visits: 0 },
+        { id: 3, n: 99, visits: 0 },
+      ]);
+      assert.deepEqual((await shape()).columns, ["id", "n", "visits"]);
+      // The up fill leaves the same row NULL again.
+      assert.equal(run(cwd, ["apply", target]).status, 1);
+      await rows("UPDATE t SET total = 100 WHERE id = 3");
+      succeed(cwd, ["apply", target]);
+
+      // Another migration lands while a draft is open: finalize regenerates the draft over it
+      // and carries the fill.
+      const config = join(cwd, "uncutsql.config.json");
+      writeFileSync(
+        config,
+        JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), schema: "schema.sql" }),
+      );
+      cpSync(join(cwd, "migrations"), join(cwd, "other"), { recursive: true });
+      migrate(schema("total BIGINT NOT NULL, hits INT NOT NULL"));
+      fill("draft.up.sql", "UPDATE t SET hits = visits;");
+      succeed(
+        cwd,
+        ["generate", "-", "other"],
+        schema("total BIGINT NOT NULL, visits INT NOT NULL, note INT"),
+      );
+      for (const name of readdirSync(join(cwd, "other"))) {
+        cpSync(join(cwd, "other", name), path(name));
+      }
+      writeFileSync(
+        join(cwd, "schema.sql"),
+        schema("total BIGINT NOT NULL, hits INT NOT NULL, note INT"),
+      );
+      dropAdded(path("draft.down.sql"));
+      const regenerated = succeed(cwd, ["finalize"]).stdout;
+      assert.match(
+        readFileSync(path("000004.up.sql"), "utf8"),
+        /^-- Expand\n[^]*^UPDATE t SET hits = visits;$[^]*^-- Contract$/m,
+      );
+      assert.match(regenerated, /^Finalized migrations\/000004\.up\.sql$/m);
+      succeed(cwd, ["apply", target]);
+      assert.deepEqual(await content(), [
+        { hits: 1, id: 1, note: null, total: 11 },
+        { hits: 1, id: 2, note: null, total: 21 },
+        { hits: 1, id: 3, note: null, total: 100 },
+      ]);
+      assert.match(succeed(cwd, ["generate"]).stdout, /^No schema changes\.$/m);
+    }),
 );
 
 /** The files under `directory`, by path, with their bytes. */

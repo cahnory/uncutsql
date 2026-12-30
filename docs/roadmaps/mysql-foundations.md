@@ -409,7 +409,7 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 **Driver (2026-12-29):** done ([record](../../libs/mysql-driver/DEVELOPMENT.md#statement-groups)); Decision 4.5's guard forms land with MYF-08 and 4.7's `__uncutsql_old_<name>` names with MYF-09, since nothing writes them before.
 
-**CLI (2026-12-29):** done; data migrations are gated on `Dialect.supportsDataStatements`, and MySQL refuses a `migrate` answer until MYF-09.
+**CLI (2026-12-29):** done; data migrations are gated on `Dialect.supportsDataStatements`.
 
 **Acceptance:** a MySQL draft with an authored `UPDATE` finalizes and applies natively, and a rerun after a failure inside its group applies each row once; MariaDB still refuses data statements, in the CLI and in its driver.
 **Depends on:** MYF-05
@@ -419,7 +419,7 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 - [x] `typeChange` for every pair of the modelled types: `classify`, `conversionKind: "implicit"`, `displayTypes`, `validateFallback` (ADR 0065 Decision 6.1–6.2), each pair and write path proven natively under the driver's session, as TCG-04 did. Under the MYF-R1 user decision, columns that refuse the `CHECK` guard get a conservative `generate` refusal naming the engine restriction and requiring an authored expand/fill/contract; no unguarded `MODIFY` is allowed for them.
 - [x] Guards as `CHECK` constraints in phase 1, dropped by the converting `ALTER TABLE` (6.3); exact round-trip and convertibility predicates (6.4).
-- [x] Fallback by `UPDATE` before the guarded `MODIFY`, or by expand/fill/contract when the literal does not fit the source type (6.5; the second path completes in MYF-09: until then a literal the source type cannot hold is refused).
+- [x] Fallback by `UPDATE` before the guarded `MODIFY`, or by expand/fill/contract when the literal does not fit the source type (6.5).
 - [x] Refuse the conversions that read `time_zone` (6.6); `ENUM` and `SET` label removal `may_fail`, append and reorder lossless (6.7); down conversions classified (6.8).
 - [x] Flows: guards recognized by parsed shape as plumbing; `ColumnConverted` explained by the type-change correspondence.
 
@@ -456,9 +456,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] Rebase, `regenerate` and stale drafts with authored data on MySQL; carry at the core fill point (8.6, ADR 0050).
   - Done: proven by the CLI scenarios, with no source change; [scenarios MySQL does not run](../../libs/cli/DEVELOPMENT.md#carried-statements).
 
-**Planning (2026-12-29):** the `__uncutsql_old_<name>` names of Decision 4.7 enter the driver's allowlist here.
 **Decision (2026-12-30):** ADR 0065 Decision 8 Precisions a to n record the layout, its order, the generated fallback fill and its limits.
-**Progress (2026-12-30):** the [engine facts](../../libs/mysql/DEVELOPMENT.md#expand-fill-and-contract-adr-0065-decision-8) are probed and the driver admits `__uncutsql_old_` names; the lowering remains.
+**Status (2026-12-30):** done ([layout and engine facts](../../libs/mysql/DEVELOPMENT.md#expand-fill-and-contract-adr-0065-decision-8), [fill lines](../../libs/core/DEVELOPMENT.md#migrated-subjects-and-fill-lines), [rebase](../../libs/cli/DEVELOPMENT.md#carried-statements)); filling from a removed table waits for MYQ-04.
 
 **Acceptance:** the PostgreSQL data-migration scenarios of DMG-10 and DMG-19 pass on MySQL fixtures natively, up and down; a failed contract resumes forward.
 **Depends on:** MYF-04, MYF-06, MYF-08

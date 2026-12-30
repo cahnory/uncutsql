@@ -531,7 +531,7 @@ Answer `migrate` when the data must move rather than go: a removed table or colu
 retyped (either type-change question), or a removed enum value. `generate` then writes the draft
 pair, as with `--draft`, and prints one line per subject, such as `main.users.full_name (removed, migrate)`
 (`public.users.full_name` in PostgreSQL),
-then the `finalize` hint. The up file has three parts, in one transaction:
+then the `finalize` hint. The up file has three parts, in one transaction on PostgreSQL and SQLite (see **MySQL** below):
 
 1. **Expand** adds what the new schema needs: tables, types, sequences and columns. A new column is
    added relaxed (nullable, with no `CHECK` or foreign key; its default is kept).
@@ -566,9 +566,11 @@ prefix, the object's name can be at most 48 bytes. Rename the object in an earli
 and update it in place, answer the rename: the rename covers the drop. Write the in-place `UPDATE`
 in the draft yourself. `finalize` asks its overwrite question like any other.
 
-**MySQL.** The same three parts, without a transaction: each statement commits on its own, and other
-sessions see the relaxed schema during the run. A failed contract statement leaves expand and the
-fill committed, and the next `apply` resumes at it. New columns go to their final position with
+**MySQL.** The same three parts, without a single transaction. The statements of expand and contract
+commit one by one, and other sessions see the relaxed schema during the run. The fill's `INSERT`,
+`UPDATE` and `DELETE` statements run as one group, which commits or rolls back as a whole. A failed
+contract statement leaves expand and the fill committed; the next `apply` (or `down`) resumes at
+it, forward only, without running the fill again. New columns go to their final position with
 `AFTER`, and subjects are written `[database.]table.column`. A view that reads a changed table is
 dropped before the fill; a new or re-created view is created before the fill when its name is free
 and contract changes nothing it reads, and after it otherwise.
