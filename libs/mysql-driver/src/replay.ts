@@ -63,11 +63,18 @@ const changedDatabases = (statement: Statement): readonly (string | undefined)[]
   }
 };
 
+type DatabaseStatement = Extract<Statement, { readonly _tag: "CreateDatabase" | "DropDatabase" }>;
+
+const alreadyExists = (name: string): string =>
+  `uncutsql creates the databases it declares; ${name} already exists on the replay server`;
+
 export interface ReplayScript {
   /** The databases that statements name as the ones they change, by statement number. */
   readonly changes: readonly { readonly database: string; readonly number: number }[];
   /** The databases that the migrations up to this one create. */
   readonly databases: readonly string[];
+  /** The statements that create or drop a database, by statement number. */
+  readonly databaseStatements: ReadonlyMap<number, DatabaseStatement>;
   readonly migration: MigrationSource;
   readonly statements: readonly ScriptStatement[];
 }
@@ -121,10 +128,14 @@ export const readScript = (
         ),
       );
     const changes: { database: string; number: number }[] = [];
+    const databaseStatements = new Map<number, DatabaseStatement>();
     for (const statement of statements) {
       for (const node of yield* parseStatement(migration.id, statement)) {
         if (node._tag === "CreateDatabase") {
           created.add(node.name);
+        }
+        if (node._tag === "CreateDatabase" || node._tag === "DropDatabase") {
+          databaseStatements.set(statement.number, node);
         }
         for (const database of changedDatabases(node)) {
           if (database !== undefined) {
@@ -133,7 +144,7 @@ export const readScript = (
         }
       }
     }
-    return { changes, databases: [...created], migration, statements };
+    return { changes, databases: [...created], databaseStatements, migration, statements };
   });
 
 /**
@@ -284,13 +295,72 @@ export interface ReplaySnapshot {
   readonly migration: MigrationSource;
 }
 
+/** What a replay whose databases are dropped afterwards records about them. */
+export interface ReplayRecorder {
+  /** The databases that this run created and has not dropped since. */
+  readonly created: string[];
+  readonly exists: (name: string) => Effect.Effect<boolean, MysqlExecutionError>;
+  readonly lowerCaseTableNames: number;
+}
+
+/**
+ * Runs a `CREATE DATABASE` or `DROP DATABASE` statement, keeping `recorder.created` exact. A
+ * database that the run did not create is never recorded, so `IF NOT EXISTS` on one is refused:
+ * the server's migration lock does not keep another session from creating it.
+ */
+const replayDatabaseStatement = (
+  connection: MysqlConnection,
+  statement: ScriptStatement,
+  node: DatabaseStatement,
+  { created, exists, lowerCaseTableNames }: ReplayRecorder,
+  failure: (statement: ScriptStatement, cause: unknown) => MysqlExecutionError,
+): Effect.Effect<void, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const folded = foldConnectionName(node.name, lowerCaseTableNames);
+    const index = created.findIndex(
+      (name) => foldConnectionName(name, lowerCaseTableNames) === folded,
+    );
+    const send = (sql: string) =>
+      Effect.tryPromise({
+        catch: (cause) => failure(statement, cause),
+        try: () => connection.query(sql),
+      });
+    const unowned = node._tag === "CreateDatabase" && node.ifNotExists && index < 0;
+    if (unowned && (yield* exists(node.name))) {
+      return yield* fail(alreadyExists(node.name));
+    }
+    // Uninterruptible, so that the record never differs from what the server holds.
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* send(statement.sql);
+        if (node._tag === "DropDatabase") {
+          if (index >= 0) {
+            created.splice(index, 1);
+          }
+          return;
+        }
+        if (index >= 0) {
+          return;
+        }
+        // ER_DB_CREATE_EXISTS: another session created the database since the lookup.
+        if (unowned && (yield* send("SHOW WARNINGS")).some((row) => Number(row["Code"]) === 1007)) {
+          return yield* fail(alreadyExists(node.name));
+        }
+        created.push(node.name);
+      }),
+    );
+  });
+
 /**
  * Runs one step: a statement alone, or a group of data statements in one transaction. A failed
- * group is left open: the cleanup or the closing of the replay connection rolls it back.
+ * group is left open: the cleanup or the closing of the replay connection rolls it back. With a
+ * `recorder`, the databases that statements create and drop are recorded.
  */
 const replayStep = (
   connection: MysqlConnection,
   step: Step,
+  databaseStatements: ReplayScript["databaseStatements"],
+  recorder: ReplayRecorder | undefined,
   failure: (statement: ScriptStatement, cause: unknown) => MysqlExecutionError,
 ): Effect.Effect<void, MysqlExecutionError> =>
   Effect.gen(function* () {
@@ -301,6 +371,11 @@ const replayStep = (
         try: () => connection.query(sql),
       });
     if (first.write === undefined) {
+      const node = databaseStatements.get(first.number);
+      if (node !== undefined && recorder !== undefined) {
+        yield* replayDatabaseStatement(connection, first, node, recorder, failure);
+        return;
+      }
       yield* send(first, first.sql);
       return;
     }
@@ -316,15 +391,17 @@ const replayStep = (
 
 /**
  * Runs the scripts on `connection`, without history, progress or test events, and inspects the
- * databases after each migration. `outcome` ends the message of a failure.
+ * databases after each migration. `outcome` ends the message of a failure. `recorder` is given
+ * when the databases that the run creates are to be dropped.
  */
 export const replayScripts = (
   driver: Driver,
   connection: MysqlConnection,
   scripts: readonly ReplayScript[],
   outcome: string,
+  recorder?: ReplayRecorder,
 ): Effect.Effect<readonly ReplaySnapshot[], MysqlExecutionError> =>
-  Effect.forEach(scripts, ({ databases, migration, statements }) =>
+  Effect.forEach(scripts, ({ databases, databaseStatements, migration, statements }) =>
     Effect.gen(function* () {
       const { id } = migration;
       const total = statements.length;
@@ -336,7 +413,7 @@ export const replayScripts = (
           statementNumber: statement.number,
         });
       for (const step of splitSteps(statements)) {
-        yield* replayStep(connection, step, failure);
+        yield* replayStep(connection, step, databaseStatements, recorder, failure);
       }
       const inspection = yield* inspect(driver, connection, databases).pipe(
         Effect.mapError(
@@ -453,7 +530,8 @@ const cleanUp = (
  * databases that the prefix creates. An external database that it lacks is created with one
  * stand-in per declared table; one that it has is only read, and must match the declarations.
  * `onTip` reads the databases after the last migration, before the cleanup. Whatever the outcome,
- * everything the replay created is dropped, so it can run again.
+ * everything the replay created is dropped, so it can run again; a database that another session
+ * created during the run is kept.
  */
 export const replaySupplied = (
   driver: Driver,
@@ -474,9 +552,7 @@ export const replaySupplied = (
     const prefixDatabases = createdDatabases(scripts);
     for (const name of prefixDatabases) {
       if (yield* exists(name)) {
-        return yield* fail(
-          `uncutsql creates the databases it declares; ${name} already exists on the replay server`,
-        );
+        return yield* fail(alreadyExists(name));
       }
     }
     const missing: DatabaseTable[] = [];
@@ -499,25 +575,23 @@ export const replaySupplied = (
       scripts,
       new Set([...prefixDatabases, ...missing.map((table) => table.identity.schema!)]),
     );
-    const standIns: string[] = [];
+    const created: string[] = [];
+    const recorder = { created, exists, lowerCaseTableNames: identity.lowerCaseTableNames };
     // Interruption is held back until what the replay created is dropped.
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const exit = yield* Effect.exit(
           restore(
             Effect.andThen(
-              createStandIns(connection, missing, identity.lowerCaseTableNames, standIns, outcome),
+              createStandIns(connection, missing, identity.lowerCaseTableNames, created, outcome),
               Effect.tap(
-                replayScripts(driver, connection, scripts, outcome),
+                replayScripts(driver, connection, scripts, outcome, recorder),
                 (snapshots) => onTip?.(snapshots) ?? Effect.void,
               ),
             ),
           ),
         );
-        const left = yield* cleanUp(queries, connection, identity.database, [
-          ...prefixDatabases,
-          ...standIns,
-        ]);
+        const left = yield* cleanUp(queries, connection, identity.database, created);
         if (left !== undefined) {
           return yield* fail(`${earlierFailure(exit, describeCause)}${left}`);
         }

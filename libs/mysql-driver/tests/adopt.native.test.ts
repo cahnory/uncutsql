@@ -15,6 +15,7 @@ import { urlWithDatabase } from "@uncutsql/core/utils";
 import { dialect, toDatabaseSchema } from "@uncutsql/mysql";
 import { nativeServer } from "@uncutsql/mysql/native-testing";
 
+import type { MysqlConnection } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
 import { createTables, lockName } from "../src/history.ts";
 import { executor, mysqlExecutor, mysqlProfile } from "../src/index.ts";
@@ -612,6 +613,7 @@ const replayOn = (
   prefix: readonly MigrationSource[],
   externals: DatabaseSchema["externals"],
   times = 1,
+  wrap = (connection: MysqlConnection): MysqlConnection => connection,
 ) =>
   Effect.gen(function* () {
     const scripts = yield* checkPrefix(
@@ -624,7 +626,7 @@ const replayOn = (
         replaySupplied(
           driver,
           mysqlProfile.replay!,
-          connection,
+          wrap(connection),
           scripts,
           externals,
           "Nothing was written.",
@@ -676,6 +678,87 @@ native("a replay creates and drops the prefix's databases and external stand-ins
       ),
     );
     assert.equal(await databaseExists(client, auth), false);
+  });
+});
+
+native("a replay keeps a database that another session creates during the run", async () => {
+  await withScratch(async ({ client, named, replay }) => {
+    const duplicate = ["CREATE TABLE a (x INT)", "CREATE TABLE a (x INT)"];
+    const failedAt = (number: number) =>
+      new RegExp(`^Replay of migration 1 failed at statement ${number} of `);
+    const exists = (name: string) =>
+      new RegExp(
+        `^uncutsql creates the databases it declares; ${name} already exists on the replay server$`,
+      );
+    // The other session acts just before the replay sends the statement starting with `before`.
+    const cases = [
+      {
+        before: "CREATE DATABASE",
+        message: () => failedAt(1),
+        name: named("plain"),
+        statements: (name: string) => [`CREATE DATABASE ${name}`],
+      },
+      {
+        before: "CREATE TABLE",
+        message: () => failedAt(2),
+        name: named("unreached"),
+        statements: (name: string) => [...duplicate, `CREATE DATABASE ${name}`],
+      },
+      {
+        before: "CREATE TABLE",
+        message: exists,
+        name: named("looked_up"),
+        statements: (name: string) => [duplicate[0]!, `CREATE DATABASE IF NOT EXISTS ${name}`],
+      },
+      {
+        before: "CREATE DATABASE",
+        message: exists,
+        name: named("warned"),
+        statements: (name: string) => [`CREATE DATABASE IF NOT EXISTS ${name}`],
+      },
+      {
+        before: "CREATE TABLE",
+        message: () => failedAt(4),
+        name: named("dropped"),
+        statements: (name: string) => [
+          `CREATE DATABASE ${name}`,
+          `DROP DATABASE ${name}`,
+          ...duplicate,
+        ],
+      },
+    ];
+    for (const { before, message, name, statements } of cases) {
+      let acted = false;
+      const interleaved = (connection: MysqlConnection): MysqlConnection => ({
+        ...connection,
+        query: async (sql) => {
+          if (!acted && sql.startsWith(before)) {
+            acted = true;
+            await client.query(`CREATE DATABASE ${name}`);
+            await client.query(`CREATE TABLE ${name}.kept (a INT)`);
+            await client.query(`INSERT INTO ${name}.kept VALUES (1)`);
+          }
+          return connection.query(sql);
+        },
+      });
+      const error = await Effect.runPromise(
+        Effect.flip(
+          replayOn(replay, [file(1, statements(name).join(";\n"))], undefined, 1, interleaved),
+        ),
+      );
+      assert.match(error.message, message(name), name);
+      assert.deepEqual(await rowsOf(client, `SELECT a FROM ${name}.kept`), [{ a: 1 }], name);
+    }
+
+    const absent = named("absent");
+    const prefix = [
+      file(
+        1,
+        `CREATE DATABASE IF NOT EXISTS ${absent};\nCREATE DATABASE IF NOT EXISTS ${absent};\nCREATE TABLE ${absent}.t (a INT)`,
+      ),
+    ];
+    await Effect.runPromise(replayOn(replay, prefix, undefined, 2));
+    assert.equal(await databaseExists(client, absent), false);
   });
 });
 

@@ -425,7 +425,9 @@ several times on one session):
 - it holds no table, view, routine or event (history tables included): `The replay database must
   be empty: it holds table D.a, view D.v, procedure D.p and 2 more`;
 - the server has no database that the prefix creates: `uncutsql creates the databases it
-  declares; X already exists on the replay server`.
+  declares; X already exists on the replay server`. A `CREATE DATABASE IF NOT EXISTS` on a
+  database that this run did not create is refused with the same message, also when another
+  session creates it just before the statement (`SHOW WARNINGS` code 1007).
 
 **Stand-ins.** An external database that the server lacks is created, with one empty InnoDB table
 per declaration: columns, declared charset and collation, `NOT NULL`, primary and unique keys. A
@@ -434,9 +436,10 @@ target database.` An external database that exists is never written, and its tab
 declarations (`External objects are not compatible with the desired model; …`).
 
 **Cleanup.** After each replay, interrupted or not, with `foreign_key_checks = 0`: the databases
-the prefix creates and the stand-in databases are dropped, then every view and table of the replay
-database. The database itself stays. A failure follows the first error: `Cannot clean up the replay
-server: … Drop what remains yourself: database X, table D.t.`
+that this run created (the prefix's and the stand-ins) are dropped, never one that another session
+created meanwhile, then every view and table of the replay database. The database itself stays. A
+failure follows the first error: `Cannot clean up the replay server: … Drop what remains yourself:
+database X, table D.t.`
 
 ### Run
 
