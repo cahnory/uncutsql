@@ -446,7 +446,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 ### MYF-09 — "Migrate" answer and rebase of data migrations
 
-- [ ] Define the core interface for `migratedOf`, `fillLine`, `fillSubjects` and `relaxedColumn`, with dialect adapters for their different core-model/AST inputs, key folding and name helpers (ADR 0065 Decision 2.4).
+- [x] Define the core interface for `migratedOf`, `fillLine`, `fillSubjects` and `relaxedColumn`, with dialect adapters for their different core-model/AST inputs, key folding and name helpers (ADR 0065 Decision 2.4).
+  - Done: [interface](../../libs/core/DEVELOPMENT.md#migrated-subjects-and-fill-lines), used by PostgreSQL and SQLite.
 - [ ] Expand/fill/contract for MySQL: relaxed `ADD COLUMN … AFTER`, renames in expand, temporary names within 64 characters, contract step by step, fill as one group (Decision 8.1–8.4).
 - [ ] Down tail with the `AUTO_INCREMENT` warning line (8.5).
 - [ ] The type-change fallback through expand/fill/contract (Decision 6.5).

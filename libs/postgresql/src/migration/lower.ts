@@ -242,7 +242,14 @@ import { operatorFamilyOperations } from "./operator-families.ts";
 import { operatorName, operatorOperations } from "./operators.ts";
 import { attachOperation } from "./partition-indexes.ts";
 import type { AttachedCreate } from "./partition-indexes.ts";
-import { afterRenames, fillSubjects, relaxedColumn, takenNames, temporaryNames } from "./phases.ts";
+import {
+  afterRenames,
+  fillSubjects,
+  migratedOf,
+  relaxedColumn,
+  takenNames,
+  temporaryNames,
+} from "./phases.ts";
 import type { RetypedColumn } from "./phases.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
@@ -1639,11 +1646,7 @@ export const lowerMigration = (
     // the fill too (ADR 0050 Decision 1).
     const migrated = migration.migrations ?? [];
     const recreated = migration.down?.recreated ?? [];
-    const phased =
-      migration.carry === true ||
-      migrated.length > 0 ||
-      recreated.length > 0 ||
-      (migration.typeChanges ?? []).some((item) => item.migrate);
+    const phased = migratedOf(migration) !== undefined;
     const restoresOrder = phased && migration.down !== undefined;
     // ADR 0047 Decision 4: a removed label answered `migrate` rebuilds its type, and so does the
     // down that brings it back (Decision 6 (f)). A down names the type as the parent does.

@@ -1,8 +1,19 @@
 // The expand, fill and contract layout of a draft with a `migrate` answer (ADR 0047 Decisions 2 to
 // 4) or with carried statements (ADR 0050 Decision 1). Nothing here applies to another migration.
 
-import { temporaryName } from "@uncutsql/core";
-import type { DatabaseMigration } from "@uncutsql/core";
+import {
+  migratedOf as coreMigratedOf,
+  fillLine,
+  fillSubjects,
+  relaxedConstraints,
+  temporaryName,
+} from "@uncutsql/core";
+import type {
+  DatabaseMigration,
+  Migrated,
+  MigratedSubject,
+  MigratedTableSubject,
+} from "@uncutsql/core";
 import { taggedNodes } from "@uncutsql/core/utils";
 
 import { literalDefault } from "./add-column.ts";
@@ -15,80 +26,51 @@ import { renameColumnInTable } from "./rename-references.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
 import type { TableIdentity } from "./schema-identity.ts";
 
-interface Subject {
-  readonly column?: string;
-  readonly table: TableIdentity;
-}
+/** A schema item's identity in SQLite's terms: core names the database `catalog`. */
+const localIdentity = (table: MigratedTableSubject["table"]): TableIdentity => ({
+  name: table.name,
+  schema: table.catalog ?? "main",
+});
 
-/** The removed tables and the carried columns of the previous schema, by source identity. */
-export interface Migrated {
-  /** Folded source column names by `tableKey` of the previous table. */
-  readonly columns: ReadonlyMap<string, ReadonlySet<string>>;
-  /** What a down creates again, empty, by its names in the next schema. */
-  readonly recreated: readonly Subject[];
-  readonly subjects: readonly Subject[];
-  readonly tables: ReadonlySet<string>;
-}
-
-const subjectsOf = (
-  items: readonly NonNullable<DatabaseMigration["migrations"]>[number][],
-): Subject[] =>
-  items.flatMap((item) =>
-    // SQLite has no enums, so no label is ever migrated.
-    "enum" in item
-      ? []
-      : [
-          {
-            ...(item.column === undefined ? {} : { column: item.column }),
-            table: { name: item.table.name, schema: item.table.catalog ?? "main" },
-          },
-        ],
-  );
+export const migratedOf = (migration: DatabaseMigration): Migrated | undefined =>
+  coreMigratedOf(migration, {
+    column: foldIdentifier,
+    table: (identity) => tableKey(localIdentity(identity)),
+  });
 
 /**
- * Removals answered `migrate`, then type changes, and what a down re-creates; `undefined` without
- * any, unless statements are carried.
+ * `-- main.users.full_name still holds the old values.` per subject, as `generate` names it.
+ * `current` gives the names a subject has when the fill runs. SQLite has no enums, so no label is
+ * listed; each line break of a name becomes its own space.
  */
-export const migratedOf = (migration: DatabaseMigration): Migrated | undefined => {
-  const subjects = subjectsOf([
-    ...(migration.migrations ?? []),
-    ...(migration.typeChanges ?? []).filter((answer) => answer.migrate),
-  ]);
-  const recreated = subjectsOf(migration.down?.recreated ?? []);
-  if (!subjects.length && !recreated.length && !migration.carry) {
-    return undefined;
-  }
-  const columns = new Map<string, Set<string>>();
-  const tables = new Set<string>();
-  for (const { column, table } of subjects) {
-    const key = tableKey(table);
-    if (column === undefined) {
-      tables.add(key);
-    } else {
-      columns.set(key, (columns.get(key) ?? new Set()).add(foldIdentifier(column)));
-    }
-  }
-  return { columns, recreated, subjects, tables };
-};
-
-/** `-- main.users.full_name still holds the old values.`, as `generate` names the subject. */
-export const fillLine = (
-  { column, table }: Subject,
+export const fillLines = (
+  subjects: readonly MigratedSubject[],
   state: "is re-created empty" | "still holds the old values",
-) => {
-  const subject =
-    column === undefined
-      ? `table ${table.schema}.${table.name}`
-      : `${table.schema}.${table.name}.${column}`;
-  return `-- ${subject.replace(/[\r\n]/g, " ")} ${state}.`;
-};
+  current: (table: TableIdentity, column?: string) => { column?: string; table: TableIdentity } = (
+    table,
+    column,
+  ) => ({ table, ...(column === undefined ? {} : { column }) }),
+): readonly string[] =>
+  fillSubjects(subjects, {
+    current: (subject) => {
+      const { column, table } = current(localIdentity(subject.table), subject.column);
+      return {
+        ...(column === undefined ? {} : { column }),
+        table: { catalog: table.schema, name: table.name },
+      };
+    },
+    relation: (identity) => {
+      const { name, schema } = localIdentity(identity);
+      return `${schema}.${name}`;
+    },
+  }).map((name) => fillLine(name.replace(/[\r\n]/g, " "), state));
 
-/** A column without the restrictions that the fill's data must satisfy afterwards. */
-const relaxedColumn = (column: ColumnDefinition): ColumnDefinition => ({
+const relaxedColumn = (
+  column: ColumnDefinition,
+  kept: (constraint: { readonly _tag: string }) => boolean = () => false,
+): ColumnDefinition => ({
   ...column,
-  constraints: column.constraints.filter(
-    ({ _tag }) => !["Check", "NotNull", "PrimaryKey", "References", "Unique"].includes(_tag),
-  ),
+  constraints: relaxedConstraints(column.constraints, ({ _tag }) => _tag, kept),
 });
 
 const isRelaxed = (column: ColumnDefinition) =>
@@ -101,13 +83,7 @@ const isRelaxed = (column: ColumnDefinition) =>
 export const relaxedTable = (definition: CreateTable): CreateTable => {
   const keyed = definition.options?.includes("WITHOUT ROWID") ?? false;
   const kept = ({ _tag }: { readonly _tag: string }) => keyed && _tag === "PrimaryKey";
-  const columns = definition.columns.map((column) => {
-    const relaxed = relaxedColumn(column).constraints;
-    return {
-      ...column,
-      constraints: column.constraints.filter((item) => relaxed.includes(item) || kept(item)),
-    };
-  });
+  const columns = definition.columns.map((column) => relaxedColumn(column, kept));
   const tableConstraints = definition.tableConstraints.filter(kept);
   return columns.every(
     (column, index) => column.constraints.length === definition.columns[index]!.constraints.length,
@@ -257,7 +233,7 @@ export const expandTable = (
     rebuild ||= !isRelaxed(column);
   }
   renames.push(...kept);
-  const additions = inDependencyOrder(added.map(relaxedColumn));
+  const additions = inDependencyOrder(added.map((column) => relaxedColumn(column)));
   const renamed = renames.reduce(
     (table, { source, target }) =>
       renameColumnInTable(

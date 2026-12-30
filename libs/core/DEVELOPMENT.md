@@ -805,6 +805,17 @@ Decided by [ADR 0055](../../docs/adr/0055-model-coverage.md) Decision 2.
 - `retypedColumns(original, current)` takes a data statement and the schema before it (`StatementAt`) in two places, and returns a `TypeChange` per column it reads or writes in both whose `dataType` differs, as the schema diff compares it (encoding e).
 - `Dialect.carryStatements?(up, carried, inPlace?)` first replaces each `InPlaceCarry.replaces` statement of `up` with the carried one (`StatementEditing.intoTargetOf` aligns a temporary target name; a repeated `replaces` is `DuplicateEdit`), then replaces the fill placeholder line of `up` with the original text of the `CarriedSource` statements, first token through terminator. `statementCarrier(editing, fillPoint)` implements it over the same `StatementEditing` as `statementEditor`; a bad index is `StatementEditError` `OutOfRange`.
 
+### Migrated subjects and fill lines
+
+`src/phases.ts` holds what dialects share of the expand, fill and contract layout ([ADR 0065](../../docs/adr/0065-mysql-foundations.md) Decision 2.4):
+
+- `migratedOf(migration, keys)`: the subjects (removals answered `migrate`, then migrated type changes, enum labels included), what a down re-creates, and the migrated tables and columns under the dialect's `MigratedKeys`; `undefined` when the layout does not apply.
+- `fillSubjects(subjects, names, labels?)`: the subject names, from the dialect's `FillNames` (relation label, names at the fill point). Enum labels only with `labels`.
+- `fillLine(subject, state)`: the comment line; each run of line breaks becomes one space. SQLite replaces each character before calling it.
+- `relaxedConstraints(constraints, kind, kept)`: drops `Check`, `NotNull`, `PrimaryKey`, `References` and `Unique`, except the `kept` ones.
+
+Each dialect keeps its AST or model, identifier folding, naming, table-level constraints and the plan itself.
+
 `DiffDiagnostic.missing` names the object an `Undeclared<Kind>` failure misses when `table` and `column` do not (for example a foreign key's parent, reported on the referencing table). The dialect sets and reads it, so a `retarget` edit takes the diagnostic as replay reported it. SQLite, D1, libSQL and PostgreSQL implement the member; MySQL, MariaDB and DuckDB do not yet.
 
 ### Extract

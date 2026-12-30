@@ -2,11 +2,18 @@
 // `migrate` (ADR 0047 Decisions 2 and 3) or with carried statements (ADR 0050 Decision 1).
 // Nothing here applies to another migration.
 
-import { temporaryName } from "@uncutsql/core";
+import {
+  fillSubjects as coreFillSubjects,
+  migratedOf as coreMigratedOf,
+  relaxedConstraints,
+  temporaryName,
+} from "@uncutsql/core";
 import type {
   DatabaseColumn,
+  DatabaseMigration,
   DatabaseSchema,
   DatabaseTable,
+  Migrated,
   MigratedSubject,
   TableIdentity,
 } from "@uncutsql/core";
@@ -24,10 +31,10 @@ export const relaxedColumn = (column: DatabaseColumn): DatabaseColumn => {
   const identity = column.constraints.some((item) => item.kind === "Identity");
   return {
     ...column,
-    constraints: column.constraints.filter(
-      ({ kind }) =>
-        !["Check", "PrimaryKey", "References", "Unique"].includes(kind) &&
-        (kind !== "NotNull" || identity),
+    constraints: relaxedConstraints(
+      column.constraints,
+      ({ kind }) => kind,
+      ({ kind }) => identity && kind === "NotNull",
     ),
   };
 };
@@ -40,6 +47,12 @@ const identityOf = (identity: TableIdentity): Identity => ({
 });
 
 const text = ({ name, schema }: Identity) => `${schema}.${name}`;
+
+export const migratedOf = (migration: DatabaseMigration): Migrated | undefined =>
+  coreMigratedOf(migration, {
+    column: (name) => name,
+    table: (identity) => resolvedTableKey(identityOf(identity)),
+  });
 
 /** The indexes and key constraints of a table: relations of its schema besides itself. */
 const attached = (table: DatabaseTable) => {
@@ -417,23 +430,24 @@ export const afterRenames =
     }
   };
 
-/**
- * The names of the subjects of the fill comment. `labels` names enum labels too: a down lists the
- * ones it re-creates, while up's removed labels have their rows in the re-added columns.
- */
+/** {@link coreFillSubjects} with the names that `tables` renames to. */
 export const fillSubjects = (
   migrated: readonly MigratedSubject[],
   tables: ReadonlyMap<string, TableIdentity>,
   labels = false,
 ): readonly string[] =>
-  migrated.flatMap((subject) => {
-    if ("enum" in subject) {
-      return labels
-        ? [`${text(identityOf(subject.enum))} value '${subject.value.replaceAll("'", "''")}'`]
-        : [];
-    }
-    const identity = identityOf(subject.table);
-    const target = tables.get(resolvedTableKey(identity));
-    const table = text(target === undefined ? identity : identityOf(retarget(identity, target)));
-    return subject.column === undefined ? `table ${table}` : `${table}.${subject.column}`;
-  });
+  coreFillSubjects(
+    migrated,
+    {
+      current: (subject) => {
+        const identity = identityOf(subject.table);
+        const target = tables.get(resolvedTableKey(identity));
+        return {
+          ...subject,
+          table: target === undefined ? identity : retarget(identity, target),
+        };
+      },
+      relation: (identity) => text(identityOf(identity)),
+    },
+    labels,
+  );
