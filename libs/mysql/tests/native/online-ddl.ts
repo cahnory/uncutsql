@@ -317,7 +317,49 @@ const cases: readonly Case[] = [
   ),
 ];
 
+/** A table whose foreign key has only the index the server generates for it. */
+const referencing = (name: string, sql: string, constraint = "CONSTRAINT f", more = ""): Case => ({
+  name,
+  rows: "INSERT INTO p VALUES (1, 1); INSERT INTO t VALUES (1, 1, 1)",
+  schema: `${parent}
+CREATE TABLE t (id INT PRIMARY KEY, a INT, b INT, ${constraint} FOREIGN KEY (b) REFERENCES p (id));
+${more}`,
+  sql,
+});
+
+const dropped = "ALTER TABLE t DROP FOREIGN KEY f;";
+
+// The index generated for a foreign key: kept, renamed or replaced.
+const generatedKeys: readonly Case[] = [
+  referencing("generated, DROP FOREIGN KEY", "ALTER TABLE t DROP FOREIGN KEY f"),
+  referencing("generated, RENAME INDEX", "ALTER TABLE t RENAME INDEX f TO z"),
+  referencing(
+    "generated, DROP FOREIGN KEY, ADD INDEX",
+    "ALTER TABLE t DROP FOREIGN KEY f, ADD INDEX ib (a)",
+  ),
+  referencing("generated, ADD INDEX of its name", "ALTER TABLE t ADD INDEX f (b)"),
+  referencing("generated, CREATE INDEX of its name", "CREATE INDEX f ON t (b)"),
+  referencing("adopted, ADD INDEX", "ALTER TABLE t ADD INDEX f (b)", undefined, dropped),
+  referencing("adopted, CREATE INDEX", "CREATE INDEX f ON t (b)", undefined, dropped),
+  referencing("unnamed generated, ADD INDEX of its name", "ALTER TABLE t ADD INDEX b (b)", ""),
+  referencing("unnamed generated, ADD UNIQUE", "ALTER TABLE t ADD UNIQUE KEY (b)", ""),
+  referencing("unnamed generated, inline UNIQUE", "ALTER TABLE t MODIFY COLUMN b INT UNIQUE", ""),
+  referencing(
+    "unnamed generated, two keys",
+    "ALTER TABLE t ADD UNIQUE KEY (b), ADD UNIQUE KEY (b)",
+    "",
+  ),
+  referencing(
+    "unnamed generated, named and unnamed keys",
+    "ALTER TABLE t ADD UNIQUE KEY z (b), ADD UNIQUE KEY (b)",
+    "",
+  ),
+  extended("ADD UNIQUE beside its like", "UNIQUE KEY b (b)", "ADD UNIQUE KEY (b)"),
+];
+
 interface Cost {
+  /** The indexes built, of a table that is not rebuilt: every index of a rebuilt one is new. */
+  readonly builds?: readonly string[];
   readonly lock: boolean;
   readonly rewrite: boolean;
 }
@@ -328,9 +370,12 @@ const statedCost = (item: Case): Cost => {
   const statements = Effect.runSync(document(schema, trivia).decode(source));
   const flow = Effect.runSync(dialect.toDataFlow!(statements)).at(-1)!;
   const costs = flow.costs ?? [];
+  const rewrite = costs.some((cost) => cost._tag === "Rewrite");
+  const builds = costs.flatMap((cost) => (cost._tag === "IndexBuild" ? [cost.index] : []));
   return {
+    ...(rewrite ? {} : { builds: builds.toSorted() }),
     lock: costs.some((cost) => cost._tag === "Lock"),
-    rewrite: costs.some((cost) => cost._tag === "Rewrite"),
+    rewrite,
   };
 };
 
@@ -370,21 +415,37 @@ const tableId = async (client: Connection): Promise<string> => {
   return String(found[0]!["id"]);
 };
 
-const rebuilds = async (client: Connection, item: Case, sql: string): Promise<boolean> => {
-  await reset(client, item);
-  const before = await tableId(client);
-  await client.query(sql);
-  return (await tableId(client)) !== before;
+/** The names of the indexes of `t` by their InnoDB id. */
+const indexIds = async (client: Connection): Promise<ReadonlyMap<string, string>> => {
+  const [found] = await client.query<RowDataPacket[]>(
+    `SELECT i.INDEX_ID AS id, i.NAME AS name FROM INFORMATION_SCHEMA.INNODB_INDEXES i
+      JOIN INFORMATION_SCHEMA.INNODB_TABLES t ON t.TABLE_ID = i.TABLE_ID
+      WHERE t.NAME = CONCAT(DATABASE(), '/t')`,
+  );
+  return new Map(found.map((row) => [String(row["id"]), String(row["name"])]));
 };
 
-const measure = async (client: Connection, item: Case): Promise<Measured> => {
+/** Whether `sql` rebuilds the table, and the indexes it adds to it. */
+const applied = async (client: Connection, item: Case, sql: string) => {
+  await reset(client, item);
+  const before = await tableId(client);
+  const had = await indexIds(client);
+  await client.query(sql);
+  const builds = [...(await indexIds(client))].flatMap(([id, name]) => (had.has(id) ? [] : [name]));
+  return { builds: builds.toSorted(), rebuild: (await tableId(client)) !== before };
+};
+
+const measure = async (
+  client: Connection,
+  item: Case,
+): Promise<Measured & { readonly builds: readonly string[] }> => {
   let found: Measured | undefined;
   for (const [clause, algorithm, lock] of attempts) {
     try {
       found = {
         algorithm,
         lock,
-        rebuild: await rebuilds(client, item, withClause(item.sql, clause)),
+        rebuild: (await applied(client, item, withClause(item.sql, clause))).rebuild,
       };
       break;
     } catch (error) {
@@ -393,10 +454,10 @@ const measure = async (client: Connection, item: Case): Promise<Measured> => {
       }
     }
   }
-  const unclaused = await rebuilds(client, item, item.sql);
-  found ??= { algorithm: "COPY", lock: "SHARED", rebuild: unclaused };
-  assert.equal(unclaused, found.rebuild, `${item.name}: without a clause`);
-  return found;
+  const unclaused = await applied(client, item, item.sql);
+  found ??= { algorithm: "COPY", lock: "SHARED", rebuild: unclaused.rebuild };
+  assert.equal(unclaused.rebuild, found.rebuild, `${item.name}: without a clause`);
+  return { ...found, builds: unclaused.builds };
 };
 
 /** The metadata locks the statement of `connection` holds or waits for on `t` and `p`. */
@@ -503,9 +564,13 @@ export const registerOnlineDdlProbes = (server: NativeServer, driverSqlMode: str
   native("MYF-08: the costs state the rebuild and lock of each statement", async (client) => {
     const found: Record<string, Cost> = {};
     const stated: Record<string, Cost> = {};
-    for (const item of [...cases, ...combinations]) {
+    for (const item of [...cases, ...combinations, ...generatedKeys]) {
       const measured = await measure(client, item);
-      found[item.name] = { lock: measured.lock === "SHARED", rewrite: measured.rebuild };
+      found[item.name] = {
+        ...(measured.rebuild ? {} : { builds: measured.builds }),
+        lock: measured.lock === "SHARED",
+        rewrite: measured.rebuild,
+      };
       stated[item.name] = statedCost(item);
     }
     assert.deepEqual(stated, found);

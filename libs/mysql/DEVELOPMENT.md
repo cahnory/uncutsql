@@ -849,7 +849,8 @@ write is `NoGuardPossible` when any value it may hold is altered. The answers as
 
 `toDataFlow` sets `costs` on `ALTER TABLE`, `CREATE INDEX` and the generated guards
 (`src/model/data-flow-costs.ts`). `tests/native/online-ddl.ts` measures each row on MySQL 8.4.13.1
-with `foreign_key_checks = 1` and compares the rebuild and the lock with the costs. "Blocks" means
+with `foreign_key_checks = 1` and compares the rebuild and the lock with the costs, and the index
+builds of statements without a rebuild. "Blocks" means
 the server refuses `LOCK=NONE`.
 
 | Action                                                                                                                 | Alone   | In place beside others | Rebuild | Blocks |
@@ -890,6 +891,8 @@ Costs, in this order:
 - `Lock` `SHARED_READ_ONLY` on the table each `ADD FOREIGN KEY` references;
 - `Lock` `SHARED_NO_WRITE` when the statement blocks writes, and `Rewrite` for a copy or rebuild;
 - `IndexBuild` per added secondary index, and a `unique` `Scan` for a unique one without a rewrite.
+  The index generated for a foreign key is not a build when the statement drops the key or renames
+  the index, and is one when a new key replaces it, under the same name or another.
   No `check`, `foreign key` or `not null` scan exists: MySQL does each of those with a rewrite;
 - on a generated guard, its `guard` `Scan` after the costs of its `ADD CHECK`.
 

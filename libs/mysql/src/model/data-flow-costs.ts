@@ -419,9 +419,45 @@ const items = (
   ];
 };
 
-/** The secondary indexes the statement builds, named as `after` names them. */
+/** Whether two indexes differ at most by name: same terms, uniqueness and index type. */
+const sameShape = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
+  left.unique === right.unique &&
+  schemaValueEqual(left.terms, right.terms) &&
+  schemaValueEqual(left.options ?? {}, right.options ?? {});
+
+/** The name an added key declares; the server derives one otherwise. */
+const declaredName = ({
+  element,
+}: Extract<AlterTableAction, { readonly _tag: "AddIndex" }>): string | undefined =>
+  element.name ?? (element._tag === "Unique" ? element.constraint : undefined);
+
+/** The added keys that declare no name, as indexes without one. */
+const unnamedKeys = (actions: readonly AlterTableAction[]): readonly DatabaseIndex[] =>
+  actions.flatMap((action) => {
+    switch (action._tag) {
+      case "AddIndex": {
+        const { element } = action;
+        return declaredName(action) === undefined
+          ? [indexModel("", element._tag === "Unique", element.keyParts, element.using)]
+          : [];
+      }
+      case "AddColumn":
+      case "ModifyColumn":
+      case "ChangeColumn":
+        return declares(action.column, "Unique")
+          ? [indexModel("", true, [{ column: action.column.name }])]
+          : [];
+      default:
+        return [];
+    }
+  });
+
+/**
+ * The secondary indexes the statement builds, named as `after` names them. An index the table
+ * has, generated for a foreign key or not, is not built unless a new key takes its name.
+ */
 const builtIndexes = ({ actions, after, before }: Change): readonly DatabaseIndex[] => {
-  const kept = new Set((before.indexes ?? []).map((index) => foldKey(index.name)));
+  const kept = new Set(secondaryIndexes(before).map((index) => foldKey(index.name)));
   for (const action of actions) {
     if (action._tag === "DropIndex") {
       kept.delete(foldKey(action.name));
@@ -430,6 +466,28 @@ const builtIndexes = ({ actions, after, before }: Change): readonly DatabaseInde
   for (const action of actions) {
     if (action._tag === "RenameIndex" && kept.delete(foldKey(action.name))) {
       kept.add(foldKey(action.target));
+    }
+  }
+  // A declared name is a new index: the server refuses one that is in use.
+  const claimed = new Set(
+    actions.flatMap((action) => {
+      const name = action._tag === "AddIndex" ? declaredName(action) : undefined;
+      return name === undefined ? [] : [foldKey(name)];
+    }),
+  );
+  for (const name of claimed) {
+    kept.delete(name);
+  }
+  // Each unnamed key is an index of its own shape. Without a new name left for it, it took the
+  // name of the index it replaced, and it is the last of that shape.
+  for (const key of unnamedKeys(actions)) {
+    const alike = (after.indexes ?? []).filter((index) => sameShape(index, key));
+    const found =
+      alike.find((index) => !kept.has(foldKey(index.name)) && !claimed.has(foldKey(index.name))) ??
+      alike.findLast((index) => kept.has(foldKey(index.name)));
+    if (found) {
+      kept.delete(foldKey(found.name));
+      claimed.add(foldKey(found.name));
     }
   }
   const declared = (after.indexes ?? []).filter((index) => !kept.has(foldKey(index.name)));
@@ -476,8 +534,8 @@ export const structureCosts =
   (statement: AlterTable | CreateIndex, before: DatabaseTable) =>
   (after: DatabaseTable): readonly CostItem[] => {
     if (statement._tag === "CreateIndex") {
-      const had = new Set((before.indexes ?? []).map((index) => foldKey(index.name)));
-      const added = (after.indexes ?? []).filter((index) => !had.has(foldKey(index.name)));
+      const name = foldKey(statement.name);
+      const added = (after.indexes ?? []).filter((index) => foldKey(index.name) === name);
       return items(
         before.identity,
         combined(added.map((index) => addedIndex(index, new Set()))),

@@ -77,6 +77,45 @@ test("mysql: an added foreign key locks the referenced table and builds its inde
   ]);
 });
 
+/** A table whose foreign key has only the index the server generates for it. */
+const referencing = (constraint: string) =>
+  `CREATE TABLE p (id INT PRIMARY KEY);
+CREATE TABLE t (id INT PRIMARY KEY, a INT, b INT, ${constraint} FOREIGN KEY (b) REFERENCES p (id));
+`;
+
+test("mysql: the index generated for a foreign key is a build only when a new key replaces it", () => {
+  const named = referencing("CONSTRAINT f");
+  const unnamed = referencing("");
+  const adopted = `${named}ALTER TABLE t DROP FOREIGN KEY f;\n`;
+  const ordinary = `CREATE TABLE t (id INT PRIMARY KEY, b INT, UNIQUE KEY b (b));\n`;
+  const expected: readonly (readonly [string, string, readonly CostItem[] | undefined])[] = [
+    [named, "ALTER TABLE t DROP FOREIGN KEY f", undefined],
+    [named, "ALTER TABLE t RENAME INDEX f TO z", undefined],
+    [named, "ALTER TABLE t DROP FOREIGN KEY f, ADD INDEX ib (a)", [build("ib")]],
+    [named, "ALTER TABLE t ADD INDEX f (b)", [build("f")]],
+    [named, "CREATE INDEX f ON t (b)", [build("f")]],
+    [adopted, "ALTER TABLE t ADD INDEX f (b)", [build("f")]],
+    [adopted, "CREATE INDEX f ON t (b)", [build("f")]],
+    [unnamed, "ALTER TABLE t ADD INDEX b (b)", [build("b")]],
+    [unnamed, "ALTER TABLE t ADD UNIQUE KEY (b)", [build("b"), unique]],
+    [unnamed, "ALTER TABLE t MODIFY COLUMN b INT UNIQUE", [build("b"), unique]],
+    [
+      unnamed,
+      "ALTER TABLE t ADD UNIQUE KEY (b), ADD UNIQUE KEY (b)",
+      [build("b"), build("b_2"), unique],
+    ],
+    [
+      unnamed,
+      "ALTER TABLE t ADD UNIQUE KEY z (b), ADD UNIQUE KEY (b)",
+      [build("z"), build("b"), unique],
+    ],
+    [ordinary, "ALTER TABLE t ADD UNIQUE KEY (b)", [build("b_2"), unique]],
+  ];
+  for (const [tables, statement, costs] of expected) {
+    assert.deepEqual(flowsOf(`${tables}${statement};`).at(-1)!.costs, costs, statement);
+  }
+});
+
 test("mysql: an undeclared charset counts at four bytes a character", () => {
   const resized = (options: string) =>
     flowsOf(
