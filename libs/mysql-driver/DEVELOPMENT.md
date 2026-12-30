@@ -59,7 +59,9 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
 - **`fingerprint`.** `(databases) => Partial<Record<FingerprintQuery, string>>`, with the same
   argument; a kind without a statement has no entries.
 - **`replay`.** `databaseDefaults()` selects the `charset` and `coll` of the connection's
-  database, which the replay database takes.
+  database, which the temporary replay database takes. `contents()` selects the `kind` and `name`
+  of what the connection's database holds, and `database(name)` one row when the server has that
+  database.
 - **`trivia`.** The grammar's comment rules. `scriptProtocol(trivia)` (`src/script.ts`) splits
   with its skipper, and a rejected opening fails with the rule's message and the offset.
 
@@ -320,11 +322,36 @@ omission is checked for lost objects and read back, but not rebuilt.
 
 ## Adopt
 
-`adopt` (ADR 0065 Decision 12; `adoptOf` in `src/index.ts`, `src/replay.ts`) takes a migration
-prefix, replays it in a temporary database and, when the target matches, writes its history. The
-executor has it only when the profile has `replay`.
+`adopt` (ADR 0065 Decision 12; `adoptOf` in `src/index.ts`) takes a migration prefix,
+[replays](#replay) it and, when the target matches, writes its history. The executor has it only
+when the profile has `replay`.
 
-Before connecting:
+Before connecting: the replay's [checks](#replay). Then, on one connection to the target:
+
+1. `GET_LOCK` with the session's `lock_wait_timeout`, held to the end: `Another uncutsql run, or
+   a statement of an interrupted run, holds the migration lock of database D; retry when it has
+   finished`.
+2. A history row or a progress row is refused (`…; run apply instead of adopt`). Empty tables,
+   which a run stopped before its transaction leaves, are accepted.
+3. Declared external tables are checked on the target, as before an `apply`, with a supplied
+   replay database too.
+4. The prefix is replayed, with one snapshot per migration.
+5. The desired model, if given, is verified against the last snapshot.
+6. Objects that `inspectForExtract` refuses in the managed databases are listed.
+7. The target is compared with the last snapshot by model, then by fingerprint: `Database differs
+   from migration N:` and one `missing`, `unexpected` or `changed` line per entry. When the
+   replay database's default charset or collation differs from the target's, either failure ends
+   with `The replay database defaults to CS/COLL and the target to CS/COLL`.
+8. The history and progress tables are created, then one transaction inserts a row per migration:
+   rows before the last hold the replayed state and the replay server's version, the last one the
+   target's live state and version.
+
+## Replay
+
+`src/replay.ts` runs a migration prefix in a temporary or a supplied database. MySQL commits each
+DDL, so nothing is rolled back: what a replay creates, it drops.
+
+### Checks without a database
 
 - apply's run validation (`Expected a migration prefix` when empty) and the script protocol;
 - every statement is read by `@uncutsql/mysql`'s parser. A statement that apply runs but the
@@ -332,39 +359,54 @@ Before connecting:
 - the database each statement changes (the target of DDL or of a write; not foreign-key parents
   or what views read) is unqualified or created by the prefix:
   `Cannot replay migration N: statement S changes database D, which the migrations do not create`.
-  MySQL commits the replay, so such a statement would change the real database;
-- a prefix that creates databases is refused: `Migrations A to B create databases (…): replaying
-  them on the target's server would collide with the existing ones. Pass --replay-database with an
-  empty database on another MySQL 8.4 server`. `--replay-database` itself is refused for now:
-  `--replay-database is not supported by the MySQL driver yet`.
+  Such a statement would change a real database. With a supplied database, an external database is
+  also accepted here, and refused with the same message once the server turns out to have it;
+- without a supplied database, a prefix that creates databases is refused: `Migrations A to B
+  create databases (…): replaying them on the target's server would collide with the existing
+  ones. Pass --replay-database with an empty database on another MySQL 8.4 server`.
 
-Then, on one connection to the target:
+### Temporary database
 
-1. `GET_LOCK` with the session's `lock_wait_timeout`, held to the end: `Another uncutsql run, or
-   a statement of an interrupted run, holds the migration lock of database D; retry when it has
-   finished`.
-2. A history row or a progress row is refused (`…; run apply instead of adopt`). Empty tables,
-   which a run stopped before its transaction leaves, are accepted.
-3. Declared external tables are checked, as before an `apply`.
-4. The replay database, `__uncutsql_replay_` and 16 hex digits of the SHA-256 of the target
-   database's folded name, is dropped if left over, created with the target database's default
-   charset and collation, and dropped when the run ends, interruption included. Error 1044 names
-   the grant to add; a failed final drop names the statement to run.
-5. The scripts run step by step as in `apply` (a statement, or a data group in a transaction,
-   with the InnoDB check, which also refuses a write through a view), without history, progress or
-   test events, with one snapshot per migration. A failure: `Replay of migration N failed at
-   statement S of T (…): … Nothing was written to the target database.`
-6. The desired model, if given, is verified against the last snapshot.
-7. Objects that `inspectForExtract` refuses in the managed databases are listed.
-8. The target is compared with the last snapshot by model, then by fingerprint: `Database differs
-   from migration N:` and one `missing`, `unexpected` or `changed` line per entry.
-9. The history and progress tables are created, then one transaction inserts a row per migration:
-   rows before the last hold the replayed state and the replay server's version, the last one the
-   target's live state and version.
+`__uncutsql_replay_` and 16 hex digits of the SHA-256 of the target database's folded name, on
+the target's server. It is dropped if left over, created with the target database's default charset
+and collation, and dropped when the run ends, interruption included. Error 1044 names the grant to
+add; a failed final drop names the statement to run. No stand-in is created: the real external
+tables are there.
 
-Limits: the replay runs on the target's server, so a view or foreign key that names the connection
-database (`app.t`) reads the real table; prefixes that create databases need a replay database,
-which is not supported yet.
+### Supplied database
+
+`ReplayOptions.replayDatabase` (`withSuppliedDatabase`, then `replaySupplied`, which can run
+several times on one session):
+
+- its server is MySQL 8.4;
+- its migration lock is taken without waiting, which also refuses the target itself:
+  `The replay database D is in use: another uncutsql run holds its migration lock`;
+- it holds no table, view, routine or event (history tables included): `The replay database must
+  be empty: it holds table D.a, view D.v, procedure D.p and 2 more`;
+- the server has no database that the prefix creates: `uncutsql creates the databases it
+  declares; X already exists on the replay server`.
+
+**Stand-ins.** An external database that the server lacks is created, with one empty InnoDB table
+per declaration: columns, declared charset and collation, `NOT NULL`, primary and unique keys. A
+failure: `Replay cannot create the stand-in for external table X.t: … Nothing was written to the
+target database.` An external database that exists is never written, and its tables must match the
+declarations (`External objects are not compatible with the desired model; …`).
+
+**Cleanup.** After each replay, interrupted or not, with `foreign_key_checks = 0`: the databases
+the prefix creates and the stand-in databases are dropped, then every view and table of the replay
+database. The database itself stays. A failure follows the first error: `Cannot clean up the replay
+server: … Drop what remains yourself: database X, table D.t.`
+
+### Run
+
+The scripts run step by step as in `apply` (a statement, or a data group in a transaction, with
+the InnoDB check, which also refuses a write through a view), without history, progress or test
+events. A failure: `Replay of migration N failed at statement S of T (…): … Nothing was written to
+the target database.` The last sentence is a parameter of `replayScripts` and `replaySupplied`.
+Messages mask the passwords of the target and of the replay database.
+
+Limits: in a temporary database, a view or foreign key that names the connection database
+(`app.t`) reads the real table. A stand-in database takes the replay server's default charset.
 
 ## Targets
 

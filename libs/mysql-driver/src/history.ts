@@ -12,7 +12,7 @@ import type { CatalogFingerprint } from "./catalog.ts";
 import { foldConnectionName } from "./connection.ts";
 import type { MysqlConnection, MysqlSession } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
-import { mysqlIntrospection, query, quoteString } from "./inspect.ts";
+import { mysqlIntrospection, query, quoteString, text } from "./inspect.ts";
 import type { MysqlIntrospection } from "./inspect.ts";
 import type { MysqlLockRules } from "./profile.ts";
 
@@ -84,13 +84,6 @@ const progressColumns: Columns = [
 ];
 
 const textTypes = /^(char|varchar|text|longtext)\b/;
-
-const text = (value: unknown): string => {
-  if (value === null || value === undefined) {
-    return "";
-  }
-  return value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value);
-};
 
 const fail = (message: string) => Effect.fail(new MysqlExecutionError({ message }));
 
@@ -531,6 +524,14 @@ const getLock = (
     return Number(acquired) === 1;
   });
 
+/** Takes the session-level lock if it is free, without waiting. */
+export const tryAcquireLock = (
+  session: MysqlSession,
+  database: string,
+  name: string,
+): Effect.Effect<boolean, MysqlExecutionError> =>
+  getLock(session, database, `SELECT GET_LOCK(${quoteString(name)}, 0) AS acquired`);
+
 /**
  * Takes the session-level lock, waiting until it is released (ADR 0039). A held lock is reported
  * once, to `onLockWait` or on stderr. Interrupting the wait destroys the connection, which ending
@@ -545,7 +546,7 @@ export const acquireLock = (
 ): Effect.Effect<void, MysqlExecutionError> =>
   Effect.gen(function* () {
     const lock = quoteString(name);
-    if (yield* getLock(session, database, `SELECT GET_LOCK(${lock}, 0) AS acquired`)) {
+    if (yield* tryAcquireLock(session, database, name)) {
       return;
     }
     yield* onLockWait(lockWaitMessage(database));

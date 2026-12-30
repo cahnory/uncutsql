@@ -18,16 +18,9 @@ import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 import type { MysqlSession } from "./connection.ts";
 import { readConnectionCatalogIdentity } from "./connection.ts";
 import { MysqlExecutionError } from "./error.ts";
-import { projectColumnType, query, quoteString } from "./inspect.ts";
+import { projectColumnType, query, quoteString, text } from "./inspect.ts";
 
 type Row = Readonly<Record<string, unknown>>;
-
-const text = (value: unknown): string => {
-  if (value === null || value === undefined) {
-    return "";
-  }
-  return value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value);
-};
 
 const nullish = (value: unknown): boolean => value === null || value === undefined;
 
@@ -304,7 +297,7 @@ const columnBaseText = (record: { readonly [key: string]: SchemaValue }, name: s
  * parser's closed list here and that limitation stays explicit rather than silently expanded
  * into a new public path.
  */
-const columnTypeText = (dataType: SchemaValue): string => {
+export const columnTypeText = (dataType: SchemaValue): string => {
   if (typeof dataType !== "object" || dataType === null || Array.isArray(dataType)) {
     return JSON.stringify(dataType);
   }

@@ -57,13 +57,19 @@ import {
 } from "./history.ts";
 import type { HistoryState } from "./history.ts";
 import { StatementHook } from "./hook.ts";
-import { inspectForExtract } from "./inspect.ts";
+import { inspectForExtract, query, text } from "./inspect.ts";
 import type { LiveSchema } from "./inspect.ts";
 import { unsupportedOmission } from "./omissions.ts";
 import { externalCheckOptions, mysqlProfile } from "./profile.ts";
 import type { MysqlDriverProfile } from "./profile.ts";
 import { differsMessage, resumption } from "./progress.ts";
-import { checkPrefix, replayScripts, withReplayDatabase } from "./replay.ts";
+import {
+  checkPrefix,
+  replayScripts,
+  replaySupplied,
+  withReplayDatabase,
+  withSuppliedDatabase,
+} from "./replay.ts";
 import { excerpt, scriptProtocol } from "./script.ts";
 import type { ScriptStatement } from "./script.ts";
 import { committedRange, endsStep, runGroup, splitSteps } from "./steps.ts";
@@ -206,8 +212,21 @@ const differenceLines = (
     return `  ${kind} ${entry.replace(`${defaultDatabase}.`, "")}`;
   });
 
+const nothingWritten = "Nothing was written to the target database.";
+
+/** The charset note of a failed comparison, when the two databases have different defaults. */
+const defaultsNote = (
+  replay: Readonly<Record<string, unknown>> | undefined,
+  target: Readonly<Record<string, unknown>> | undefined,
+): readonly string[] => {
+  const pair = (row: typeof replay) => `${text(row?.["charset"])}/${text(row?.["coll"])}`;
+  return pair(replay) === pair(target)
+    ? []
+    : [`The replay database defaults to ${pair(replay)} and the target to ${pair(target)}`];
+};
+
 /**
- * ADR 0065 Decision 12: replays `prefix` in a temporary database, compares the target with its last
+ * ADR 0065 Decision 12: replays `prefix` in a temporary or the supplied database, compares the target with its last
  * snapshot by model then fingerprint, and writes one history row per migration in one transaction.
  * Under the migration lock throughout.
  */
@@ -218,14 +237,17 @@ const adoptOf =
   ): NonNullable<MigrationExecutor<MysqlExecutionError>["adopt"]> =>
   (target, prefix, verifySchema, desired, options = {}) =>
     Effect.gen(function* () {
-      if (options.replayDatabase !== undefined) {
-        return yield* fail("--replay-database is not supported by the MySQL driver yet");
-      }
-      const scripts = yield* checkPrefix(driver, prefix);
+      const { externals, replayDatabase } = options;
+      const scripts = yield* checkPrefix(
+        driver,
+        prefix,
+        replayDatabase === undefined
+          ? undefined
+          : (externals?.tables ?? []).flatMap(({ identity }) => identity.schema ?? []),
+      );
       if (desired !== undefined) {
         yield* checkReservedNames(desired);
       }
-      const { externals } = options;
       if (
         driver.profile.externalTables === undefined &&
         carriesExternals(externals ?? desired?.externals, prefix)
@@ -256,16 +278,34 @@ const adoptOf =
             if (externalOptions !== undefined && externals?.tables?.length) {
               yield* checkRepeatExternals(session, "up", externals, undefined, externalOptions);
             }
-            const replayed = yield* withReplayDatabase(
-              driver,
-              queries,
-              { database: parsed.database, lowerCaseTableNames, session, url: target },
-              (connection, version) =>
-                Effect.map(replayScripts(driver, connection, scripts), (snapshots) => ({
-                  snapshots,
-                  version,
-                })),
-            );
+            const replay = (connection: MysqlConnection, version: string) =>
+              Effect.gen(function* () {
+                const snapshots =
+                  replayDatabase === undefined
+                    ? yield* replayScripts(driver, connection, scripts, nothingWritten)
+                    : yield* replaySupplied(
+                        driver,
+                        queries,
+                        connection,
+                        scripts,
+                        externals,
+                        nothingWritten,
+                      );
+                const [defaults] = yield* query(
+                  connection,
+                  queries.databaseDefaults(),
+                  "Read the replay database's charset",
+                );
+                return { defaults, snapshots, version };
+              });
+            const replayed = yield* replayDatabase === undefined
+              ? withReplayDatabase(
+                  driver,
+                  queries,
+                  { database: parsed.database, lowerCaseTableNames, session, url: target },
+                  replay,
+                )
+              : withSuppliedDatabase(driver, queries, replayDatabase, replay);
             // `checkPrefix` refused an empty prefix.
             const tip = replayed.snapshots.at(-1)!;
             const { defaults, schema } = tip.inspection.live;
@@ -298,7 +338,19 @@ const adoptOf =
               );
             }
             const live = yield* inspect(driver, session, databases);
-            yield* verifySchema(live.live.schema, schema);
+            const [targetDefaults] = yield* query(
+              session,
+              queries.databaseDefaults(),
+              "Read the target database's charset",
+            );
+            const note = defaultsNote(replayed.defaults, targetDefaults);
+            yield* verifySchema(live.live.schema, schema).pipe(
+              Effect.mapError((error) =>
+                note.length
+                  ? new MysqlExecutionError({ message: [error.message, ...note].join("\n") })
+                  : error,
+              ),
+            );
             const lines = differenceLines(live.fingerprint, tip.inspection.fingerprint);
             if (lines.length) {
               const servers =
@@ -308,9 +360,12 @@ const adoptOf =
                       `The replay server runs MySQL ${replayed.version} and the target MySQL ${serverVersion}: different servers can write catalog text differently without a schema change`,
                     ];
               return yield* fail(
-                [`Database differs from migration ${tip.migration.id}:`, ...lines, ...servers].join(
-                  "\n",
-                ),
+                [
+                  `Database differs from migration ${tip.migration.id}:`,
+                  ...lines,
+                  ...servers,
+                  ...note,
+                ].join("\n"),
               );
             }
             yield* createTables(session, driver.history);
@@ -340,7 +395,10 @@ const adoptOf =
       Effect.mapError((error) =>
         error instanceof MysqlExecutionError
           ? new MysqlExecutionError({
-              message: redact(driver, error.message, target),
+              message:
+                options.replayDatabase === undefined
+                  ? redact(driver, error.message, target)
+                  : redact(driver, redact(driver, error.message, target), options.replayDatabase),
               ...(error.migrationId === undefined ? {} : { migrationId: error.migrationId }),
               ...(error.statementNumber === undefined
                 ? {}

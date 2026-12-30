@@ -109,7 +109,8 @@ UNCUTSQL_MYSQL_PASSWORD=… npx uncutsql adopt "mysql://app@db.example.com/app?s
 ```
 
 Use `adopt` when a database already has the schema of your migrations 1 to N but no UncutSQL
-history. It replays those migrations in a temporary database on the same server, compares the
+history. It replays those migrations in a temporary database on the same server (or in
+[one you supply](#replay-in-your-own-database)), compares the
 result with your database and, when they match, records the history; `apply` then continues from
 migration N + 1. Your tables and rows are not changed, and every difference is listed.
 
@@ -118,12 +119,34 @@ The account needs `CREATE` and `DROP` on the temporary database, named `__uncuts
 
 `adopt` refuses migrations that:
 
-- change another database than the one in the URL;
-- create databases;
+- change a database that they do not create, other than the one in the URL;
+- create databases, unless you pass `--replay-database`;
 - use a statement that UncutSQL cannot read, such as `ALTER TABLE … AUTO_INCREMENT`.
 
 It also refuses a database that holds routines, triggers or other objects UncutSQL cannot manage.
-`--replay-database` is not supported for MySQL yet.
+
+### Replay in your own database
+
+```sh
+npx uncutsql adopt "mysql://app@db.example.com/app" 2 \
+  --replay-database "mysql://app@scratch.example.com/scratch"
+```
+
+Use it when the account cannot create a database on your server, or when your migrations create
+databases (the replay then needs another server).
+
+- It is a database of a MySQL 8.4 server that holds no table, view, routine or event, and is not
+  the target. Its server has none of the databases that your migrations create.
+- Use a database kept for this: `adopt` empties it afterwards and drops the databases your
+  migrations created there. The database itself stays.
+- An external database that the server lacks is created with empty tables for the run, then
+  dropped. One that exists is only read, and its tables must match your declarations.
+- The account needs `CREATE` and `DROP` on that database, on the databases your migrations create
+  and on the missing external databases, plus the privileges your migrations need there.
+- Give it the default charset and collation of your database, or the comparison can fail.
+
+If a run is killed, empty that database yourself before the next one, and drop the databases that
+your migrations create and the external databases the run had created there.
 
 ## When a migration fails
 

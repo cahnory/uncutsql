@@ -31,6 +31,9 @@ type Row = Readonly<Record<string, unknown>>;
 export const quoteString = (value: string): string =>
   `'${value.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
 
+/** A quoted identifier. */
+export const quoteName = (name: string): string => `\`${name.replaceAll("`", "``")}\``;
+
 export const text = (value: unknown): string => {
   if (value === null || value === undefined) {
     return "";

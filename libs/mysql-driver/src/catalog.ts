@@ -7,7 +7,7 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { MysqlSession } from "./connection.ts";
 import type { MysqlExecutionError } from "./error.ts";
-import { databaseList, historyTables, query, text } from "./inspect.ts";
+import { databaseList, historyTables, query, quoteName, quoteString, text } from "./inspect.ts";
 
 /** The name the connection's database takes in a fingerprint. */
 export const defaultDatabase = "<default>";
@@ -59,12 +59,31 @@ export const mysqlFingerprintQueries: FingerprintQueries = (databases) => {
 
 /** The statements the replay of `adopt` reads besides the introspection and fingerprint ones. */
 export interface MysqlReplayQueries {
+  /**
+   * The `kind` (`table`, `view`, `procedure`, `function` or `event`) and `name` of what the
+   * connection's database holds, in that order of kinds.
+   */
+  readonly contents: () => string;
+  /** One row when the server has the database `name`, none otherwise. */
+  readonly database: (name: string) => string;
   /** The default `charset` and `coll` of the connection's database. */
   readonly databaseDefaults: () => string;
 }
 
 /** MySQL 8.4's replay statements. */
 export const mysqlReplayQueries: MysqlReplayQueries = Object.freeze({
+  contents: () =>
+    `SELECT kind, name FROM (
+        SELECT IF(TABLE_TYPE = 'VIEW', 'view', 'table') AS kind, TABLE_NAME AS name
+          FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()
+        UNION ALL SELECT LOWER(ROUTINE_TYPE), ROUTINE_NAME
+          FROM INFORMATION_SCHEMA.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()
+        UNION ALL SELECT 'event', EVENT_NAME
+          FROM INFORMATION_SCHEMA.EVENTS WHERE EVENT_SCHEMA = DATABASE()
+      ) AS held
+      ORDER BY FIELD(kind, 'table', 'view', 'procedure', 'function', 'event'), name`,
+  database: (name: string) =>
+    `SELECT 1 AS found FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ${quoteString(name)}`,
   databaseDefaults: () =>
     `SELECT DEFAULT_CHARACTER_SET_NAME AS charset, DEFAULT_COLLATION_NAME AS coll
       FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE()`,
@@ -119,10 +138,8 @@ export const mysqlExtractCatalogQueries: ExtractCatalogQueries = Object.freeze({
       WHERE u.VIEW_SCHEMA IN (${databases})
     UNION ALL SELECT TABLE_SCHEMA, TABLE_NAME, SPECIFIC_SCHEMA, SPECIFIC_NAME, 'function'
       FROM INFORMATION_SCHEMA.VIEW_ROUTINE_USAGE WHERE TABLE_SCHEMA IN (${databases})`,
-  viewStatement: (database: string, view: string) => {
-    const quote = (name: string) => `\`${name.replaceAll("`", "``")}\``;
-    return `SHOW CREATE VIEW ${quote(database)}.${quote(view)}`;
-  },
+  viewStatement: (database: string, view: string) =>
+    `SHOW CREATE VIEW ${quoteName(database)}.${quoteName(view)}`,
 });
 
 /**

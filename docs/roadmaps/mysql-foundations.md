@@ -488,9 +488,10 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 ### MYF-12 — `adopt` and `compact`
 
-- [ ] Replay database: the `replayDatabase` option, else the created and dropped `__uncutsql_replay_<hash>` for `adopt`; a chain that creates databases requires `replayDatabase` on another server (ADR 0065 Decision 12.1–12.2).
+- [x] Replay database: the `replayDatabase` option, else the created and dropped `__uncutsql_replay_<hash>` for `adopt`; a chain that creates databases requires `replayDatabase` on another server (ADR 0065 Decision 12.1–12.2).
+      Done for `adopt`, with stand-ins and cleanup on a supplied server ([Replay](../../libs/mysql-driver/DEVELOPMENT.md#replay)).
 - [x] Replay through the statement loop with groups (12.3); comparison by canonical model and fingerprint (12.4); history initialization (12.5).
-      Done: the driver's `adopt` replays in the temporary database ([Adopt](../../libs/mysql-driver/DEVELOPMENT.md#adopt)); `replayDatabase` is refused until it is implemented.
+      Done: the driver's `adopt` replays in the temporary database ([Adopt](../../libs/mysql-driver/DEVELOPMENT.md#adopt)).
 - [ ] `compact` with data, rows as `INSERT` statements in foreign-key order (12.6); privilege messages (12.7).
 - [ ] Remove "adopt is not available for MySQL" and update ADR 0010 Decision 7's table in the README.
 

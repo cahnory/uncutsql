@@ -11,12 +11,15 @@ import type { Connection } from "mysql2/promise";
 import { migrationSource } from "@uncutsql/conformance";
 import { diffDatabases } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource, ReplayOptions } from "@uncutsql/core";
+import { urlWithDatabase } from "@uncutsql/core/utils";
 import { dialect, toDatabaseSchema } from "@uncutsql/mysql";
 import { nativeServer } from "@uncutsql/mysql/native-testing";
 
 import { MysqlExecutionError } from "../src/error.ts";
 import { createTables, lockName } from "../src/history.ts";
 import { executor, mysqlExecutor, mysqlProfile } from "../src/index.ts";
+import { checkPrefix, replaySupplied, withSuppliedDatabase } from "../src/replay.ts";
+import { scriptProtocol } from "../src/script.ts";
 import { runDatabases } from "./run-databases.ts";
 
 const server = nativeServer();
@@ -174,10 +177,6 @@ test("adopt checks the prefix and the options before connecting", async () => {
   assert.equal(
     await message(target, [{ ...files[0]!, sql: `${files[0]!.sql}\n` }]),
     "Invalid migration IDs, SQL or checksums",
-  );
-  assert.equal(
-    await message(target, files, undefined, { replayDatabase: target }),
-    "--replay-database is not supported by the MySQL driver yet",
   );
   assert.match(
     await message(target, files, modelOf("CREATE TABLE __uncutsql_x (a INT)")),
@@ -481,5 +480,305 @@ native("an interrupted adopt drops its replay database", async () => {
       await client.query("UNLOCK TABLES");
     }
     assert.equal(await databaseExists(client, replayName(database)), false);
+  });
+});
+
+/** Adds an empty replay database to `withTarget`, and asserts that it is left empty. */
+const withScratch = (
+  body: (target: Target & { readonly replay: string; readonly scratch: string }) => Promise<void>,
+): Promise<void> =>
+  withTarget(async (run) => {
+    const scratch = run.named("scratch");
+    await run.client.query(`CREATE DATABASE ${scratch}`);
+    await body({ ...run, replay: urlWithDatabase(run.target, scratch), scratch });
+    assert.equal(await databaseExists(run.client, scratch), true, "replay database dropped");
+    assert.deepEqual(await contentsOf(run.client, scratch), [], "replay database not emptied");
+  });
+
+const contentsOf = async (client: Connection, database: string) =>
+  (
+    await rowsOf(
+      client,
+      `SELECT TABLE_NAME AS name FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '${database}'`,
+    )
+  ).map((row) => row["name"]);
+
+const supplied = (
+  replayDatabase: string,
+  externals?: DatabaseSchema["externals"],
+): ReplayOptions => ({
+  ...(externals === undefined ? {} : { externals }),
+  replayDatabase,
+});
+
+native("adopt through a supplied database leaves it empty in every outcome", async () => {
+  await withScratch(async ({ client, replay, target }) => {
+    await build(client, files);
+    const failing = [
+      file(
+        1,
+        "CREATE TABLE a (x INT PRIMARY KEY);\nINSERT INTO a VALUES (1);\nINSERT INTO a VALUES (1)",
+      ),
+    ];
+    const error = await adoptFailure(target, failing, undefined, supplied(replay));
+    assert.match(
+      error.message,
+      /^Replay of migration 1 failed at statement 3 of 3 .*Nothing was written to the target database\.$/,
+    );
+    assert.match(
+      (
+        await adoptFailure(
+          target,
+          files.slice(0, 1),
+          undefined,
+          supplied(replay),
+          () => Effect.void,
+        )
+      ).message,
+      /^Database differs from migration 1:/,
+    );
+    await Effect.runPromise(adopt(target, files, desired[2], supplied(replay)));
+    assert.equal((await history(client)).length, 3);
+  });
+});
+
+native("a failed comparison names defaults that differ", async () => {
+  await withScratch(async ({ client, replay, scratch, target }) => {
+    await build(client, files);
+    await client.query(`ALTER DATABASE ${scratch} CHARACTER SET latin1 COLLATE latin1_bin`);
+    assert.match(
+      (await adoptFailure(target, files, undefined, supplied(replay))).message,
+      /\nThe replay database defaults to latin1\/latin1_bin and the target to utf8mb4\/utf8mb4_0900_ai_ci$/,
+    );
+  });
+});
+
+native("a replay database that is nonempty, in use or the target is refused", async () => {
+  await withTarget(async ({ client, database, named, target }) => {
+    const scratch = named("scratch");
+    const replay = urlWithDatabase(target, scratch);
+    await client.query(`CREATE DATABASE ${scratch}`);
+    for (const sql of [
+      `CREATE TABLE ${scratch}.a (x INT)`,
+      `CREATE VIEW ${scratch}.v AS SELECT 1 AS x`,
+      `CREATE PROCEDURE ${scratch}.p() SELECT 1`,
+      `CREATE FUNCTION ${scratch}.f() RETURNS INT DETERMINISTIC RETURN 1`,
+      `CREATE EVENT ${scratch}.e ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1`,
+    ]) {
+      await client.query(sql);
+    }
+    assert.equal(
+      (await adoptFailure(target, files, undefined, supplied(replay))).message,
+      `The replay database must be empty: it holds table ${scratch}.a, view ${scratch}.v, procedure ${scratch}.p and 2 more`,
+    );
+    assert.deepEqual(await contentsOf(client, scratch), ["a", "v"]);
+
+    const [row] = await rowsOf(client, "SELECT @@lower_case_table_names AS value");
+    await client.query(`SELECT GET_LOCK('${lockName(scratch, Number(row!["value"]))}', 0)`);
+    assert.equal(
+      (await adoptFailure(target, files, undefined, supplied(replay))).message,
+      `The replay database ${scratch} is in use: another uncutsql run holds its migration lock`,
+    );
+    // adopt holds the target's lock in another session: waiting for it would never end.
+    assert.equal(
+      (await adoptFailure(target, files, undefined, supplied(target))).message,
+      `The replay database ${database} is in use: another uncutsql run holds its migration lock`,
+    );
+  });
+});
+
+native("a supplied server refuses a database that the prefix creates", async () => {
+  await withScratch(async ({ client, named, replay, target }) => {
+    const audit = named("audit");
+    await client.query(`CREATE DATABASE ${audit}`);
+    const prefix = [file(1, `CREATE DATABASE ${audit};\nCREATE TABLE ${audit}.log (x INT)`)];
+    assert.equal(
+      (await adoptFailure(target, prefix, undefined, supplied(replay))).message,
+      `uncutsql creates the databases it declares; ${audit} already exists on the replay server`,
+    );
+    assert.equal(await databaseExists(client, audit), true);
+  });
+});
+
+const driver = {
+  history: { dialect: "mysql", introspection: mysqlProfile.introspection },
+  profile: mysqlProfile,
+  script: scriptProtocol(mysqlProfile.trivia, mysqlProfile.dataStatements),
+};
+
+/** Replays `prefix` `times` times in a row on one session of the supplied database. */
+const replayOn = (
+  url: string,
+  prefix: readonly MigrationSource[],
+  externals: DatabaseSchema["externals"],
+  times = 1,
+) =>
+  Effect.gen(function* () {
+    const scripts = yield* checkPrefix(
+      driver,
+      prefix,
+      (externals?.tables ?? []).flatMap(({ identity }) => identity.schema ?? []),
+    );
+    return yield* withSuppliedDatabase(driver, mysqlProfile.replay!, url, (connection) =>
+      Effect.forEach(Array.from({ length: times }), () =>
+        replaySupplied(
+          driver,
+          mysqlProfile.replay!,
+          connection,
+          scripts,
+          externals,
+          "Nothing was written.",
+        ),
+      ),
+    );
+  });
+
+native("a replay creates and drops the prefix's databases and external stand-ins", async () => {
+  await withScratch(async ({ client, named, replay }) => {
+    const [auth, audit] = [named("auth"), named("audit")];
+    const { externals } = modelOf(
+      `DECLARE EXTERNAL TABLE ${auth}.users (id INT NOT NULL, name VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_bin, PRIMARY KEY (id), UNIQUE (name))`,
+    );
+    const prefix = [
+      file(
+        1,
+        [
+          `CREATE DATABASE ${audit}`,
+          `CREATE TABLE ${audit}.log (id INT NOT NULL PRIMARY KEY)`,
+          `CREATE TABLE c (u INT, FOREIGN KEY (u) REFERENCES ${auth}.users (id))`,
+          `CREATE VIEW w AS SELECT id, name FROM ${auth}.users`,
+          `INSERT INTO ${auth}.users (id) VALUES (1)`,
+        ].join(";\n"),
+      ),
+    ];
+    const [first, second] = await Effect.runPromise(replayOn(replay, prefix, externals, 2));
+    assert.deepEqual(second, first);
+    assert.equal(await databaseExists(client, auth), false);
+    assert.equal(await databaseExists(client, audit), false);
+
+    // A failing statement drops them too.
+    const failing = [file(1, `${prefix[0]!.sql};\nCREATE TABLE c (x INT)`)];
+    const error = await Effect.runPromise(Effect.flip(replayOn(replay, failing, externals)));
+    assert.match(
+      error.message,
+      /^Replay of migration 1 failed at statement 6 of 6 .*Nothing was written\.$/,
+    );
+    assert.equal(await databaseExists(client, auth), false);
+    assert.equal(await databaseExists(client, audit), false);
+
+    const unkeyable = modelOf(
+      `DECLARE EXTERNAL TABLE ${auth}.tokens (id TEXT NOT NULL, PRIMARY KEY (id))`,
+    ).externals;
+    assert.match(
+      (await Effect.runPromise(Effect.flip(replayOn(replay, prefix, unkeyable)))).message,
+      new RegExp(
+        `^Replay cannot create the stand-in for external table ${auth}\\.tokens: .*key.*\\. Nothing was written\\.$`,
+      ),
+    );
+    assert.equal(await databaseExists(client, auth), false);
+  });
+});
+
+native("an external database that exists on the supplied server is only read", async () => {
+  await withScratch(async ({ client, named, replay, target }) => {
+    const auth = named("auth");
+    await client.query(`CREATE DATABASE ${auth}`);
+    await client.query(`CREATE TABLE ${auth}.users (id INT NOT NULL PRIMARY KEY)`);
+    await client.query(`INSERT INTO ${auth}.users VALUES (1)`);
+    const { externals } = modelOf(
+      `DECLARE EXTERNAL TABLE ${auth}.users (id INT NOT NULL, PRIMARY KEY (id))`,
+    );
+    const prefix = [
+      file(1, `CREATE TABLE c (u INT, FOREIGN KEY (u) REFERENCES ${auth}.users (id))`),
+    ];
+    assert.equal(
+      (
+        await adoptFailure(
+          target,
+          [file(1, `DELETE FROM ${auth}.users`)],
+          undefined,
+          supplied(replay, externals),
+        )
+      ).message,
+      `Cannot replay migration 1: statement 1 changes database ${auth}, which the migrations do not create`,
+    );
+    const other = modelOf(
+      `DECLARE EXTERNAL TABLE ${auth}.users (id BIGINT NOT NULL, PRIMARY KEY (id))`,
+    ).externals;
+    assert.equal(
+      (await Effect.runPromise(Effect.flip(replayOn(replay, prefix, other)))).message,
+      `External objects are not compatible with the desired model; no further statement was run:\n  table ${auth}.users column id is int, declared bigint: declared in the lock; no migration to apply relies on it`,
+    );
+    await build(client, prefix);
+    await Effect.runPromise(adopt(target, prefix, undefined, supplied(replay, externals)));
+    assert.deepEqual(await rowsOf(client, `SELECT id FROM ${auth}.users`), [{ id: 1 }]);
+  });
+});
+
+native("a failed cleanup names what remains, and no message holds the password", async () => {
+  await withTarget(async ({ client, named, target }) => {
+    const scratch = named("scratch");
+    const user = named("u").slice(0, 32);
+    await client.query(`CREATE DATABASE ${scratch}`);
+    await client.query(`CREATE USER '${user}'@'%' IDENTIFIED BY 'secret-pw'`);
+    try {
+      await client.query(`GRANT CREATE, SELECT ON ${scratch}.* TO '${user}'@'%'`);
+      const url = new URL(urlWithDatabase(target, scratch));
+      url.username = user;
+      url.password = "secret-pw";
+      const failing = [file(1, "CREATE TABLE a (x INT);\nCREATE TABLE a (x INT)")];
+      const { message } = await adoptFailure(target, failing, undefined, supplied(url.href));
+      assert.match(message, /^Replay of migration 1 failed at statement 2 of 2 /);
+      assert.match(
+        message,
+        new RegExp(
+          `Cannot clean up the replay server: DROP command denied .*\\. Drop what remains yourself: table ${scratch}\\.a\\.$`,
+        ),
+      );
+      url.password = "wrong-pw";
+      const refused = await adoptFailure(target, failing, undefined, supplied(url.href));
+      assert.match(refused.message, /^Cannot connect to /);
+      assert.doesNotMatch(`${message}${refused.message}`, /secret-pw|wrong-pw/);
+    } finally {
+      await client.query(`DROP USER '${user}'@'%'`);
+    }
+  });
+});
+
+native("an interrupted adopt empties its supplied database", async () => {
+  await withScratch(async ({ client, named, replay, scratch, target }) => {
+    const auth = named("auth");
+    await client.query(`CREATE DATABASE ${auth}`);
+    await client.query(`CREATE TABLE ${auth}.users (id INT NOT NULL PRIMARY KEY)`);
+    await client.query(`LOCK TABLES ${auth}.users WRITE`);
+    try {
+      const fiber = Effect.runFork(
+        adopt(
+          target,
+          [
+            file(
+              1,
+              `CREATE TABLE kept (a INT);\nCREATE TABLE c (u INT, FOREIGN KEY (u) REFERENCES ${auth}.users (id))`,
+            ),
+          ],
+          undefined,
+          supplied(replay),
+        ),
+      );
+      const replaying = async () =>
+        (
+          await rowsOf(
+            client,
+            `SELECT ID FROM INFORMATION_SCHEMA.PROCESSLIST
+              WHERE DB = '${scratch}' AND STATE LIKE 'Waiting for%'`,
+          )
+        ).length > 0;
+      while (!(await replaying())) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await Effect.runPromise(Fiber.interrupt(fiber));
+    } finally {
+      await client.query("UNLOCK TABLES");
+    }
   });
 });
