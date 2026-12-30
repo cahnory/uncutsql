@@ -83,7 +83,7 @@ export interface MysqlDriverProfile {
   readonly passwordVariable: string;
   /**
    * The statements the replay of a migration prefix reads besides the introspection and
-   * fingerprint ones. Internal: absent means the executor has no `adopt`.
+   * fingerprint ones. Internal: absent means the executor has no `adopt` and no `compact`.
    */
   readonly replay?: MysqlReplayQueries;
   readonly session: MysqlSessionSettings;

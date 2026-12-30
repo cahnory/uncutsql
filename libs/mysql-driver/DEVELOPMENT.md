@@ -14,7 +14,7 @@ The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect:
 `redactMessage`, the session and version checks, `checkNameCase`, `splitScript`, `checkScript`,
 `inspectDatabase`, `parseColumnType`, `historyTables`, `catalogFingerprint`,
 `fingerprintDifferences`, `mysqlExecutor` and `mysqlProfile`. The executor also has `extract`
-([Extract](#extract)) and `adopt` ([Adopt](#adopt)); `compact` is not exported.
+([Extract](#extract)), `adopt` ([Adopt](#adopt)) and `compact` ([Compact](#compact)).
 
 ## Driver profile
 
@@ -346,6 +346,47 @@ Before connecting: the replay's [checks](#replay). Then, on one connection to th
    rows before the last hold the replayed state and the replay server's version, the last one the
    target's live state and version.
 
+## Compact
+
+`compact` (ADR 0065 Decision 12; `compactOf` in `src/compact.ts`) returns the up script of the
+baseline of a migration prefix; the CLI adds the chain header and the down file. The executor has it
+only when the profile has `replay`.
+
+Before connecting: the replay's [checks](#replay), the `--replay-database` requirement (`MySQL
+compaction replays migrations in a database: …`) and the static model of the prefix
+(`Cannot compact migrations 1 to N: migration K: …`, then `Nothing was written.`). Then, on the
+[supplied database](#supplied-database):
+
+1. A write to an external table whose database the replay server holds is refused before anything
+   runs.
+2. The prefix is replayed. Before the cleanup, the rows of every table of the last snapshot are
+   read, external tables excluded.
+3. Refusals are listed together under `Cannot compact migrations 1 to N: a baseline cannot
+   write:`: external writes (`unsupported write to external table D.t (migration K)`) and
+   `unsupported rows t (AUTO_INCREMENT column c holds 0, …)`.
+4. `baselineMigration` of `@uncutsql/mysql` writes the script from the static model and the rows.
+5. The script is replayed as migration N, and its model, fingerprint and written rows are compared
+   with step 2: `Restored baseline differs from the replayed prefix:` and one line per difference.
+
+**Rows.** One `SELECT` per table, generated columns left out, every value converted by the server
+to text. SQL null is `NULL`.
+
+| Column type                      | Read                         | Written                 |
+| -------------------------------- | ---------------------------- | ----------------------- |
+| integers, boolean, DECIMAL, YEAR | `CAST(c AS CHAR)`            | number                  |
+| DOUBLE                           | `CAST(c AS CHAR)`            | number with an exponent |
+| FLOAT                            | the `DOUBLE` it equals       | number with an exponent |
+| CHAR, VARCHAR, TEXT, ENUM, SET   | `CONVERT(c USING utf8mb4)`   | string                  |
+| DATE, TIME, DATETIME, JSON       | `CAST(c AS CHAR)`            | string                  |
+| TIMESTAMP                        | under `time_zone = '+00:00'` | string ending `+00:00`  |
+| BINARY, VARBINARY, BLOB          | `HEX(c)`                     | `UNHEX('…')`            |
+
+A type outside the table fails. A table's rows are sorted by their written text in code-point order.
+
+Limits: JSON is compared by its text, so an opaque scalar (a `DECIMAL` or temporal value cast to
+JSON) restored as a plain one is not seen; `AUTO_INCREMENT` counters are neither kept nor compared;
+one `INSERT` per table must fit the server's `max_allowed_packet`.
+
 ## Replay
 
 `src/replay.ts` runs a migration prefix in a temporary or a supplied database. MySQL commits each
@@ -469,7 +510,8 @@ names are refused too. A desired schema may not declare a database, table, view 
 `pnpm --filter @uncutsql/mysql-driver check`. `tests/native.test.ts` runs against the dialect's
 native harness (`@uncutsql/mysql/native-testing`): `UNCUTSQL_MYSQL=off` skips it, and
 `UNCUTSQL_MYSQL_URL` selects an external server. `tests/extract.native.test.ts` holds the native
-checks of `extract`, `tests/adopt.native.test.ts` those of `adopt`.
+checks of `extract`, `tests/adopt.native.test.ts` those of `adopt`,
+`tests/compact.native.test.ts` those of `compact`.
 
 `tests/externals-*.native.test.ts` name every database they create with a random per-run prefix
 and drop only the databases carrying it (`tests/run-databases.ts`), so an external server may be

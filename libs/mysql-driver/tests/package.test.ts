@@ -86,11 +86,11 @@ test("the entry point exports the executor, the error, the checks and the script
     "sessionStatements",
     "splitScript",
   ]);
-  // No compact.
   assert.deepEqual(Object.keys(driver.executor).toSorted(), [
     "adopt",
     "apply",
     "checkpoint",
+    "compact",
     "dialect",
     "experimental",
     "extract",

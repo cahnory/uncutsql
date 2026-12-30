@@ -57,7 +57,7 @@ export const mysqlFingerprintQueries: FingerprintQueries = (databases) => {
   };
 };
 
-/** The statements the replay of `adopt` reads besides the introspection and fingerprint ones. */
+/** The statements the replay of `adopt` and `compact` reads besides the introspection and fingerprint ones. */
 export interface MysqlReplayQueries {
   /**
    * The `kind` (`table`, `view`, `procedure`, `function` or `event`) and `name` of what the
@@ -203,6 +203,21 @@ export const catalogFingerprint = (
     return Object.fromEntries(
       entries.toSorted(([left], [right]) => compareCodePoints(left, right)),
     );
+  });
+
+/** One line per catalog entry of `actual` that differs from the `expected` state. */
+export const differenceLines = (
+  actual: CatalogFingerprint,
+  expected: CatalogFingerprint,
+): readonly string[] =>
+  fingerprintDifferences(actual, expected).map((entry) => {
+    const kind =
+      actual[entry] === undefined
+        ? "missing"
+        : expected[entry] === undefined
+          ? "unexpected"
+          : "changed";
+    return `  ${kind} ${entry.replace(`${defaultDatabase}.`, "")}`;
   });
 
 /** The entries that differ between two fingerprints (added, removed or changed), sorted. */

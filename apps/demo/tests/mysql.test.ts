@@ -124,7 +124,10 @@ test(
 
         for (const [args, message] of [
           [["adopt", target, "1"], /Database already has UncutSQL migration history/],
-          [["compact", "2", "--yes"], /Driver does not support compaction/],
+          [
+            ["compact", "2", "--yes"],
+            /MySQL compaction replays migrations in a database: pass --replay-database/,
+          ],
         ] as const) {
           const result = run(cwd, [...args]);
           assert.equal(result.status, 1, `${args[0]}: ${result.stderr}`);

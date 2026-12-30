@@ -48,7 +48,7 @@ npx uncutsql down "mysql://app@db.example.com/app?ssl=true"
 
 - **Start from an empty database.** The first migration runs on a database with no tables or
   views; for an existing database, [extract its schema](#extract-an-existing-database) or
-  [adopt it](#adopt-an-existing-database). `compact` is not available for MySQL yet.
+  [adopt it](#adopt-an-existing-database).
 - **One run at a time.** A run holds a named lock on the database. `apply` and `down` wait
   until it is released, without a time limit, then continue: a second `apply` finds the first
   one's migrations applied. A waiting run says once, on stderr: "Waiting for the migration lock of
@@ -147,6 +147,36 @@ databases (the replay then needs another server).
 
 If a run is killed, empty that database yourself before the next one, and drop the databases that
 your migrations create and the external databases the run had created there.
+
+## Compact old migrations
+
+```sh
+UNCUTSQL_MYSQL_PASSWORD=… npx uncutsql compact 12 \
+  --replay-database "mysql://app@scratch.example.com/scratch"
+```
+
+`compact` replaces migrations 1 to N with one baseline that holds their schema and their rows. It
+replays them in a database you supply, writes the baseline, replays it in the same database and
+writes nothing unless the schema and the rows come back identical; each difference is listed. Your
+own database is not touched.
+
+`--replay-database` is required, with the conditions of
+[Replay in your own database](#replay-in-your-own-database). An empty one on any MySQL 8.4 server
+will do.
+
+It refuses, naming each case:
+
+- an `AUTO_INCREMENT` column that holds 0, which MySQL would replace by a new number;
+- migrations that write an external table, whose rows a baseline cannot hold.
+
+Limits:
+
+- `AUTO_INCREMENT` counters are not kept: a database built from the baseline numbers new rows
+  after the highest one it holds.
+- `JSON` values are compared by their text, so a `DECIMAL` or date cast to JSON can come back as a
+  plain number or string.
+- The rows of one table are written as one `INSERT`, which must fit the server's
+  `max_allowed_packet`.
 
 ## When a migration fails
 

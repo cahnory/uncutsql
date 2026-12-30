@@ -2,8 +2,7 @@
 // PostgreSQL driver's loop with Decision 7's differences: a session-level GET_LOCK held for the
 // whole run, and each file run step by step with a progress row: a statement, or a transaction
 // group of data statements (ADR 0065 Decision 4). `extract` reads one snapshot without the lock
-// (Decision 11) and `adopt` follows Decision 12. `compact` is not exported. This entry point
-// exposes no mysql2 type.
+// (Decision 11), `adopt` and `compact` follow Decision 12. This entry point exposes no mysql2 type.
 
 import { Effect } from "effect";
 
@@ -18,8 +17,9 @@ import type {
   MigrationSource,
 } from "@uncutsql/core";
 
-import { defaultDatabase, fingerprintDifferences } from "./catalog.ts";
-import type { CatalogFingerprint, ExtractCatalogQueries, MysqlReplayQueries } from "./catalog.ts";
+import { differenceLines, fingerprintDifferences } from "./catalog.ts";
+import type { ExtractCatalogQueries, MysqlReplayQueries } from "./catalog.ts";
+import { compactOf } from "./compact.ts";
 import { checkNameCase, foldConnectionName, readConnectionIdentity } from "./connection.ts";
 import type { MysqlConnection } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
@@ -32,6 +32,7 @@ import {
   fail,
   inspect,
   redact,
+  redactedError,
   stateOf,
   withConnection,
 } from "./execution.ts";
@@ -196,21 +197,6 @@ const extractOf =
         (error) => new MysqlExecutionError({ message: redact(driver, error.message, target) }),
       ),
     );
-
-/** One line per catalog entry of `live` that differs from the replayed `expected` state. */
-const differenceLines = (
-  live: CatalogFingerprint,
-  expected: CatalogFingerprint,
-): readonly string[] =>
-  fingerprintDifferences(live, expected).map((entry) => {
-    const kind =
-      live[entry] === undefined
-        ? "missing"
-        : expected[entry] === undefined
-          ? "unexpected"
-          : "changed";
-    return `  ${kind} ${entry.replace(`${defaultDatabase}.`, "")}`;
-  });
 
 const nothingWritten = "Nothing was written to the target database.";
 
@@ -392,23 +378,7 @@ const adoptOf =
         }),
       );
     }).pipe(
-      Effect.mapError((error) =>
-        error instanceof MysqlExecutionError
-          ? new MysqlExecutionError({
-              message:
-                options.replayDatabase === undefined
-                  ? redact(driver, error.message, target)
-                  : redact(driver, redact(driver, error.message, target), options.replayDatabase),
-              ...(error.migrationId === undefined ? {} : { migrationId: error.migrationId }),
-              ...(error.statementNumber === undefined
-                ? {}
-                : { statementNumber: error.statementNumber }),
-              ...(error.statementCount === undefined
-                ? {}
-                : { statementCount: error.statementCount }),
-            })
-          : error,
-      ),
+      Effect.mapError((error) => redactedError(driver, error, [target, options.replayDatabase])),
     );
 
 /**
@@ -875,7 +845,9 @@ export const mysqlExecutor = (
       runMigrations(driver, "up", target, migrations, desired, verifySchema, checkpoint, options),
     checkpoint: checkpointOf(driver),
     dialect: profile.dialect.name,
-    ...(profile.replay === undefined ? {} : { adopt: adoptOf(driver, profile.replay) }),
+    ...(profile.replay === undefined
+      ? {}
+      : { adopt: adoptOf(driver, profile.replay), compact: compactOf(driver, profile.replay) }),
     ...(profile.extract === undefined ? {} : { extract: extractOf(driver, profile.extract) }),
     rollback: (target, migrations, desired, verifySchema, checkpoint, options) =>
       runMigrations(driver, "down", target, migrations, desired, verifySchema, checkpoint, options),

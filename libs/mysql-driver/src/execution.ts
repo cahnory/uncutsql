@@ -44,6 +44,27 @@ export const redact = (driver: Driver, message: string, target: string) =>
     environmentPassword(driver.profile.passwordVariable),
   );
 
+/** A failure of `adopt` or `compact` with the passwords of `urls` removed from its message. */
+export const redactedError = <E>(
+  driver: Driver,
+  error: E,
+  urls: readonly (string | undefined)[],
+): E | MysqlExecutionError => {
+  if (!(error instanceof MysqlExecutionError)) {
+    return error;
+  }
+  const { message, migrationId, statementCount, statementNumber } = error;
+  return new MysqlExecutionError({
+    message: urls.reduce<string>(
+      (redacted, url) => (url === undefined ? redacted : redact(driver, redacted, url)),
+      message,
+    ),
+    ...(migrationId === undefined ? {} : { migrationId }),
+    ...(statementNumber === undefined ? {} : { statementNumber }),
+    ...(statementCount === undefined ? {} : { statementCount }),
+  });
+};
+
 export const databaseNames = (model: DatabaseSchema): string[] =>
   (model.namespaces ?? []).map((namespace) => namespace.name);
 

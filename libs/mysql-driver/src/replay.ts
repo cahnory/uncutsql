@@ -1,8 +1,8 @@
 // Replay of a migration prefix (ADR 0065 Decision 12): the checks that need no database, the
 // temporary and the supplied replay database, and the run of the prefix with one snapshot per
 // migration. MySQL commits each DDL, so nothing can be rolled back: no statement that changes a
-// database outside the replay may run, and everything a replay creates is dropped. `adopt` is built
-// on this.
+// database outside the replay may run, and everything a replay creates is dropped. `adopt` and
+// `compact` are built on this.
 import { createHash } from "node:crypto";
 
 import { Effect } from "effect";
@@ -106,6 +106,36 @@ const checkChanges = (
 const createdDatabases = (scripts: readonly ReplayScript[]): readonly string[] =>
   scripts.at(-1)?.databases ?? [];
 
+/** The checked script of `migration`, adding to `created` the databases that it creates. */
+export const readScript = (
+  driver: Driver,
+  migration: MigrationSource,
+  created: Set<string>,
+): Effect.Effect<ReplayScript, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const statements = yield* driver.script
+      .checkScript(migration.sql)
+      .pipe(
+        Effect.mapError(
+          (error) => new MysqlExecutionError({ message: error.message, migrationId: migration.id }),
+        ),
+      );
+    const changes: { database: string; number: number }[] = [];
+    for (const statement of statements) {
+      for (const node of yield* parseStatement(migration.id, statement)) {
+        if (node._tag === "CreateDatabase") {
+          created.add(node.name);
+        }
+        for (const database of changedDatabases(node)) {
+          if (database !== undefined) {
+            changes.push({ database, number: statement.number });
+          }
+        }
+      }
+    }
+    return { changes, databases: [...created], migration, statements };
+  });
+
 /**
  * Checks a prefix without a database: apply's run validation, every script, and that every
  * statement changes only the connection database or a database that the prefix creates. Names
@@ -129,30 +159,7 @@ export const checkPrefix = (
     }
     const created = new Set<string>();
     const scripts = yield* Effect.forEach(prefix, (migration) =>
-      Effect.gen(function* () {
-        const statements = yield* driver.script
-          .checkScript(migration.sql)
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new MysqlExecutionError({ message: error.message, migrationId: migration.id }),
-            ),
-          );
-        const changes: { database: string; number: number }[] = [];
-        for (const statement of statements) {
-          for (const node of yield* parseStatement(migration.id, statement)) {
-            if (node._tag === "CreateDatabase") {
-              created.add(node.name);
-            }
-            for (const database of changedDatabases(node)) {
-              if (database !== undefined) {
-                changes.push({ database, number: statement.number });
-              }
-            }
-          }
-        }
-        return { changes, databases: [...created], migration, statements };
-      }),
+      readScript(driver, migration, created),
     );
     yield* checkChanges(scripts, new Set([...created, ...(externalDatabases ?? [])]));
     if (externalDatabases === undefined && created.size) {
@@ -445,7 +452,8 @@ const cleanUp = (
  * Replays `scripts` on the connection of {@link withSuppliedDatabase}. The server must lack the
  * databases that the prefix creates. An external database that it lacks is created with one
  * stand-in per declared table; one that it has is only read, and must match the declarations.
- * Whatever the outcome, everything the replay created is dropped, so it can run again.
+ * `onTip` reads the databases after the last migration, before the cleanup. Whatever the outcome,
+ * everything the replay created is dropped, so it can run again.
  */
 export const replaySupplied = (
   driver: Driver,
@@ -454,6 +462,7 @@ export const replaySupplied = (
   scripts: readonly ReplayScript[],
   externals: DatabaseExternals | undefined,
   outcome: string,
+  onTip?: (snapshots: readonly ReplaySnapshot[]) => Effect.Effect<void, MysqlExecutionError>,
 ): Effect.Effect<readonly ReplaySnapshot[], MysqlExecutionError> =>
   Effect.gen(function* () {
     const identity = yield* readConnectionIdentity(connection);
@@ -498,7 +507,10 @@ export const replaySupplied = (
           restore(
             Effect.andThen(
               createStandIns(connection, missing, identity.lowerCaseTableNames, standIns, outcome),
-              replayScripts(driver, connection, scripts, outcome),
+              Effect.tap(
+                replayScripts(driver, connection, scripts, outcome),
+                (snapshots) => onTip?.(snapshots) ?? Effect.void,
+              ),
             ),
           ),
         );
