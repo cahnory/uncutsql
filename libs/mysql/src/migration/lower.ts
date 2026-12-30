@@ -101,6 +101,7 @@ import {
   renamesOf,
 } from "./alter.ts";
 import type { AlteredTable } from "./alter.ts";
+import type { TableRows } from "./baseline.ts";
 import { derivedNameCollisions, longDerivedNames, maxNameLength } from "./names.ts";
 import { affectedViews, expansionOf, migratedOf, viewReaders, viewReads } from "./phases.ts";
 import type { Expansion, Run } from "./phases.ts";
@@ -470,8 +471,9 @@ const foreignKeyOrder = (
 
 /**
  * The `CREATE TABLE` of a new table: every `CHECK` table-level and every `CHECK` and foreign key
- * named explicitly, the supporting indexes as plain keys, and no foreign key of `deferred`, which
- * phase 9 adds. The indexes carry the names, so a foreign key's index name is not written.
+ * named explicitly, the supporting indexes as plain keys, and no `CHECK` or foreign key of
+ * `deferred`, which phase 9 adds. The indexes carry the names, so a foreign key's index name is
+ * not written.
  */
 const createTableSyntax = (
   rules: LoweringRules,
@@ -496,7 +498,7 @@ const createTableSyntax = (
         : [],
     );
     const columnChecks = names.flatMap((item): CheckElement[] =>
-      item.column === undefined
+      item.column === undefined || deferred.has(item.constraint)
         ? []
         : [
             {
@@ -513,10 +515,10 @@ const createTableSyntax = (
     );
     const constraints = others.flatMap((item, index): TableElement[] => {
       const element = otherElements[index]!;
+      if (deferred.has(item)) {
+        return [];
+      }
       if (element._tag === "ForeignKey") {
-        if (deferred.has(item)) {
-          return [];
-        }
         const { name: _index, ...rest } = element;
         return [{ ...rest, constraint: nameOf.get(item)! }];
       }
@@ -993,11 +995,14 @@ const phaseStatements = (
   {
     fallbacks = [],
     notNullFirst = new Map(),
+    rows = [],
     splitAdditions = false,
     typeGuards = new Map(),
   }: {
     readonly fallbacks?: readonly PlannedStatement[];
     readonly notNullFirst?: ReadonlyMap<string, readonly DatabaseColumn[]>;
+    /** The rows of created tables, each entry with at least one. */
+    readonly rows?: readonly TableRows[];
     readonly splitAdditions?: boolean;
     readonly typeGuards?: ReadonlyMap<string, readonly string[]>;
   },
@@ -1280,7 +1285,8 @@ const phaseStatements = (
     }
 
     // Phase 8: create tables, referenced tables first. Foreign keys to tables that exist by
-    // then are inline; those that close a cycle among new tables wait for phase 9.
+    // then are inline; those that close a cycle among new tables wait for phase 9, as do all the
+    // `CHECK`s and foreign keys of a table with rows.
     const createdKeys = new Set(
       procedures.flatMap((procedure) =>
         procedure._tag === "CreateTable" ? [tableKey(procedure.table.identity)] : [],
@@ -1290,6 +1296,19 @@ const phaseStatements = (
       after.tables.filter((table) => createdKeys.has(tableKey(table.identity))),
     );
     const deferred = new Set(creates.cyclic.map(([, item]) => item));
+    const inserts = creates.ordered.map((table) => ({
+      entries: rows.filter((entry) => tableKey(entry.table) === tableKey(table.identity)),
+      table,
+    }));
+    const filled = new Set<DatabaseTable>();
+    for (const { entries, table } of inserts) {
+      if (entries.length) {
+        filled.add(table);
+        for (const { constraint } of constraintNames(table, rules.derivedNames)) {
+          deferred.add(constraint);
+        }
+      }
+    }
     for (const table of creates.ordered) {
       statements.push({
         _tag: "CreateTable",
@@ -1297,8 +1316,25 @@ const phaseStatements = (
       });
     }
 
+    // The rows of a baseline, referenced tables first.
+    for (const { entries, table } of inserts) {
+      for (const { columns, values } of entries) {
+        const { name, schema } = table.identity;
+        statements.push({
+          _tag: "Insert",
+          definition: {
+            _tag: "Insert",
+            columns,
+            table: schema === undefined ? { name } : { database: schema, name },
+            values,
+          },
+        });
+      }
+    }
+
     // Phase 9: foreign keys added, one statement per table: the deferred ones of new tables in
-    // creation order, then those of surviving tables in model order.
+    // creation order, after the `CHECK`s of a table with rows, then those of surviving tables in
+    // model order.
     const surviving = after.tables.filter((table) => !createdKeys.has(tableKey(table.identity)));
     for (const table of [...creates.ordered, ...surviving]) {
       const added = foreignKeyAdds.get(tableKey(table.identity)) ?? new Set<string>();
@@ -1308,17 +1344,20 @@ const phaseStatements = (
       const items = foreignKeysOf(table).filter(
         (item) => deferred.has(item) || added.has(foldKey(names.get(item)!)),
       );
-      if (items.length) {
-        statements.push({
-          _tag: "AlterTable",
-          actions: yield* Effect.forEach(items, (item) =>
-            Effect.map(foreignKeySyntax(rules, table, item, declared), (element) => ({
-              _tag: "AddForeignKey" as const,
-              element,
-            })),
-          ),
-          table: table.identity,
-        });
+      const checks = filled.has(table)
+        ? (yield* createTableSyntax(rules, table, declared, new Set())).elements.filter(
+            (element): element is CheckElement => element._tag === "Check",
+          )
+        : [];
+      const foreignKeys = yield* Effect.forEach(items, (item) =>
+        foreignKeySyntax(rules, table, item, declared),
+      );
+      const actions: AlterAction[] = [
+        ...checks.map((element) => ({ _tag: "AddCheck" as const, element })),
+        ...foreignKeys.map((element) => ({ _tag: "AddForeignKey" as const, element })),
+      ];
+      if (actions.length) {
+        statements.push({ _tag: "AlterTable", actions, table: table.identity });
       }
     }
 
@@ -1350,12 +1389,13 @@ const phaseStatements = (
     return { statements, warnings };
   });
 
-/** `lowerMigration` under a lowering profile. */
+/** `lowerMigration` under a lowering profile; `rows` are those of a baseline. */
 export const lowerMigrationOf = (
   rules: LoweringRules,
   migration: DatabaseMigration,
   before: DatabaseSchema,
   after: DatabaseSchema,
+  rows?: readonly TableRows[],
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
@@ -1655,7 +1695,7 @@ export const lowerMigrationOf = (
       const plan = yield* phaseStatements(
         rules,
         { after, before, procedures },
-        { fallbacks, typeGuards },
+        { fallbacks, ...(rows === undefined ? {} : { rows }), typeGuards },
       );
       return { statements: [...leading, ...plan.statements], warnings: plan.warnings };
     }

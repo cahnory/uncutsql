@@ -493,6 +493,7 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] Replay through the statement loop with groups (12.3); comparison by canonical model and fingerprint (12.4); history initialization (12.5).
       Done: the driver's `adopt` replays in the temporary database ([Adopt](../../libs/mysql-driver/DEVELOPMENT.md#adopt)).
 - [ ] `compact` with data, rows as `INSERT` statements in foreign-key order (12.6); privilege messages (12.7).
+      Done: the baseline writer, `baselineMigration` ([Baseline](../../libs/mysql/DEVELOPMENT.md#baseline)); the driver's `compact` is left.
 - [ ] Remove "adopt is not available for MySQL" and update ADR 0010 Decision 7's table in the README.
 
 **Planning (2026-12-30):** ADR 0065 Decision 12 "Precisions" records the baseline's structure and rows, the replay databases, the external stand-ins and the history.

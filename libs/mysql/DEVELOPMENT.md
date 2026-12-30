@@ -1232,6 +1232,25 @@ Statements come in the phase order of ADR 0010 Decision 2, in these forms:
 Names are bare or in backticks, never in `"`. The script has no transaction control, `SET`,
 `USE`, `LOCK TABLES`, `DELIMITER`, version comment or optimizer hint.
 
+## Baseline
+
+`baselineMigration(model, rows)` writes the baseline of `compact` (ADR 0065 Decision 12.6): the
+first migration from the empty model to `model`, in the script format above. A row entry without
+values is ignored; one of a table that `model` lacks fails with an `EncodeError`. Without rows the
+script is the ordinary first migration. With rows:
+
+1. every `CREATE TABLE`, where a table with rows has its supporting indexes but none of its
+   `CHECK`s and foreign keys;
+2. one `INSERT` per table with rows, referenced tables first;
+3. one `ALTER TABLE` per table with rows, adding its `CHECK`s and foreign keys under the same
+   names, then the foreign keys that close a cycle among the other tables;
+4. the views.
+
+Foreign keys follow the rows because InnoDB checks them row by row, so a self-reference or a cycle
+has no safe insert order while the key exists. `CHECK`s follow them because the static replay does
+not model an `INSERT` into a table with a `CHECK`. A line break in a string of an `INSERT` is
+written `\n` or `\r`, which keeps the statement on one line.
+
 ## External name comparison
 
 References to external tables never fold a non-ASCII letter. Two database or table name parts are

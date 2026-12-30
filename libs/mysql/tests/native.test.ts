@@ -35,6 +35,7 @@ import {
   resolveTableColumns,
 } from "../src/semantic/columns.ts";
 import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
+import { registerBaselineChecks } from "./native/baseline.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
 import { registerDataFlowProbes } from "./native/data-flow.ts";
@@ -1855,6 +1856,7 @@ native("a replayed key and constraint script is the live structure (S6-4)", asyn
 
 // Keep the version and settings check first and share this file's one native server.
 registerFoundationProbes(server, defaultSqlMode);
+registerBaselineChecks(server, defaultSqlMode);
 registerTypeChangeProbes(server, defaultSqlMode);
 registerExtractProbes(server);
 registerDataFlowProbes(server, defaultSqlMode);

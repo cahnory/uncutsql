@@ -158,6 +158,12 @@ const encodeStatement = (
         return yield* grammar.createView.encode(statement.definition);
       case "Update":
         return yield* grammar.dataStatements.update.encode(statement.definition);
+      case "Insert": {
+        // One line per statement: only a string or a quoted name can hold a line break, and a
+        // name with one is already refused in its `CREATE TABLE`.
+        const insert = yield* grammar.dataStatements.insert.encode(statement.definition);
+        return insert.replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+      }
     }
   });
 

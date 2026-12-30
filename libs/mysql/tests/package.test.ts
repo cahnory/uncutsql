@@ -57,6 +57,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
   const root = await import("@uncutsql/mysql");
   assert.deepEqual(Object.keys(root).sort(), [
     "MigrationPlanError",
+    "baselineMigration",
     "canonicalDatabaseSchema",
     "checkName",
     "columnAttribute",

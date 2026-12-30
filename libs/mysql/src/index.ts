@@ -45,6 +45,8 @@ export { schemaParts } from "./schema-parts.ts";
 export type { SchemaPart, SchemaPartsOptions } from "./schema-parts.ts";
 export { lowerMigration } from "./migration/lower.ts";
 export { encodeMigration } from "./migration/encode.ts";
+export { baselineMigration } from "./migration/baseline.ts";
+export type { TableRows } from "./migration/baseline.ts";
 export { resolveSemanticSchema } from "./semantic/schema.ts";
 export { MigrationPlanError } from "./migration/plan.ts";
 export type {
