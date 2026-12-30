@@ -455,6 +455,7 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 **Planning (2026-12-29):** the `__uncutsql_old_<name>` names of Decision 4.7 enter the driver's allowlist here.
 **Decision (2026-12-30):** ADR 0065 Decision 8 Precisions a to n record the layout, its order, the generated fallback fill and its limits.
+**Progress (2026-12-30):** the [engine facts](../../libs/mysql/DEVELOPMENT.md#expand-fill-and-contract-adr-0065-decision-8) are probed and the driver admits `__uncutsql_old_` names; the lowering remains.
 
 **Acceptance:** the PostgreSQL data-migration scenarios of DMG-10 and DMG-19 pass on MySQL fixtures natively, up and down; a failed contract resumes forward.
 **Depends on:** MYF-04, MYF-06, MYF-08

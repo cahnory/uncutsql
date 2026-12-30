@@ -40,6 +40,7 @@ import type { CatalogSnapshot } from "./native/catalog.ts";
 import { registerDataFlowProbes } from "./native/data-flow.ts";
 import { registerDataFlowDifferential } from "./native/differential.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
+import { registerExpandContractProbes } from "./native/expand-contract.ts";
 import {
   externalKeyCases,
   externalKeySetupRefusals,
@@ -1859,6 +1860,7 @@ registerDataFlowProbes(server, defaultSqlMode);
 registerDataFlowDifferential(server, defaultSqlMode);
 registerFitDifferential(server, defaultSqlMode);
 registerOnlineDdlProbes(server, defaultSqlMode);
+registerExpandContractProbes(server, defaultSqlMode);
 if (
   process.env["UNCUTSQL_MYF05_GATE0"] === "1" ||
   process.env["UNCUTSQL_MYF05_GATE0_CLEANUP"] === "1"

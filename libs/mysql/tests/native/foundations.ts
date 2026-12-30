@@ -29,7 +29,7 @@ const statusOf = async (client: Connection): Promise<number> => {
   return result.serverStatus;
 };
 
-const refusal = async (
+export const refusal = async (
   client: Connection,
   sql: string,
   code: string,
@@ -45,7 +45,7 @@ const refusal = async (
   });
 };
 
-const setDriverSession = async (client: Connection, sqlMode: string): Promise<void> => {
+export const setDriverSession = async (client: Connection, sqlMode: string): Promise<void> => {
   // The first three sessionStatements of libs/mysql-driver/src/connection.ts. The lock wait does
   // not affect these probes. sqlMode is native.test.ts's defaultSqlMode, the same ADR 0009 string
   // as the driver's sessionSqlMode.

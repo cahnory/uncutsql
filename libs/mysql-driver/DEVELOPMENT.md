@@ -362,9 +362,14 @@ are refused. `ORDER` and `LIMIT` after a dot are column names, and `RETURNING` o
 `dataStatements`, it can also be a type-change guard, `ALTER TABLE t ADD CONSTRAINT
 __uncutsql_guard_<n> CHECK (<any expression>)`, alone in its statement; `ALTER TABLE t` may then
 drop guards among its actions with `DROP CHECK __uncutsql_guard_<n>` at depth 0 (ADR 0065 Decision
-6.3). No statement may name `__uncutsql_migrations`, `__uncutsql_progress` or another
-`__uncutsql_` identifier outside those guards and drops. This protocol targets trusted, generated
-migrations; it is not a sandbox.
+6.3).
+
+With `dataStatements`, identifiers that start with `__uncutsql_old_` (letter case folded) are
+allowed anywhere in an allowed statement, guards and group writes included (ADR 0065 Decision 4.7).
+No statement may name `__uncutsql_migrations`, `__uncutsql_progress` or another `__uncutsql_`
+identifier outside the guards and drops above; without `dataStatements` (MariaDB) the temporary
+names are refused too. A desired schema may not declare a database, table, view or index under
+`__uncutsql_`. This protocol targets trusted, generated migrations; it is not a sandbox.
 
 ## Tests
 

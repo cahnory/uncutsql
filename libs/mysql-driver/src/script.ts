@@ -3,6 +3,7 @@
 // arbitrary SQL.
 import { Effect, Result } from "effect";
 
+import { temporaryName } from "@uncutsql/core";
 import { copyTrivia, mysqlTrivia, triviaSkipper } from "@uncutsql/mysql/tokens";
 import type { MysqlTrivia } from "@uncutsql/mysql/tokens";
 
@@ -196,6 +197,8 @@ const split = (
 
 const reservedTables = new Set(["__uncutsql_migrations", "__uncutsql_progress"]);
 const reservedPrefix = "__uncutsql_";
+/** The names that expand, fill and contract give what contract drops (ADR 0047 Decision 3). */
+const temporaryPrefix = temporaryName("");
 const guardName = /^__uncutsql_guard_[1-9][0-9]*$/;
 
 const wordAt = (tokens: readonly Token[], index: number): string | undefined => {
@@ -211,10 +214,14 @@ const symbolAt = (tokens: readonly Token[], index: number): string | undefined =
 const isName = (token: Token | undefined): token is Extract<Token, { kind: "quoted" | "word" }> =>
   token?.kind === "word" || token?.kind === "quoted";
 
-/** Whether the name at `index` is a plain name, not reserved by uncutsql. */
+/** Whether an identifier, folded to lower case, is one that only uncutsql may use. */
+const isReserved = (name: string): boolean =>
+  name.startsWith(reservedPrefix) && !name.startsWith(temporaryPrefix);
+
+/** Whether the name at `index` is a table or column name: not reserved, or temporary. */
 const isPlainName = (tokens: readonly Token[], index: number): boolean => {
   const token = tokens[index];
-  return isName(token) && !token.value.toLowerCase().startsWith(reservedPrefix);
+  return isName(token) && !isReserved(token.value.toLowerCase());
 };
 
 /**
@@ -504,8 +511,10 @@ const checkStatement = (
         ),
       );
     }
+    // Temporary names go with the data statements that fill what replaces them (ADR 0065
+    // Decision 4.7).
     if (
-      name.startsWith(reservedPrefix) &&
+      (dataStatements ? isReserved(name) : name.startsWith(reservedPrefix)) &&
       index !== recognized?.index &&
       !dropped.includes(index)
     ) {

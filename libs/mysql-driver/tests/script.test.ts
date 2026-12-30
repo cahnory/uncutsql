@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { checkScript, mysqlProfile, splitScript } from "@uncutsql/mysql-driver";
 import type { MysqlExecutionError, ScriptStatement } from "@uncutsql/mysql-driver";
 
-import { scriptProtocol } from "../src/script.ts";
+import { scriptProtocol, statementTargets } from "../src/script.ts";
 
 const split = (source: string) => Effect.runSync(splitScript(source)).map(({ sql }) => sql);
 const check = (source: string): readonly ScriptStatement[] => Effect.runSync(checkScript(source));
@@ -318,4 +318,57 @@ test("refuses the history and progress tables and other reserved identifiers", (
     check("CREATE TABLE t (a VARCHAR(9) DEFAULT '__uncutsql_x') -- __uncutsql_y").length,
     1,
   );
+});
+
+const temporaryStatements = [
+  "ALTER TABLE t RENAME COLUMN c TO __uncutsql_old_c",
+  "RENAME TABLE app.t TO app.`__UNCUTSQL_OLD_t`",
+  "CREATE TABLE t (a INT, CONSTRAINT __uncutsql_old_t_chk CHECK (a > 0))",
+  "ALTER TABLE t DROP INDEX __uncutsql_old_k, DROP COLUMN __uncutsql_old_c",
+  "CREATE VIEW v AS SELECT __uncutsql_old_c FROM __uncutsql_old_t",
+  "DROP VIEW __uncutsql_old_v",
+  "DROP TABLE __uncutsql_old_t",
+  "INSERT INTO __uncutsql_old_t (__uncutsql_old_c) VALUES (1)",
+  "UPDATE t SET c = __uncutsql_old_c",
+  "UPDATE app.__uncutsql_old_t SET a = 1",
+  "DELETE FROM __uncutsql_old_t WHERE __uncutsql_old_c IS NULL",
+  "TRUNCATE TABLE __uncutsql_old_t",
+  "ALTER TABLE __uncutsql_old_t ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)",
+  "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_2 CHECK (__uncutsql_old_c IS NULL)",
+  "ALTER TABLE __uncutsql_old_t ADD CONSTRAINT __uncutsql_guard_3 CHECK (__uncutsql_old_c < 9)",
+  "ALTER TABLE __uncutsql_old_t DROP CHECK __uncutsql_guard_3",
+];
+
+test("allows temporary names in every statement form", () => {
+  const statements = check(temporaryStatements.join(";\n"));
+  assert.equal(statements.length, temporaryStatements.length);
+  assert.deepEqual(
+    statements.flatMap(({ guard }) => (guard === undefined ? [] : [guard.kind])),
+    ["drop", "drop", "type_change"],
+  );
+  assert.deepEqual(statements[9]?.write, { database: "app", table: "__uncutsql_old_t" });
+  assert.deepEqual(statementTargets("RENAME TABLE t TO __uncutsql_old_t", "app"), {
+    databases: [],
+    relations: ["<default>.t", "<default>.__uncutsql_old_t"],
+  });
+});
+
+test("refuses temporary names without data statements", () => {
+  const withoutData = scriptProtocol(mysqlProfile.trivia, false);
+  for (const sql of temporaryStatements) {
+    assert.match(failure(withoutData.checkScript(sql)), /reserved identifier/, sql);
+  }
+});
+
+test("keeps the other reserved names refused beside temporary ones", () => {
+  for (const sql of [
+    "UPDATE __uncutsql_migrations SET a = __uncutsql_old_a",
+    "ALTER TABLE __uncutsql_old_t RENAME TO __uncutsql_progress",
+    "ALTER TABLE t RENAME COLUMN __uncutsql_old_c TO __uncutsql_new_c",
+    "ALTER TABLE t DROP COLUMN __uncutsql_old",
+    "ALTER TABLE __uncutsql_old_t DROP INDEX __uncutsql_guard_1",
+    "CREATE TABLE __uncutsql_old_t (a INT, CONSTRAINT __uncutsql_guard_1 CHECK (FALSE))",
+  ]) {
+    assert.match(failure(checkScript(sql)), /reserved identifier|uncutsql table/, sql);
+  }
 });

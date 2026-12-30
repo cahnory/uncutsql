@@ -584,6 +584,9 @@ test("apply refuses reserved desired names and invalid files before connecting",
   const target = "mysql://nobody@localhost:1/none";
   const error = await applyFailure(target, [], reserved);
   assert.match(error.message, /reserves names starting with __uncutsql_/);
+  // A temporary name is for migration files only.
+  const temporary = modelOf("CREATE TABLE __uncutsql_old_t (a INT)");
+  assert.match((await applyFailure(target, [], temporary)).message, /reserves names starting with/);
   const { files, models } = migrationFiles(steps.slice(0, 1));
   const tampered = [{ ...files[0]!, sql: `${files[0]!.sql}\n` }];
   const invalid = await applyFailure(target, tampered, models[1]!);
@@ -2020,3 +2023,49 @@ native("groups: a write to a view is refused before the transaction", async () =
     assert.deepEqual(await valuesOf(client), []);
   });
 });
+
+// Temporary names of expand, fill and contract (ADR 0065 Decision 4.7).
+native(
+  "expand, fill and contract: temporary names apply and a failed contract resumes",
+  async () => {
+    const beforeSql =
+      "CREATE TABLE t (id INT PRIMARY KEY, c INT, KEY k (c)); CREATE TABLE u (a INT)";
+    const first = source(1, `${beforeSql};\nINSERT INTO t VALUES (1, 5), (2, NULL)`);
+    const statements = [
+      "ALTER TABLE t RENAME COLUMN c TO __uncutsql_old_c",
+      "ALTER TABLE t ADD COLUMN c BIGINT AFTER id",
+      "RENAME TABLE u TO __uncutsql_old_u",
+      "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (__uncutsql_old_c < 100)",
+      "UPDATE t SET c = __uncutsql_old_c",
+      "DELETE FROM __uncutsql_old_u",
+      "DROP TABLE __uncutsql_old_u",
+      "ALTER TABLE t DROP COLUMN __uncutsql_old_c, MODIFY c BIGINT NOT NULL, ADD KEY k (c)",
+    ];
+    const second = source(2, statements.join(";\n"));
+    const desired = modelOf("CREATE TABLE t (id INT PRIMARY KEY, c BIGINT NOT NULL, KEY k (c))");
+    await withTarget(async (client, target) => {
+      await apply(target, [first], modelOf(beforeSql));
+      const error = await applyFailure(target, [first, second], desired);
+      assert.match(
+        error.message,
+        /^Migration 2 stopped at statement 8 of 8 \(ALTER TABLE t DROP COLUMN __uncutsql_old_c, /,
+      );
+      assert.equal((await progressRow(client))!["statements_done"], 7);
+      // The old column and its key are still there, and the fill is committed.
+      assert.deepEqual(
+        await rowsOf(client, "SELECT c, __uncutsql_old_c AS old FROM t ORDER BY id"),
+        [
+          { c: 5, old: 5 },
+          { c: null, old: null },
+        ],
+      );
+      await client.query("UPDATE t SET c = 0 WHERE id = 2");
+      assert.deepEqual(await apply(target, [first, second], desired), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.deepEqual(await rowsOf(client, "SELECT c FROM t ORDER BY id"), [{ c: 5 }, { c: 0 }]);
+      assert.equal(await progressRow(client), undefined);
+    });
+  },
+);

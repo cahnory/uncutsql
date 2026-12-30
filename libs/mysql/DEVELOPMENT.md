@@ -795,6 +795,24 @@ Type changes are described below.
 (`NotModelledYet`, `<table>[.<column>]: the "migrate" answer is not supported yet: answer the
 question another way`): there is no expand, fill and contract lowering.
 
+## Expand, fill and contract (ADR 0065 Decision 8)
+
+Engine facts, 8.4.13.1 under the driver's session settings: `tests/native/expand-contract.ts`.
+`old_x` stands for `__uncutsql_old_x`.
+
+| Statement                                                       | Result                                                                                                                                                                                 |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RENAME COLUMN c TO old_c`, then `ADD COLUMN c … AFTER x`       | indexes, primary key and foreign keys (both sides) stay on `old_c`                                                                                                                     |
+| both in one `ALTER TABLE`                                       | key parts move to the new `c`; refused (1553) when a foreign key uses the primary key                                                                                                  |
+| rename of a column a `CHECK` reads                              | refused (3959); the same statement may drop the `CHECK`, `MODIFY` the generated columns and default that read it, and replace the functional index                                     |
+| generated column over a relaxed new column                      | `NULL` until the fill's `UPDATE`; one that followed the rename keeps its values, and the statement dropping `old_c` may redefine it over `c`                                           |
+| contract: drop `old_c`, `MODIFY c … NOT NULL`, add keys         | a `NULL` row fails it (1265) with nothing changed; an index that also covers a kept column must be dropped by name before its name is added again (1061)                               |
+| `MODIFY c … AUTO_INCREMENT` with `NULL` and `0` rows            | both get generated values; `MODIFY c … NOT NULL` first fails on `NULL` (1138) but not on `0`, which the later statement still renumbers                                                |
+| `AUTO_INCREMENT` counter after that `ALTER TABLE`               | highest value plus one when no value was generated; higher when some were (11 after values up to 8 or 9)                                                                               |
+| new table with `AUTO_INCREMENT`, `NOT NULL` and its leading key | the key need not be unique; other restrictions are accepted by a later `ALTER TABLE`                                                                                                   |
+| `RENAME TABLE t TO old_t`                                       | derived `t_chk_n` and `t_ibfk_n` become `old_t_…`, explicit names stay; over 64 characters the statement fails (1059); a view of `t` fails (1356) until a table or view takes the name |
+| `DROP COLUMN old_c`                                             | drops the `CHECK`s that read it alone, guards included; one that reads another column refuses it (3959)                                                                                |
+
 ## Fit guard answers (ADR 0049 Decision 2)
 
 `src/fit-guard.ts` (ADR 0065 Decision 7). **No reason gets `Guard`**: the strict server keeps a
