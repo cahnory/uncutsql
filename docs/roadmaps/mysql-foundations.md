@@ -55,7 +55,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ✅ Done                     |
 | MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                     |
 | MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | ✅ Done                     |
-| MYF-12 | Driver / CLI              | MYF-06, MYF-11                 | `adopt` and `compact`                                      | Medium          | 🟡 In progress              |
+| MYF-12 | Driver / CLI              | MYF-06, MYF-11                 | `adopt` and `compact`                                      | Medium          | ✅ Done                     |
 | MYF-13 | All                       | MYF-02, MYF-09, MYF-10, MYF-12 | Documentation, demo, speed check, release                  | Low             | ⬜ Todo                     |
 
 ```mermaid
@@ -79,8 +79,8 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11 done
-    class F0,F12 active
+    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12 done
+    class F0 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -494,9 +494,10 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
       Done: the driver's `adopt` replays in the temporary database ([Adopt](../../libs/mysql-driver/DEVELOPMENT.md#adopt)).
 - [x] `compact` with data, rows as `INSERT` statements in foreign-key order (12.6); privilege messages (12.7).
       Done: `baselineMigration` ([Baseline](../../libs/mysql/DEVELOPMENT.md#baseline)) and the driver's `compact` ([Compact](../../libs/mysql-driver/DEVELOPMENT.md#compact)).
-- [ ] Remove "adopt is not available for MySQL" and update ADR 0010 Decision 7's table in the README.
+- [x] Remove "adopt is not available for MySQL" and update ADR 0010 Decision 7's table in the README.
+      Done.
 
-**Planning (2026-12-30):** ADR 0065 Decision 12 "Precisions" records the baseline's structure and rows, the replay databases, the external stand-ins and the history.
+**Status (2026-12-30):** done ([Adopt](../../libs/mysql-driver/DEVELOPMENT.md#adopt), [Replay](../../libs/mysql-driver/DEVELOPMENT.md#replay), [Compact](../../libs/mysql-driver/DEVELOPMENT.md#compact)); limits: `adopt` names a model difference by table or view only, `compact` neither keeps `AUTO_INCREMENT` counters nor sees an opaque JSON scalar, and `verify` of externals needs the configured schema.
 **Acceptance:** a demo scenario adopts an existing MySQL database built outside UncutSQL, then compacts its chain with data, natively.
 **Depends on:** MYF-06, MYF-11
 **Design:** ADR 0065 Decision 12; ADRs 0032, 0033, 0046 Decision 7. Reuses PGA-12, PGA-13 and DMG-07.

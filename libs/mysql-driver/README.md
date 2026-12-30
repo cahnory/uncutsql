@@ -112,7 +112,8 @@ Use `adopt` when a database already has the schema of your migrations 1 to N but
 history. It replays those migrations in a temporary database on the same server (or in
 [one you supply](#replay-in-your-own-database)), compares the
 result with your database and, when they match, records the history; `apply` then continues from
-migration N + 1. Your tables and rows are not changed, and every difference is listed.
+migration N + 1. Your tables and rows are not changed. A table or view that differs is named; a
+difference that only the server's catalog shows is listed entry by entry.
 
 The account needs `CREATE` and `DROP` on the temporary database, named `__uncutsql_replay_…`
 (the error gives the full name), and there the privileges that your migrations need.

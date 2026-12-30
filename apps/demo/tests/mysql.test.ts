@@ -825,6 +825,224 @@ test(
     }),
 );
 
+/** A database that UncutSQL did not create; `lookup` holds the external table. */
+const untracked = (lookup: string, { check = "price > 0", indexed = true } = {}) => [
+  `CREATE TABLE authors (
+    id INT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    country_id INT NOT NULL,
+    CONSTRAINT authors_country FOREIGN KEY (country_id) REFERENCES \`${lookup}\`.countries (id)
+  )`,
+  `CREATE TABLE books (
+    id INT PRIMARY KEY,
+    author_id INT NOT NULL,
+    price INT NOT NULL,
+    KEY books_author (author_id),
+    ${indexed ? "KEY books_by_price (price)," : ""}
+    CONSTRAINT books_author_fk FOREIGN KEY (author_id) REFERENCES authors (id),
+    CONSTRAINT books_priced CHECK (${check})
+  )`,
+  "CREATE VIEW prices AS SELECT id, price FROM books",
+  "INSERT INTO authors VALUES (1, 'Ada', 1)",
+  "INSERT INTO books VALUES (10, 1, 25)",
+];
+
+test(
+  "CLI adopts a MySQL database built outside UncutSQL, then compacts its chain with data",
+  { skip: server.skip },
+  () =>
+    server.withDatabase(async (client) => {
+      const query = async (sql: string) =>
+        (await client.query(sql))[0] as unknown as Record<string, unknown>[];
+      const database = String((await query("SELECT DATABASE() AS db"))[0]!["db"]);
+      const target = await server.target(database);
+      const extras: string[] = [];
+      /** An empty database on the same server, dropped when the test ends. */
+      const extra = async (suffix: string) => {
+        const name = `${database}_${suffix}`;
+        await query(`CREATE DATABASE \`${name}\``);
+        extras.push(name);
+        return { name, url: await server.target(name) };
+      };
+      const build = async (name: string, statements: readonly string[]) => {
+        await query(`USE \`${name}\``);
+        for (const statement of statements) {
+          await query(statement);
+        }
+        await query(`USE \`${database}\``);
+      };
+      const tables = async (name: string) =>
+        (await query(`SHOW FULL TABLES FROM \`${name}\` WHERE Table_type = 'BASE TABLE'`))
+          .map((row) => String(Object.values(row)[0]))
+          .toSorted();
+      const content = async (name: string, table: string) =>
+        query(`SELECT * FROM \`${name}\`.\`${table}\` ORDER BY id`);
+      const cwd = project();
+      const migrations = join(cwd, "migrations");
+      /** Writes a schema file beside the extracted ones. */
+      const declare = (file: string, sql: string) =>
+        writeFileSync(join(cwd, "extracted", file), `${sql}\n`);
+      const unchanged = () =>
+        assert.match(succeed(cwd, ["generate", "extracted"]).stdout, /^No schema changes\.$/m);
+      const refused = (args: string[], message: RegExp) => {
+        const result = run(cwd, args);
+        assert.equal(result.status, 1, result.stdout);
+        assert.match(result.stderr, message);
+      };
+      try {
+        const lookup = await extra("lookup");
+        await build(lookup.name, [
+          "CREATE TABLE countries (id INT PRIMARY KEY)",
+          "INSERT INTO countries VALUES (1)",
+        ]);
+        await build(database, untracked(lookup.name));
+        const rows = async () => ({
+          authors: await content(database, "authors"),
+          books: await content(database, "books"),
+        });
+        const built = await rows();
+
+        const extraction = succeed(cwd, ["extract", target, "extracted"]);
+        assert.match(extraction.stdout, /then run adopt at migration 1/);
+        succeed(cwd, ["generate", "extracted", "--confirm-externals"]);
+        refused(
+          ["apply", target],
+          /nonempty database without migration history\. Use adopt <database> <migration-number>/,
+        );
+        assert.equal(
+          succeed(cwd, ["adopt", target, "1"]).stdout,
+          "Initialized database history through migration 1.\n",
+        );
+        unchanged();
+        assert.equal(succeed(cwd, ["apply", target]).stdout, "Database is up to date.\n");
+        assert.deepEqual(await rows(), built);
+
+        const copy = await extra("copy");
+        await build(copy.name, untracked(lookup.name, { check: "price >= 0", indexed: false }));
+        refused(
+          ["adopt", copy.url, "1"],
+          /^Database schema differs from the schema at migration 1: TableChanged \{"name":"books"\}$/m,
+        );
+        assert.deepEqual(
+          await query(`SHOW TABLES FROM \`${copy.name}\` LIKE '\\_\\_uncutsql%'`),
+          [],
+        );
+
+        // Migration 2 is structural, migration 3 writes data, migration 4 follows the baseline.
+        declare("4-index.uncut.sql", "CREATE INDEX authors_by_name ON authors (name);");
+        succeed(cwd, ["generate", "extracted"]);
+        succeed(cwd, ["apply", target]);
+        const genres = (check: string) =>
+          `CREATE TABLE genres (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL, parent_id INT, CONSTRAINT genres_parent FOREIGN KEY (parent_id) REFERENCES genres (id)${check});`;
+        declare("5-genres.uncut.sql", genres(""));
+        succeed(cwd, ["generate", "--draft", "extracted"]);
+        appendFileSync(
+          join(migrations, "draft.up.sql"),
+          [
+            "INSERT INTO genres VALUES (1, 'Fiction', NULL), (2, 'Poems', 1);",
+            "UPDATE genres SET name = 'Poetry' WHERE id = 2;",
+            "UPDATE authors SET name = 'Ada Lovelace' WHERE id = 1;",
+            "",
+          ].join("\n"),
+        );
+        succeed(cwd, ["finalize", "--write-decisions"]);
+        const decisions = join(migrations, "draft.decisions.json");
+        if (existsSync(decisions)) {
+          writeFileSync(
+            decisions,
+            readFileSync(decisions, "utf8").replaceAll(
+              '"resolution":{"action":"pending"}',
+              '"resolution":{"action":"accept"}',
+            ),
+          );
+          succeed(cwd, ["finalize"]);
+        }
+        succeed(cwd, ["apply", target]);
+
+        const data = await extra("data");
+        succeed(cwd, ["apply", data.url]);
+        await query(`DROP TABLE \`${data.name}\`.__uncutsql_migrations`);
+        await query(`DROP TABLE \`${data.name}\`.__uncutsql_progress`);
+        refused(
+          ["adopt", data.url, "3"],
+          /authored data statements: 000003\.up\.sql\..*--confirm-data/,
+        );
+        assert.equal(
+          succeed(cwd, ["adopt", data.url, "3", "--confirm-data"]).stdout,
+          "Initialized database history through migration 3.\n",
+        );
+
+        declare("5-genres.uncut.sql", genres(", CONSTRAINT genres_id CHECK (id > 0)"));
+        succeed(cwd, ["generate", "extracted"]);
+        cpSync(migrations, join(cwd, "original"), { recursive: true });
+
+        const before = filesOf(migrations);
+        refused(
+          ["compact", "3", "--yes"],
+          /MySQL compaction replays migrations in a database: pass --replay-database/,
+        );
+        assert.deepEqual(filesOf(migrations), before);
+        const replay = await extra("replay");
+        succeed(cwd, ["compact", "3", "--yes", "--replay-database", replay.url]);
+        assert.deepEqual(Object.keys(filesOf(migrations)), [
+          "000004.down.sql",
+          "000004.up.sql",
+          "baseline-000003.down.sql",
+          "baseline-000003.up.sql",
+          "uncutsql.lock.json",
+        ]);
+        assert.deepEqual(await tables(replay.name), []);
+        // `verify` seeds its replay with the externals of the configured schema.
+        const config = join(cwd, "uncutsql.config.json");
+        writeFileSync(
+          config,
+          JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), schema: "extracted" }),
+        );
+        const verified = succeed(cwd, ["verify"]);
+        assert.equal(verified.stderr, "");
+        assert.doesNotMatch(verified.stdout, /warning/i);
+        unchanged();
+
+        const fresh = await extra("fresh");
+        const original = await extra("original");
+        succeed(cwd, ["apply", fresh.url]);
+        succeed(cwd, ["apply", original.url, "original"]);
+        const names = await tables(fresh.name);
+        assert.deepEqual(names, await tables(original.name));
+        const definition = async (name: string, table: string) =>
+          (await query(`SHOW CREATE TABLE \`${name}\`.\`${table}\``))[0]!["Create Table"];
+        for (const table of names) {
+          assert.equal(
+            await definition(fresh.name, table),
+            await definition(original.name, table),
+            table,
+          );
+        }
+        assert.deepEqual(await content(fresh.name, "genres"), [
+          { id: 1, name: "Fiction", parent_id: null },
+          { id: 2, name: "Poetry", parent_id: 1 },
+        ]);
+        assert.deepEqual(
+          await content(original.name, "genres"),
+          await content(fresh.name, "genres"),
+        );
+
+        assert.equal(succeed(cwd, ["apply", target]).stdout, "Applied 000004.up.sql.\n");
+        assert.equal(succeed(cwd, ["down", target]).stdout, "Rolled back 000004.down.sql.\n");
+        refused(["down", target], /Cannot roll back past compacted baseline 3\./);
+        assert.deepEqual((await rows()).books, built.books);
+      } finally {
+        rmSync(cwd, { recursive: true });
+        await query(`USE \`${database}\``);
+        // The test's own database still references `lookup`.
+        await query("SET foreign_key_checks = 0");
+        for (const name of extras) {
+          await query(`DROP DATABASE \`${name}\``);
+        }
+      }
+    }),
+);
+
 test("the CLI package has no MySQL dependency", () => {
   const cli = JSON.parse(
     readFileSync(fileURLToPath(import.meta.resolve("@uncutsql/cli/package.json")), "utf8"),

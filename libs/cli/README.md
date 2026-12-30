@@ -270,8 +270,8 @@ followed by `Nothing is applied while waiting; press Ctrl-C to stop.`
 
 The wait has no time limit. To stop it, press Ctrl-C; to bound a run, use your CI job's timeout.
 PostgreSQL's `lock_timeout` and MySQL's and MariaDB's `lock_wait_timeout` do not bound this wait,
-only the waits for table locks. PostgreSQL `adopt` does not wait without limit: it fails after
-your `lock_timeout`, or five seconds.
+only the waits for table locks. `adopt` does not wait without limit: PostgreSQL's fails after
+your `lock_timeout`, MySQL's after your `lock_wait_timeout`, or either after five seconds.
 
 ## Confirm external objects
 
@@ -959,6 +959,11 @@ uncutsql adopt app.sqlite 1 migrations     # record migration 1 as already appli
 uncutsql extract postgresql://app@db.example.com/app schema/
 uncutsql generate schema/ migrations
 uncutsql adopt postgresql://app@db.example.com/app 1 migrations
+
+# MySQL
+uncutsql extract mysql://app@db.example.com/app schema/
+uncutsql generate schema/ migrations
+uncutsql adopt mysql://app@db.example.com/app 1 migrations
 ```
 
 If the extracted schema declares external objects, the first `generate` needs
@@ -990,7 +995,7 @@ D1 drivers omit nothing.
 
 If you already have migrations and the database corresponds to migration N, run
 `uncutsql adopt <database> N`. Adoption replays migrations 1 to N (in memory for SQLite, in a
-replay database for PostgreSQL) and compares the result with the live schema. It records them only
+replay database for PostgreSQL and MySQL) and compares the result with the live schema. It records them only
 if they match, and changes nothing otherwise. It checks structure only. If migrations 1 to N hold
 authored data statements (such as a seed `INSERT`, a `migrate` fill or the seed rows of a compacted
 baseline), adopt refuses and lists them: it cannot prove the database already holds their effects.
@@ -998,9 +1003,8 @@ Confirm that with `uncutsql adopt <database> N --confirm-data`. Statements that 
 schema change, such as the row copy of a SQLite table rebuild and its guards, do not count. With the
 MariaDB and DuckDB dialects, every `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` counts.
 
-The MariaDB and DuckDB drivers do not support `extract`, `adopt` or `compact` yet, the
-[MySQL driver](../mysql-driver/README.md#extract-an-existing-database) does not support `adopt` or
-`compact` yet, and the D1 driver does not support `compact`.
+The MariaDB and DuckDB drivers do not support `extract`, `adopt` or `compact` yet, and the D1
+driver does not support `compact`.
 
 ### PostgreSQL
 
@@ -1175,11 +1179,20 @@ project whose migrations are generated from the extracted files has no such diff
 [MySQL driver](../mysql-driver/README.md#extract-an-existing-database) lists what is extracted,
 ignored and reported.
 
+MySQL `adopt` replays the migrations in a temporary database on the target's server, which needs
+`CREATE` and `DROP` there, and drops it afterwards. Pass `--replay-database <url>`, an empty
+database on a MySQL 8.4 server, when your account cannot create one, or when the migrations create
+databases (the replay then needs another server). The replayed structure is compared with the live
+one: a table or view that differs is named, and a difference that only the server's catalog shows
+is listed entry by entry. Rows are not compared. The
+[MySQL driver](../mysql-driver/README.md#adopt-an-existing-database) lists what is refused.
+
 ## Compact old migrations
 
 ```sh
 uncutsql compact 800                                                          # SQLite
 uncutsql compact 800 --replay-database postgresql://app@db.example.com/scratch # PostgreSQL
+uncutsql compact 800 --replay-database mysql://app@db.example.com/scratch      # MySQL
 ```
 
 Replaces migrations 1 to 800 with the pair `baseline-000800.up.sql` and `baseline-000800.down.sql`.
@@ -1187,13 +1200,17 @@ Its down file holds `-- uncutsql-down unavailable: Compacted baseline.`, so the 
 rolled back. The CLI asks for confirmation before deleting files; `--yes` confirms in a script.
 Commit the baseline pair, the lock and the deletions together.
 
-With SQLite and PostgreSQL, the baseline keeps the rows that the compacted migrations leave when
+With SQLite, PostgreSQL and MySQL, the baseline keeps the rows that the compacted migrations leave when
 replayed on an empty database: seed rows stay, while a backfill of existing rows has nothing to
 write there.
 
 PostgreSQL requires `--replay-database <url>`: an empty database on a PostgreSQL 18 server. The
 [PostgreSQL driver](../postgresql-driver/README.md#compact-old-migrations) lists the privileges it
 needs, what the baseline contains and what makes compaction fail.
+
+MySQL requires `--replay-database <url>` too: an empty database on a MySQL 8.4 server, emptied
+again afterwards. The [MySQL driver](../mysql-driver/README.md#compact-old-migrations) lists what
+makes compaction fail and its limits.
 
 Before you ship this change, bring every existing database to at least migration 800: a
 database still inside the deleted range needs the old files to catch up. New databases apply
