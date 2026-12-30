@@ -190,11 +190,12 @@ and `AUTO_INCREMENT` effects. Removing or renaming a table or
 column needs your [explicit decision](../cli/README.md#review-removals-and-renames).
 
 Migrations may hold the data statements above: write them in a draft, then `finalize`
-([Drafts and data migrations](../cli/README.md#drafts-and-data-migrations)). Not supported yet:
+([Drafts and data migrations](../cli/README.md#drafts-and-data-migrations)). A `migrate` answer
+writes a draft in [expand, fill and contract](../cli/README.md#migrate-expand-fill-and-contract),
+where the MySQL differences and limits are listed. Not supported yet:
 
-- the `migrate` answer for a removed table, or in a migration that adds or retypes an
-  `AUTO_INCREMENT` column that way: `generate` refuses it and writes nothing. For other columns it
-  writes a draft in [expand, fill and contract](../cli/README.md#migrate-expand-fill-and-contract);
+- filling from a removed table: it takes `INSERT … SELECT`, so `finalize` refuses a draft whose
+  removed table is answered `migrate`;
 - a write that MySQL may store altered without an error: `finalize` refuses it and says what the
   server does. Write the conversion (`CAST(n + 1 AS SIGNED)` rather than `n + 1`), and give a
   date-time written into a `TIMESTAMP` its offset (`'2026-01-01 00:00:00+00:00'`). A value that is

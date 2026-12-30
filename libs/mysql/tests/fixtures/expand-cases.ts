@@ -10,11 +10,21 @@ export type TableRows = {
 export interface ExpandCase {
   readonly after: string;
   readonly before: string;
+  /**
+   * The tables of the `AUTO_INCREMENT` counter warnings of each draft; none when absent.
+   */
+  readonly counters?: { readonly down?: readonly string[]; readonly up?: readonly string[] };
   /** The data statements of the down's fill slot; absent when core refuses to reverse the up. */
   readonly downFill?: string;
   /** The data statements the author writes in the up's fill slot. */
   readonly fill: string;
   readonly name: string;
+  /**
+   * The statements that fill from a removed table natively. The grammar cannot write them, so
+   * replay does not see them and `finalize` refuses the draft.
+   */
+  readonly nativeDownFill?: string;
+  readonly nativeFill?: string;
   readonly resolutions: Resolutions;
   /** The rows of each table once the filled drafts ran, ordered by the first column. */
   readonly rows: { readonly down?: TableRows; readonly up: TableRows };
@@ -270,7 +280,131 @@ export const retypedReaders: ExpandCase = {
   seed: "INSERT INTO t (id, a) VALUES (1, '4')",
 };
 
+const people = [
+  [1, "Ada"],
+  [2, "Alan"],
+];
+
+export const reusedByView: ExpandCase = {
+  after: `CREATE TABLE persons (id INT PRIMARY KEY, name VARCHAR(20));
+    CREATE VIEW people AS SELECT id, name FROM persons`,
+  before: `CREATE TABLE people (id INT PRIMARY KEY, name VARCHAR(20), CHECK (id > 0));
+    CREATE TABLE persons (id INT PRIMARY KEY, nick VARCHAR(20))`,
+  downFill: "",
+  fill: "",
+  name: "a removed table whose name a view reuses",
+  nativeDownFill: "INSERT INTO people SELECT id, name FROM persons;",
+  nativeFill: "INSERT INTO persons (id, name) SELECT id, name FROM __uncutsql_old_people;",
+  resolutions: { people: migrate, "persons.nick": migrate },
+  rows: {
+    down: {
+      people,
+      persons: [
+        [1, null],
+        [2, null],
+      ],
+    },
+    up: { people, persons: people },
+  },
+  seed: "INSERT INTO people VALUES (1, 'Ada'), (2, 'Alan')",
+};
+
+const freeViews = `CREATE TABLE fixed (x INT);
+  CREATE VIEW fixed_x AS SELECT x FROM fixed`;
+
+export const removedFree: ExpandCase = {
+  after: `CREATE TABLE t (id INT PRIMARY KEY, msg VARCHAR(20) NOT NULL);
+    CREATE VIEW messages AS SELECT msg FROM t; ${freeViews};
+    CREATE TABLE u (b INT); CREATE VIEW v AS SELECT b AS x FROM u`,
+  before: `CREATE TABLE logs (id INT AUTO_INCREMENT PRIMARY KEY, msg VARCHAR(20));
+    CREATE TABLE t (id INT PRIMARY KEY); CREATE TABLE fixed (x INT);
+    CREATE TABLE u (a INT); CREATE VIEW v AS SELECT a AS x FROM u`,
+  counters: { down: ["logs"] },
+  downFill: "",
+  fill: "",
+  name: "a removed table whose name stays free, with a view in expand and one in contract",
+  nativeDownFill: "INSERT INTO logs SELECT id, msg FROM t;",
+  nativeFill: "UPDATE t JOIN logs USING (id) SET t.msg = logs.msg;",
+  resolutions: { logs: migrate, "u.a": { action: "rename", target: "b" } },
+  rows: {
+    down: { logs: [[1, "hello"]] },
+    up: { fixed_x: [], messages: [["hello"]], t: [[1, "hello"]], v: [] },
+  },
+  seed: "INSERT INTO logs VALUES (1, 'hello'); INSERT INTO t VALUES (1)",
+};
+
+export const cycle: ExpandCase = {
+  after: "CREATE TABLE kept (a INT, b INT)",
+  before: `CREATE TABLE a (id INT AUTO_INCREMENT PRIMARY KEY, other INT, KEY a_other (other));
+    CREATE TABLE b (id INT PRIMARY KEY, other INT,
+      CONSTRAINT b_a FOREIGN KEY (other) REFERENCES a (id));
+    ALTER TABLE a ADD CONSTRAINT a_b FOREIGN KEY (other) REFERENCES b (id);
+    CREATE TABLE kept (a INT)`,
+  counters: { down: ["a"] },
+  downFill: "",
+  fill: "",
+  name: "removed tables that reference each other",
+  nativeDownFill: "INSERT INTO a VALUES (1, 2); INSERT INTO b VALUES (2, 1);",
+  nativeFill: "UPDATE kept SET b = (SELECT COUNT(*) FROM a JOIN b ON a.other = b.id);",
+  resolutions: { a: migrate, b: migrate },
+  rows: { down: { a: [[1, 2]], b: [[2, 1]] }, up: { kept: [[5, 0]] } },
+  seed: "INSERT INTO kept VALUES (5)",
+};
+
+const numbered = (type: string) => `CREATE TABLE users (id ${type} PRIMARY KEY, name VARCHAR(10))`;
+const users = (first: number | string, second: number | string) => ({
+  users: [
+    [first, "a"],
+    [second, "b"],
+  ],
+});
+
+export const autoIncrementKey: ExpandCase = {
+  after: numbered("INT AUTO_INCREMENT"),
+  before: numbered("VARCHAR(10)"),
+  counters: { up: ["users"] },
+  downFill: "UPDATE users SET id = __uncutsql_old_id;",
+  fill: "UPDATE users SET id = CAST(__uncutsql_old_id AS SIGNED);",
+  name: "a VARCHAR key retyped to an AUTO_INCREMENT integer",
+  resolutions: { "users.id": migrate },
+  rows: { down: users("3", "7"), up: users(3, 7) },
+  seed: "INSERT INTO users VALUES ('3', 'a'), ('7', 'b')",
+};
+
+export const autoIncrementAdded: ExpandCase = {
+  after: `CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, a INT);
+    CREATE TABLE extra (id INT AUTO_INCREMENT PRIMARY KEY)`,
+  before: "CREATE TABLE t (a VARCHAR(5))",
+  downFill: "UPDATE t SET a = __uncutsql_old_a;",
+  fill: "UPDATE t SET a = CAST(__uncutsql_old_a AS SIGNED);",
+  name: "a new AUTO_INCREMENT column beside a migrated one",
+  resolutions: { "t.a": migrate },
+  rows: { down: { t: [["4"]] }, up: { extra: [], t: [[1, 4]] } },
+  seed: "INSERT INTO t VALUES ('4')",
+};
+
+export const autoIncrementRemoved: ExpandCase = {
+  after: "CREATE TABLE t (id INT PRIMARY KEY, label INT)",
+  before: "CREATE TABLE t (id INT PRIMARY KEY, seq INT AUTO_INCREMENT, KEY seq (seq))",
+  counters: { down: ["t"] },
+  downFill: "UPDATE t SET seq = label;",
+  fill: "UPDATE t SET label = seq;",
+  name: "a removed AUTO_INCREMENT column",
+  resolutions: { "t.seq": migrate },
+  rows: {
+    down: { t: [[1, 8]] },
+    up: { t: [[1, 8]] },
+  },
+  seed: "INSERT INTO t VALUES (1, 8)",
+};
+
 export const expandCases: readonly ExpandCase[] = [
+  reusedByView,
+  removedFree,
+  cycle,
+  autoIncrementKey,
+  autoIncrementAdded,
+  autoIncrementRemoved,
   split,
   middleRetype,
   retypedKey,

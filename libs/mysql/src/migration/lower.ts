@@ -15,7 +15,6 @@ import {
   foreignDataObjects,
   functionLabel,
   languageObjects,
-  NotModelledYet,
   operatorFamilyLabel,
   operatorFamilyObjects,
   operatorLabel,
@@ -27,7 +26,6 @@ import {
   publicationMemberObjects,
   publicationObjects,
   ruleObjects,
-  SchemaDiffError,
   schemaValueEqual,
   securityLabelObjects,
   statisticsObjects,
@@ -45,9 +43,8 @@ import type {
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
-  DiffDiagnostic,
-  Migrated,
   MigrationProcedure,
+  SchemaDiffError,
   TableIdentity,
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
@@ -99,21 +96,16 @@ import {
   foreignKeyTarget,
   keysDroppedBy,
   liveConstraints,
+  notNullDefinition,
   renamesOf,
 } from "./alter.ts";
 import type { AlteredTable } from "./alter.ts";
 import { derivedNameCollisions, longDerivedNames, maxNameLength } from "./names.ts";
-import {
-  affectedViews,
-  autoIncrementAdditions,
-  expansionOf,
-  migratedOf,
-  viewReaders,
-  viewReads,
-} from "./phases.ts";
+import { affectedViews, expansionOf, migratedOf, viewReaders, viewReads } from "./phases.ts";
 import type { Expansion, Run } from "./phases.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
+  AlterAction,
   MigrationDiagnostic,
   MigrationPlan,
   MigrationWarning,
@@ -750,8 +742,7 @@ const alteredOf = (procedures: readonly MigrationProcedure[]): ReadonlyMap<strin
  * ADR 0010 Decision 2. Unsupported changes fail with `MigrationPlanError` before any SQL is
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
  * Under a profile with data statements, a migration answered `migrate` or carrying statements is
- * laid out in expand, fill and contract (ADR 0065 Decision 8). A removed or re-created table and an
- * added `AUTO_INCREMENT` column of that layout fail with `NotModelledYet`.
+ * laid out in expand, fill and contract (ADR 0065 Decision 8).
  */
 export const lowerMigration = (
   migration: DatabaseMigration,
@@ -759,28 +750,6 @@ export const lowerMigration = (
   after: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   lowerMigrationOf(mysqlLoweringRules, migration, before, after);
-
-/** The refusal of each subject that the expand, fill and contract layout does not cover yet. */
-const migrateRefusals = (
-  migration: DatabaseMigration,
-  migrated: Migrated,
-): readonly DiffDiagnostic[] =>
-  [
-    ...[...(migration.migrations ?? []), ...(migration.down?.recreated ?? [])].flatMap((subject) =>
-      "enum" in subject || subject.column !== undefined ? [] : [{ table: subject.table }],
-    ),
-    ...autoIncrementAdditions(migration, migrated),
-  ].map((subject) => {
-    const column = "column" in subject ? subject.column : undefined;
-    const name = relationLabel(subject.table) + (column === undefined ? "" : `.${column}`);
-    return {
-      code: NotModelledYet,
-      ...(column === undefined ? {} : { column }),
-      message: `${name}: the "migrate" answer is not supported yet: answer the question another way`,
-      side: "after",
-      table: subject.table,
-    };
-  });
 
 /** A type-change guard; a `late` one opens contract, under the names that expand gives. */
 interface TypeGuard {
@@ -936,18 +905,21 @@ const typeChangeGuards = (
 
 /**
  * The statements of phases 2 to 11 of one migration between two schemas. `fallbacks` follow the
- * foreign-key drops, `typeGuards` names the guards each table's `ALTER TABLE` drops, and
- * `splitAdditions` adds columns in a statement of their own.
+ * foreign-key drops, `typeGuards` names the guards each table's `ALTER TABLE` drops,
+ * `splitAdditions` adds columns, with their keys, in a statement of their own, and the columns of
+ * `notNullFirst` are made `NOT NULL` before their table's `ALTER TABLE`.
  */
 const phaseStatements = (
   rules: LoweringRules,
   { after, before, procedures }: Run,
   {
     fallbacks = [],
+    notNullFirst = new Map(),
     splitAdditions = false,
     typeGuards = new Map(),
   }: {
     readonly fallbacks?: readonly PlannedStatement[];
+    readonly notNullFirst?: ReadonlyMap<string, readonly DatabaseColumn[]>;
     readonly splitAdditions?: boolean;
     readonly typeGuards?: ReadonlyMap<string, readonly string[]>;
   },
@@ -1200,13 +1172,25 @@ const phaseStatements = (
           ...(typeGuards.get(key) ?? []).map((name) => ({ _tag: "DropCheck" as const, name })),
           ...result.actions,
         ];
-        // A column added in the statement that renames another takes that column's key parts.
+        // A column added in the statement that renames another takes that column's key parts. The
+        // key of an added `AUTO_INCREMENT` column is the only primary key or new index there.
+        const replaced = new Set(
+          actions.flatMap((action) => (action._tag === "DropIndex" ? [foldKey(action.name)] : [])),
+        );
+        const addition = (action: AlterAction) =>
+          action._tag === "AddColumn" ||
+          action._tag === "AddPrimaryKey" ||
+          (action._tag === "AddIndex" && !replaced.has(foldKey(action.element.name!)));
         const groups = splitAdditions
-          ? [
-              actions.filter((action) => action._tag !== "AddColumn"),
-              actions.filter((action) => action._tag === "AddColumn"),
-            ]
+          ? [actions.filter((action) => !addition(action)), actions.filter(addition)]
           : [actions];
+        for (const column of notNullFirst.get(key) ?? []) {
+          statements.push({
+            _tag: "AlterTable",
+            actions: [{ _tag: "ModifyColumn", column: yield* notNullDefinition(rules, column) }],
+            table: table.identity,
+          });
+        }
         for (const group of groups) {
           const statement = alterStatement(table.identity, group);
           if (statement !== undefined) {
@@ -1304,10 +1288,6 @@ export const lowerMigrationOf = (
       return yield* fail(externalProcedures);
     }
     const migrated = rules.dataStatements ? migratedOf(migration) : undefined;
-    const refused = migrated === undefined ? [] : migrateRefusals(migration, migrated);
-    if (refused.length) {
-      return yield* Effect.fail(new SchemaDiffError({ diagnostics: refused }));
-    }
     const procedures = migration.procedures;
     const virtualTables = virtualTableObjects(before, after);
     if (virtualTables.length) {
@@ -1589,7 +1569,11 @@ export const lowerMigrationOf = (
       return { statements: [...leading, ...plan.statements], warnings: plan.warnings };
     }
     const expand = yield* phaseStatements(rules, expansion.expand, { splitAdditions: true });
-    const contract = yield* phaseStatements(rules, expansion.contract, { fallbacks, typeGuards });
+    const contract = yield* phaseStatements(rules, expansion.contract, {
+      fallbacks,
+      notNullFirst: expansion.unfilled,
+      typeGuards,
+    });
     return {
       phases: {
         contract: leading.length + expand.statements.length,
@@ -1597,6 +1581,6 @@ export const lowerMigrationOf = (
         subjects: expansion.subjects,
       },
       statements: [...leading, ...expand.statements, ...late, ...contract.statements],
-      warnings: [...expand.warnings, ...contract.warnings],
+      warnings: [...expand.warnings, ...contract.warnings, ...expansion.warnings],
     };
   });

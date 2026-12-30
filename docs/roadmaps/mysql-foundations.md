@@ -448,9 +448,9 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 - [x] Define the core interface for `migratedOf`, `fillLine`, `fillSubjects` and `relaxedColumn`, with dialect adapters for their different core-model/AST inputs, key folding and name helpers (ADR 0065 Decision 2.4).
   - Done: [interface](../../libs/core/DEVELOPMENT.md#migrated-subjects-and-fill-lines), used by PostgreSQL and SQLite.
-- [ ] Expand/fill/contract for MySQL: relaxed `ADD COLUMN … AFTER`, renames in expand, temporary names within 64 characters, contract step by step, fill as one group (Decision 8.1–8.4).
-  - Columns, new tables and carry are done ([layout](../../libs/mysql/DEVELOPMENT.md#expand-fill-and-contract-adr-0065-decision-8)); removed tables, `AUTO_INCREMENT` fills and view placement remain.
-- [ ] Down tail with the `AUTO_INCREMENT` warning line (8.5).
+- [x] Expand/fill/contract for MySQL: relaxed `ADD COLUMN … AFTER`, renames in expand, temporary names within 64 characters, contract step by step, fill as one group (Decision 8.1–8.4).
+  - Done: [layout](../../libs/mysql/DEVELOPMENT.md#expand-fill-and-contract-adr-0065-decision-8). Filling from a removed table waits for `INSERT … SELECT` (MYQ-04).
+- [x] Down tail with the `AUTO_INCREMENT` warning line (8.5).
 - [ ] The type-change fallback through expand/fill/contract (Decision 6.5).
 - [ ] Rebase, `regenerate` and stale drafts with authored data on MySQL; carry at the core fill point (8.6, ADR 0050).
 

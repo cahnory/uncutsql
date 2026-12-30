@@ -378,7 +378,7 @@ succeeds without loss asks nothing.
 
 `generate` checks the fallback literal against the target type, `NOT NULL`, length limits and
 any `CHECK` constraints it can evaluate for that literal. Convertible values still follow the
-loss answer. MySQL does not take `migrate` yet for an `AUTO_INCREMENT` column. For PostgreSQL `STORED` generated columns, `accept_failure` is the only answer to
+loss answer. For PostgreSQL `STORED` generated columns, `accept_failure` is the only answer to
 the conversion failure question. SQLite refuses to retype a column that can hold BLOB values
 to a column with TEXT affinity.
 
@@ -521,7 +521,7 @@ table and column they name must exist at that point.
 
 D1, DuckDB and MariaDB do not support data statements yet: `finalize` refuses a draft that holds
 one, generated ones included, `generate --draft` needs a schema change, and `generate` refuses a
-`migrate` answer. MySQL takes `migrate` for columns, with the [differences below](#migrate-expand-fill-and-contract).
+`migrate` answer. MySQL takes `migrate`, with the [differences below](#migrate-expand-fill-and-contract).
 
 ### Migrate: expand, fill and contract
 
@@ -564,13 +564,22 @@ prefix, the object's name can be at most 48 bytes. Rename the object in an earli
 and update it in place, answer the rename: the rename covers the drop. Write the in-place `UPDATE`
 in the draft yourself. `finalize` asks its overwrite question like any other.
 
-**MySQL.** The same three parts, without a transaction: each statement commits on its own, a
-failed `apply` resumes at the failed statement, and other sessions see the relaxed schema during the
-run. New columns go to their final position with `AFTER`, views that read a changed table are
-dropped before the fill and created after it, and subjects are written `[database.]table.column`.
-Names are limited to 64 characters, so a migrated column's name can be at most 49 when it is
-reused. Not supported yet: `migrate` for a removed table, and in a migration that adds or retypes an
-`AUTO_INCREMENT` column.
+**MySQL.** The same three parts, without a transaction: each statement commits on its own, and other
+sessions see the relaxed schema during the run. A failed contract statement leaves expand and the
+fill committed, and the next `apply` resumes at it. New columns go to their final position with
+`AFTER`, and subjects are written `[database.]table.column`. A view that reads a changed table is
+dropped before the fill; a new or re-created view is created before the fill when its name is free
+and contract changes nothing it reads, and after it otherwise.
+
+- Names are limited to 64 characters, so a migrated column or table whose name is reused can have at
+  most 49, fewer when the server derives constraint names from the table's.
+- An `AUTO_INCREMENT` column that the fill writes is made `NOT NULL` first, so an unfilled row fails
+  instead of being numbered.
+- MySQL cannot copy an `AUTO_INCREMENT` counter. A table that a down re-creates, and a column that
+  is added again, get a warning: the counter restarts after its highest value, and a value that a
+  deleted row had may be used again.
+- A removed table answered `migrate` cannot be filled yet: reading it takes `INSERT … SELECT`, so
+  `finalize` refuses the draft.
 
 **PostgreSQL column position.** A column retyped by `migrate`, or re-added by an enum rebuild, keeps
 its declared position. When it is not the last column, the table's tail is re-created: the columns

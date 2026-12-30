@@ -9,7 +9,7 @@ import type { Connection, RowDataPacket } from "mysql2/promise";
 import { planDownMigration } from "@uncutsql/core";
 
 import { encodeMigration, lowerMigration } from "../../src/index.ts";
-import { expandCases } from "../fixtures/expand-cases.ts";
+import { autoIncrementKey, expandCases } from "../fixtures/expand-cases.ts";
 import type { ExpandCase, TableRows } from "../fixtures/expand-cases.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import { setDriverSession } from "./foundations.ts";
@@ -65,6 +65,24 @@ export const registerExpandFillContract = (server: NativeServer, driverSqlMode: 
       return catalogSnapshot(client, []);
     });
 
+  test(
+    "a row the fill leaves out fails NOT NULL instead of being numbered",
+    { skip: server.skip },
+    async () => {
+      const { up } = drafts(autoIncrementKey);
+      await withDriver(async (client) => {
+        await client.query(autoIncrementKey.before);
+        await client.query(autoIncrementKey.seed);
+        await assert.rejects(apply(client, up), { errno: 1138 });
+        const [rows] = await client.query<RowDataPacket[]>("SELECT id FROM users");
+        assert.deepEqual(
+          rows.map((row) => row["id"]),
+          [null, null],
+        );
+      });
+    },
+  );
+
   for (const item of expandCases) {
     test(`expand, fill and contract: ${item.name}`, { skip: server.skip }, async () => {
       const { down, up } = drafts(item);
@@ -72,11 +90,11 @@ export const registerExpandFillContract = (server: NativeServer, driverSqlMode: 
       await withDriver(async (client) => {
         await client.query(item.before);
         await client.query(item.seed);
-        await apply(client, filled(up, item.fill));
+        await apply(client, filled(up, item.nativeFill ?? item.fill));
         assert.deepEqual(await catalogSnapshot(client, []), after);
         assert.deepEqual(await rowsOf(client, item.rows.up), item.rows.up);
         if (down !== undefined) {
-          await apply(client, filled(down, item.downFill!));
+          await apply(client, filled(down, item.nativeDownFill ?? item.downFill!));
           assert.deepEqual(await catalogSnapshot(client, []), before);
           assert.deepEqual(await rowsOf(client, item.rows.down!), item.rows.down);
         }

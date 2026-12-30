@@ -102,6 +102,42 @@ const filled: ReadonlySet<string> = new Set([
   "Unique",
 ]);
 
+/** What the placement of the views a draft creates reads. */
+export interface ViewPlacement<View> {
+  /** The keys of the names that an object holds until contract. */
+  readonly held: ReadonlySet<string>;
+  /** The keys of what contract changes or creates. */
+  readonly later: ReadonlySet<string>;
+  /** The key of the view's name. */
+  readonly name: (view: View) => string;
+  /** The keys the view may read. */
+  readonly reads: (view: View) => readonly string[];
+}
+
+/**
+ * Splits the views to create (ADR 0047 Decision 4): a view runs in expand when its name is free
+ * and nothing it reads, directly or through another view, waits for contract.
+ */
+export const placeViews = <View>(
+  creates: readonly View[],
+  { held, later, name, reads }: ViewPlacement<View>,
+): { readonly contract: View[]; readonly expand: View[] } => {
+  const contract = new Set(creates.filter((view) => held.has(name(view))));
+  for (let size = -1; size !== contract.size;) {
+    size = contract.size;
+    const waiting = new Set([...later, ...Array.from(contract, name)]);
+    for (const view of creates) {
+      if (!contract.has(view) && reads(view).some((key) => waiting.has(key))) {
+        contract.add(view);
+      }
+    }
+  }
+  return {
+    contract: creates.filter((view) => contract.has(view)),
+    expand: creates.filter((view) => !contract.has(view)),
+  };
+};
+
 /**
  * The constraints that can exist before the fill: without the restrictions that the fill's data must
  * satisfy afterwards, except those the dialect cannot do without (`kept`).

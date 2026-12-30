@@ -133,6 +133,19 @@ const definitionOf = (
     attributes: definition.attributes.filter((attribute) => attribute._tag !== "Check"),
   }));
 
+/** The definition of an `AUTO_INCREMENT` column as `NOT NULL`, without the property. */
+export const notNullDefinition = (
+  rules: LoweringRules,
+  column: DatabaseColumn,
+): Effect.Effect<ColumnDefinition, EncodeError> =>
+  definitionOf(rules, {
+    ...column,
+    constraints: [
+      ...(findConstraint(column, "NotNull") ? [] : [{ kind: "NotNull", properties: {} }]),
+      ...column.constraints.filter((item) => item.kind !== "AutoIncrement"),
+    ],
+  });
+
 const hasAttribute = (definition: ColumnDefinition, tag: ColumnAttribute["_tag"]): boolean =>
   definition.attributes.some((attribute) => attribute._tag === tag);
 

@@ -8,7 +8,6 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
-import { SchemaDiffError } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import {
@@ -1826,22 +1825,4 @@ test("a foreign key or view read that may alias an external declaration is refus
     Result.isSuccess(viewExactResult),
     Result.isFailure(viewExactResult) ? viewExactResult.failure.message : "",
   );
-});
-
-test("a removed or re-created table answered migrate is refused, naming it", () => {
-  const table = { name: "t" };
-  const migrations: DatabaseMigration[] = [
-    { migrations: [{ table }, { column: "a", table }], procedures: [] },
-    { down: { recreated: [{ table }] }, procedures: [] },
-  ];
-  const empty: DatabaseSchema = { tables: [] };
-  const subjects = migrations.flatMap((migration) => {
-    const error = Effect.runSync(Effect.flip(lowerMigration(migration, empty, empty)));
-    assert.ok(error instanceof SchemaDiffError);
-    return error.diagnostics.map(({ code, message }) => [code, message.split(":")[0]]);
-  });
-  assert.deepEqual(subjects, [
-    ["NotModelledYet", "t"],
-    ["NotModelledYet", "t"],
-  ]);
 });

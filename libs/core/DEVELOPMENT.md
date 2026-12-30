@@ -813,6 +813,7 @@ Decided by [ADR 0055](../../docs/adr/0055-model-coverage.md) Decision 2.
 - `fillSubjects(subjects, names, labels?)`: the subject names, from the dialect's `FillNames` (relation label, names at the fill point). Enum labels only with `labels`.
 - `fillLine(subject, state)`: the comment line; each run of line breaks becomes one space. SQLite replaces each character before calling it.
 - `relaxedConstraints(constraints, kind, kept)`: drops `Check`, `NotNull`, `PrimaryKey`, `References` and `Unique`, except the `kept` ones.
+- `placeViews(creates, placement)`: the views expand creates and those that wait for contract, because their name is held or they read, directly or through a view, what contract changes. SQLite and MySQL use it.
 
 Each dialect keeps its AST or model, identifier folding, naming, table-level constraints and the plan itself.
 

@@ -3,6 +3,7 @@
 
 import {
   migratedOf as coreMigratedOf,
+  placeViews as corePlaceViews,
   fillLine,
   fillSubjects,
   relaxedConstraints,
@@ -258,6 +259,20 @@ export const expandTable = (
   };
 };
 
+/** The keys a view may read. */
+const viewReads = ({ definition }: { readonly definition: CreateView }): readonly string[] => {
+  const { schema } = tableIdentity(definition);
+  return viewReferences(definition).flatMap((reference) => {
+    // An unqualified name of a temp view may be in `temp` or `main`.
+    const schemas = reference.schema
+      ? [reference.schema]
+      : schema === "temp"
+        ? ["temp", "main"]
+        : [schema];
+    return schemas.map((item) => tableKey({ name: reference.name, schema: item }));
+  });
+};
+
 /**
  * Splits the views to create (ADR 0047 Decision 4, SQLite item 5): a new view runs in expand when
  * nothing it reads is rebuilt or created in contract and its name is free.
@@ -270,35 +285,9 @@ export const placeViews = <T extends { readonly definition: CreateView; table: T
     /** `tableKey` of each rebuilt table and each index created in contract. */
     readonly later: ReadonlySet<string>;
   },
-) => {
-  const contract = new Set(
-    creates.filter((view) => options.held.has(tableKey(view.table))).map((view) => view.table),
-  );
-  const reads = (view: T, key: ReadonlySet<string>) =>
-    viewReferences(view.definition).some((reference) => {
-      const schema = tableIdentity(view.definition).schema;
-      // An unqualified name of a temp view may be in `temp` or `main`.
-      const schemas = reference.schema
-        ? [reference.schema]
-        : schema === "temp"
-          ? ["temp", "main"]
-          : [schema];
-      return schemas.some((item) => key.has(tableKey({ name: reference.name, schema: item })));
-    });
-  for (let size = -1; size !== contract.size;) {
-    size = contract.size;
-    const waiting = new Set([
-      ...options.later,
-      ...Array.from(contract, (table) => tableKey(table)),
-    ]);
-    for (const view of creates) {
-      if (!contract.has(view.table) && reads(view, waiting)) {
-        contract.add(view.table);
-      }
-    }
-  }
-  return {
-    contract: creates.filter((view) => contract.has(view.table)),
-    expand: creates.filter((view) => !contract.has(view.table)),
-  };
-};
+) =>
+  corePlaceViews(creates, {
+    ...options,
+    name: ({ table }) => tableKey(table),
+    reads: viewReads,
+  });

@@ -801,22 +801,33 @@ out; every other plan is unchanged.
 where contract starts.
 
 - The expanded schema is the parent's physical tables (every constraint and supporting index named)
-  under the target's table and column names. A migrated column whose name the target reuses takes
-  `__uncutsql_old_<name>`. New columns, with `FIRST`/`AFTER`, and new tables are relaxed: no
-  `NOT NULL`, `CHECK`, key, index or foreign key.
-- Expand renames a table's columns in one `ALTER TABLE`, which rewrites their readers, and adds
-  columns in another. A `CHECK` that reads a temporarily renamed column is only dropped. Views that
-  read a table expand changes are dropped first.
-- Contract is the ordinary migration from the expanded schema to the target. Views are dropped and
-  created there.
+  under the target's table and column names. A migrated column, or removed table, whose name the
+  target reuses takes `__uncutsql_old_<name>`; a removed table stays until contract. New columns,
+  with `FIRST`/`AFTER`, and new tables are relaxed: no `NOT NULL`, `CHECK`, key, index or foreign
+  key.
+- An added `AUTO_INCREMENT` column keeps the property, `NOT NULL` and a key it leads in expand,
+  unless the table already has an `AUTO_INCREMENT` column there or the key cannot exist yet (another
+  primary key, a relaxed column in the primary key, a held index name). Contract then adds them,
+  after a `MODIFY … NOT NULL` of its own.
+- Expand renames tables with one `RENAME TABLE`, a table's columns with one `ALTER TABLE`, which
+  rewrites their readers, and adds columns and their keys in another. A `CHECK` that reads a
+  temporarily renamed column is only dropped. Views that read a table expand changes are dropped
+  first.
+- A new or re-created view is created in expand unless its name is held or it reads, directly or
+  through a view, what contract changes (core's `placeViews`).
+- Contract is the ordinary migration from the expanded schema to the target.
+- A down that re-creates a table with `AUTO_INCREMENT`, and each `AUTO_INCREMENT` column added again
+  (a migrated retype, a down's re-created column), write an `AutoIncrementValues` warning.
 - Guards lead the script, except a type-change guard of a column expand renames, which opens
   contract on the new name. A fallback runs in contract, after the foreign-key drops.
 
-**Refusals.** `TemporaryNameCollision`, `TemporaryNameTooLong` (over 64 characters) and
-`UnsatisfiableOrder` (a new table takes the name of a view that contract drops). A removed or
-re-created table, and a new or migrated column that is `AUTO_INCREMENT`, fail with
-`SchemaDiffError` (`NotModelledYet`, `<table>[.<column>]: the "migrate" answer is not supported yet:
-answer the question another way`).
+**Refusals.** `TemporaryNameCollision`, `TemporaryNameTooLong` (the temporary name, or a `CHECK` or
+foreign-key name the server derives from a temporary table name, over 64 characters) and
+`UnsatisfiableOrder` (a new table takes the name of a view that contract drops).
+
+**Limits.** A removed table answered `migrate` has no fill the grammar can write (`INSERT … SELECT`,
+MYQ-04), so `finalize` refuses its draft; the native fixtures run that statement themselves. Contract
+is not transactional: a failed statement leaves expand and the fill committed.
 
 Engine facts, 8.4.13.1 under the driver's session settings: `tests/native/expand-contract.ts`.
 `old_x` stands for `__uncutsql_old_x`.
@@ -1247,6 +1258,9 @@ MySQL 8.4.13.1:
   applies it, not of the session that created the view.
 
 ## Breaking changes
+
+- MYF-09-5: every `migrate` answer is written in expand, fill and contract; the `NotModelledYet`
+  refusal of removed tables and `AUTO_INCREMENT` columns is gone.
 
 - MYF-09-4: `MigrationPlan` gains `phases`, and `MigrationDiagnosticCode` gains
   `TemporaryNameCollision`, `TemporaryNameTooLong` and `UnsatisfiableOrder`. A `migrate` answer on a

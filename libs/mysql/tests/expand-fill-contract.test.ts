@@ -67,10 +67,26 @@ for (const item of expandCases) {
     }
   });
 
-  test(`finalize accepts the filled draft and refuses the unfilled one: ${item.name}`, () => {
-    const { up } = drafts(item);
-    assert.deepEqual(losses(item, filled(up, item.fill)), []);
-    assert.notDeepEqual(losses(item, up), []);
+  if (item.nativeFill === undefined) {
+    test(`finalize accepts the filled draft and refuses the unfilled one: ${item.name}`, () => {
+      const { up } = drafts(item);
+      assert.deepEqual(losses(item, filled(up, item.fill)), []);
+      assert.notDeepEqual(losses(item, up), []);
+    });
+  } else {
+    test(`finalize refuses a draft whose removed table nothing reads: ${item.name}`, () => {
+      assert.notDeepEqual(losses(item, drafts(item).up), []);
+    });
+  }
+
+  test(`the counter warnings: ${item.name}`, () => {
+    const { down, up } = drafts(item);
+    const counted = (draft = "") =>
+      [...draft.matchAll(/^-- WARNING: The AUTO_INCREMENT counter of (\S+) restarts/gm)].map(
+        (match) => match[1]!,
+      );
+    assert.deepEqual(counted(up), item.counters?.up ?? []);
+    assert.deepEqual(counted(down), item.counters?.down ?? []);
   });
 }
 
@@ -149,21 +165,31 @@ test("an order the generator cannot satisfy names both changes", () => {
   );
 });
 
-test("removed tables and added AUTO_INCREMENT columns are still refused", () => {
-  const migrate = { action: "migrate" } as const;
-  const message = (name: string) =>
-    `${name}: the "migrate" answer is not supported yet: answer the question another way`;
+test("a temporary table name that exists is refused", () => {
   assert.deepEqual(
-    refusals("CREATE TABLE t (a INT); CREATE TABLE u (a INT)", "CREATE TABLE u (a INT)", {
-      t: migrate,
-    }),
-    [["NotModelledYet", message("t")]],
+    refusals(
+      "CREATE TABLE t (a INT); CREATE TABLE __uncutsql_old_t (a INT)",
+      "CREATE TABLE u (a INT); CREATE VIEW t AS SELECT a FROM u",
+      { __uncutsql_old_t: { action: "drop" }, t: { action: "migrate" } },
+    ).map(([code]) => code),
+    ["TemporaryNameCollision"],
   );
+});
+
+test("a temporary table name whose derived constraint names exceed 64 characters is refused", () => {
+  const name = "n".repeat(45);
   assert.deepEqual(
-    refusals("CREATE TABLE t (a INT, b INT)", "CREATE TABLE t (id INT AUTO_INCREMENT KEY, b INT)", {
-      "t.a": migrate,
-    }),
-    [["NotModelledYet", message("t.id")]],
+    refusals(
+      `CREATE TABLE ${name} (a INT CHECK (a > 0))`,
+      `CREATE TABLE u (a INT); CREATE VIEW ${name} AS SELECT a FROM u`,
+      { [name]: { action: "migrate" } },
+    ),
+    [
+      [
+        "TemporaryNameTooLong",
+        `Cannot rename table ${name} out of the way to "__uncutsql_old_${name}": the server renames its constraint to "__uncutsql_old_${name}_chk_1", longer than MySQL's 64 characters; rename the object in an earlier migration`,
+      ],
+    ],
   );
 });
 
