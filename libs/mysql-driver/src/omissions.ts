@@ -67,6 +67,14 @@ const loops = (edges: ReadonlyMap<string, readonly string[]>): readonly Readonly
   return found;
 };
 
+/** The omission of an object that UncutSQL cannot manage. */
+export const unsupportedOmission = ({ detail, kind, name }: Refusal): ExtractOmission => ({
+  category: "unsupported",
+  kind,
+  name,
+  ...(detail === undefined ? {} : { detail }),
+});
+
 /**
  * Omits the units that `refusals` drop, the views that read a relation the server no longer has,
  * the functions of other databases that a view reads, the tables that reference each other
@@ -179,15 +187,7 @@ export const omitUnits = (
 
   const dependents = dependentUnits(all, units, dependencies);
   return {
-    omitted: [
-      ...all.map(({ detail, kind, name }): ExtractOmission => ({
-        category: "unsupported",
-        kind,
-        name,
-        ...(detail === undefined ? {} : { detail }),
-      })),
-      ...dependents.values(),
-    ],
+    omitted: [...all.map(unsupportedOmission), ...dependents.values()],
     units: new Set([
       ...all.flatMap(({ unit }) => (unit === undefined ? [] : [unit])),
       ...dependents.keys(),

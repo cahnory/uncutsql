@@ -63,6 +63,35 @@ const causeText = (cause: unknown): string => describeCause(cause).replace(/\.$/
 const incompleteRollback = 1196;
 
 /**
+ * Requires every table that the group writes to be an InnoDB base table, so that the group rolls
+ * back whole and no view is written through. Fails with the reason or the server's error.
+ */
+export const checkGroupEngines = (
+  connection: MysqlConnection,
+  group: Step,
+): Effect.Effect<void, unknown> =>
+  Effect.gen(function* () {
+    const writes = new Map<string, ScriptWrite>(
+      group.map(({ write }) => [JSON.stringify(write), write!]),
+    );
+    for (const { database, table } of writes.values()) {
+      const name = database === undefined ? table : `${database}.${table}`;
+      const [found] = yield* Effect.tryPromise({
+        catch: (cause) => cause,
+        try: () =>
+          connection.query(`SELECT ENGINE AS engine FROM INFORMATION_SCHEMA.TABLES
+          WHERE TABLE_SCHEMA = ${database === undefined ? "DATABASE()" : quoteString(database)}
+          AND TABLE_NAME = ${quoteString(table)}`),
+      });
+      if (found?.["engine"] !== "InnoDB") {
+        return yield* Effect.fail(
+          found === undefined ? `table ${name} does not exist` : `${name} is not an InnoDB table`,
+        );
+      }
+    }
+  });
+
+/**
  * Runs one group: the InnoDB check, `START TRANSACTION`, the statements, one inspection, the
  * progress update and `COMMIT`. A known failure is rolled back and recorded; a failed `COMMIT` or
  * `ROLLBACK` leaves an unknown outcome, after which the connection is closed.
@@ -139,25 +168,9 @@ export const runGroup = <A>(run: GroupRun<A>): Effect.Effect<A, MysqlExecutionEr
         return yield* stopped(cause);
       });
 
-    const writes = new Map<string, ScriptWrite>(
-      group.map(({ write }) => [JSON.stringify(write), write!]),
-    );
-    for (const { database, table } of writes.values()) {
-      const name = database === undefined ? table : `${database}.${table}`;
-      const engine = yield* Effect.result(
-        send(`SELECT ENGINE AS engine FROM INFORMATION_SCHEMA.TABLES
-          WHERE TABLE_SCHEMA = ${database === undefined ? "DATABASE()" : quoteString(database)}
-          AND TABLE_NAME = ${quoteString(table)}`),
-      );
-      if (Result.isFailure(engine)) {
-        return yield* stopped(engine.failure);
-      }
-      const [found] = engine.success;
-      if (found?.["engine"] !== "InnoDB") {
-        return yield* stopped(
-          found === undefined ? `table ${name} does not exist` : `${name} is not an InnoDB table`,
-        );
-      }
+    const writable = yield* Effect.result(checkGroupEngines(connection, group));
+    if (Result.isFailure(writable)) {
+      return yield* stopped(writable.failure);
     }
 
     const started = yield* Effect.result(send("START TRANSACTION"));

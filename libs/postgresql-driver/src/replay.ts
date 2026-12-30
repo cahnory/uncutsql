@@ -1,7 +1,7 @@
 // Replay of a migration prefix (ADR 0032 Decisions 1 and 2): the replay database, and one
 // transaction that runs the prefix, takes a snapshot per migration and is always rolled back.
 // `adopt` and `compact` are built on it.
-import { Cause, Effect, Exit, Option } from "effect";
+import { Effect } from "effect";
 
 import { migrationRun } from "@uncutsql/core";
 import type {
@@ -14,6 +14,7 @@ import type {
   MigrationSource,
   ReplayOptions,
 } from "@uncutsql/core";
+import { earlierFailure, urlWithDatabase } from "@uncutsql/core/utils";
 import { dialect, fixedExtensionSchema } from "@uncutsql/postgresql";
 import type { DataType } from "@uncutsql/postgresql";
 
@@ -164,13 +165,6 @@ const databaseOptions = (session: HistorySession) =>
     },
   );
 
-/** `url` with its database replaced: `pg` ignores a `database` option beside a URL. */
-const withDatabaseName = (url: string, database: string): string =>
-  url.replace(
-    /^([^:]+:\/\/[^/?#]*)(?:\/[^?#]*)?/,
-    (_, authority: string) => `${authority}/${encodeURIComponent(database)}`,
-  );
-
 /** A database on the target's server for the duration of `use`, dropped however `use` ends. */
 const withTemporaryDatabase = <A, E, R>(
   target: ReplayTarget,
@@ -209,17 +203,10 @@ const withTemporaryDatabase = <A, E, R>(
       Effect.gen(function* () {
         yield* create;
         const exit = yield* Effect.exit(
-          restore(withClient(withDatabaseName(target.url, name), use)),
+          restore(withClient(urlWithDatabase(target.url, name), use)),
         );
         yield* run(drop, (cause) => {
-          const earlier = Exit.isFailure(exit)
-            ? Option.map(Cause.findErrorOption(exit.cause), describeCause)
-            : Option.none<string>();
-          const first = Option.match(earlier, {
-            onNone: () => "",
-            onSome: (message) => `${message.replace(/\.$/, "")}. `,
-          });
-          return `${first}Cannot drop the replay database ${quoted} on the target's server: ${describeCause(cause).replace(/\.$/, "")}. Drop it with ${drop}.`;
+          return `${earlierFailure(exit, describeCause)}Cannot drop the replay database ${quoted} on the target's server: ${describeCause(cause).replace(/\.$/, "")}. Drop it with ${drop}.`;
         });
         return yield* exit;
       }),

@@ -57,6 +57,19 @@ export const mysqlFingerprintQueries: FingerprintQueries = (databases) => {
   };
 };
 
+/** The statements the replay of `adopt` reads besides the introspection and fingerprint ones. */
+export interface MysqlReplayQueries {
+  /** The default `charset` and `coll` of the connection's database. */
+  readonly databaseDefaults: () => string;
+}
+
+/** MySQL 8.4's replay statements. */
+export const mysqlReplayQueries: MysqlReplayQueries = Object.freeze({
+  databaseDefaults: () =>
+    `SELECT DEFAULT_CHARACTER_SET_NAME AS charset, DEFAULT_COLLATION_NAME AS coll
+      FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE()`,
+});
+
 /** The statements `extract` reads besides the fingerprint's, which give the definitions. */
 export interface ExtractCatalogQueries {
   /**

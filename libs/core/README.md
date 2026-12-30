@@ -102,4 +102,6 @@ examples.
 `@uncutsql/core/utils` holds helpers that are not about schemas, shared by the dialects, drivers
 and generators: `isRecord`, `stringList`, `stableJson`, `escapeRegExp`, `lowercaseAscii`,
 `uppercaseAscii`, `uniqueSorted`, `taggedNodes`, `compareCodePoints` (the order of every sorted
-output) and `redactUrlTarget` / `redactUrlMessage` (password redaction for URL targets).
+output), `redactUrlTarget` / `redactUrlMessage` (password redaction for URL targets),
+`urlWithDatabase` (a URL target with another database) and `earlierFailure` (the error of a failed
+run, to put before a cleanup failure).

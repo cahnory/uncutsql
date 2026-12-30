@@ -14,7 +14,7 @@ The entry point exports `executor` (`apply`, `checkpoint`, `rollback`, `dialect:
 `redactMessage`, the session and version checks, `checkNameCase`, `splitScript`, `checkScript`,
 `inspectDatabase`, `parseColumnType`, `historyTables`, `catalogFingerprint`,
 `fingerprintDifferences`, `mysqlExecutor` and `mysqlProfile`. The executor also has `extract`
-([Extract](#extract)); `adopt` and `compact` are not exported.
+([Extract](#extract)) and `adopt` ([Adopt](#adopt)); `compact` is not exported.
 
 ## Driver profile
 
@@ -34,6 +34,7 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
 | `introspection`      | `MysqlIntrospection`: `{ queries, parseColumnType, columnDefault }` | MySQL 8.4's statements, `parseColumnType`, the reader described below |
 | `fingerprint`        | `FingerprintQueries`                                                | MySQL 8.4's four statements                                           |
 | `extract`            | `ExtractCatalogQueries`, optional                                   | MySQL 8.4's statements (MariaDB: absent, so no `extract`)             |
+| `replay`             | `MysqlReplayQueries`, optional                                      | MySQL 8.4's statements (MariaDB: absent, so no `adopt`)               |
 | `trivia`             | `MysqlTrivia` (from `@uncutsql/mysql/tokens`)                       | `mysqlTrivia`: `/*!` and `/*+` rejected                               |
 | `guard`              | `MysqlGuardRules`: `{ drop, violationErrno }`                       | `dropCheck` and 3819 (`ER_CHECK_CONSTRAINT_VIOLATED`)                 |
 | `dataStatements`     | `boolean`                                                           | `true` (MariaDB: `false`)                                             |
@@ -57,6 +58,8 @@ merged: a derived profile spreads `mysqlProfile` and replaces fields. Executors 
   literal. The history and progress tables are validated through the same parser and reader.
 - **`fingerprint`.** `(databases) => Partial<Record<FingerprintQuery, string>>`, with the same
   argument; a kind without a statement has no entries.
+- **`replay`.** `databaseDefaults()` selects the `charset` and `coll` of the connection's
+  database, which the replay database takes.
 - **`trivia`.** The grammar's comment rules. `scriptProtocol(trivia)` (`src/script.ts`) splits
   with its skipper, and a rejected opening fails with the rule's message and the offset.
 
@@ -315,6 +318,54 @@ The round trip (`tests/round-trip.ts`, exported in development only as
 `apps/syntax-coverage/tests/mysql-extract.test.ts`, on the coverage setups. A schema with an
 omission is checked for lost objects and read back, but not rebuilt.
 
+## Adopt
+
+`adopt` (ADR 0065 Decision 12; `adoptOf` in `src/index.ts`, `src/replay.ts`) takes a migration
+prefix, replays it in a temporary database and, when the target matches, writes its history. The
+executor has it only when the profile has `replay`.
+
+Before connecting:
+
+- apply's run validation (`Expected a migration prefix` when empty) and the script protocol;
+- every statement is read by `@uncutsql/mysql`'s parser. A statement that apply runs but the
+  parser does not read fails: `Cannot replay migration N: statement S (…): …`;
+- the database each statement changes (the target of DDL or of a write; not foreign-key parents
+  or what views read) is unqualified or created by the prefix:
+  `Cannot replay migration N: statement S changes database D, which the migrations do not create`.
+  MySQL commits the replay, so such a statement would change the real database;
+- a prefix that creates databases is refused: `Migrations A to B create databases (…): replaying
+  them on the target's server would collide with the existing ones. Pass --replay-database with an
+  empty database on another MySQL 8.4 server`. `--replay-database` itself is refused for now:
+  `--replay-database is not supported by the MySQL driver yet`.
+
+Then, on one connection to the target:
+
+1. `GET_LOCK` with the session's `lock_wait_timeout`, held to the end: `Another uncutsql run, or
+   a statement of an interrupted run, holds the migration lock of database D; retry when it has
+   finished`.
+2. A history row or a progress row is refused (`…; run apply instead of adopt`). Empty tables,
+   which a run stopped before its transaction leaves, are accepted.
+3. Declared external tables are checked, as before an `apply`.
+4. The replay database, `__uncutsql_replay_` and 16 hex digits of the SHA-256 of the target
+   database's folded name, is dropped if left over, created with the target database's default
+   charset and collation, and dropped when the run ends, interruption included. Error 1044 names
+   the grant to add; a failed final drop names the statement to run.
+5. The scripts run step by step as in `apply` (a statement, or a data group in a transaction,
+   with the InnoDB check, which also refuses a write through a view), without history, progress or
+   test events, with one snapshot per migration. A failure: `Replay of migration N failed at
+   statement S of T (…): … Nothing was written to the target database.`
+6. The desired model, if given, is verified against the last snapshot.
+7. Objects that `inspectForExtract` refuses in the managed databases are listed.
+8. The target is compared with the last snapshot by model, then by fingerprint: `Database differs
+   from migration N:` and one `missing`, `unexpected` or `changed` line per entry.
+9. The history and progress tables are created, then one transaction inserts a row per migration:
+   rows before the last hold the replayed state and the replay server's version, the last one the
+   target's live state and version.
+
+Limits: the replay runs on the target's server, so a view or foreign key that names the connection
+database (`app.t`) reads the real table; prefixes that create databases need a replay database,
+which is not supported yet.
+
 ## Targets
 
 ```text
@@ -376,7 +427,7 @@ names are refused too. A desired schema may not declare a database, table, view 
 `pnpm --filter @uncutsql/mysql-driver check`. `tests/native.test.ts` runs against the dialect's
 native harness (`@uncutsql/mysql/native-testing`): `UNCUTSQL_MYSQL=off` skips it, and
 `UNCUTSQL_MYSQL_URL` selects an external server. `tests/extract.native.test.ts` holds the native
-checks of `extract`.
+checks of `extract`, `tests/adopt.native.test.ts` those of `adopt`.
 
 `tests/externals-*.native.test.ts` name every database they create with a random per-run prefix
 and drop only the databases carrying it (`tests/run-databases.ts`), so an external server may be

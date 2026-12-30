@@ -47,8 +47,8 @@ npx uncutsql down "mysql://app@db.example.com/app?ssl=true"
 ## What to expect
 
 - **Start from an empty database.** The first migration runs on a database with no tables or
-  views; for an existing database, [extract its schema](#extract-an-existing-database). `adopt`
-  and `compact` are not available for MySQL yet.
+  views; for an existing database, [extract its schema](#extract-an-existing-database) or
+  [adopt it](#adopt-an-existing-database). `compact` is not available for MySQL yet.
 - **One run at a time.** A run holds a named lock on the database. `apply` and `down` wait
   until it is released, without a time limit, then continue: a second `apply` finds the first
   one's migrations applied. A waiting run says once, on stderr: "Waiting for the migration lock of
@@ -101,6 +101,29 @@ What it cannot write is reported, and nothing is written unless you pass `--allo
 
 `DEFINER`, `AUTO_INCREMENT` counters, data and the history tables are ignored. A foreign key from a
 listed database to a table of the URL's database makes `extract` fail.
+
+## Adopt an existing database
+
+```sh
+UNCUTSQL_MYSQL_PASSWORD=… npx uncutsql adopt "mysql://app@db.example.com/app?ssl=true" 2
+```
+
+Use `adopt` when a database already has the schema of your migrations 1 to N but no UncutSQL
+history. It replays those migrations in a temporary database on the same server, compares the
+result with your database and, when they match, records the history; `apply` then continues from
+migration N + 1. Your tables and rows are not changed, and every difference is listed.
+
+The account needs `CREATE` and `DROP` on the temporary database, named `__uncutsql_replay_…`
+(the error gives the full name), and there the privileges that your migrations need.
+
+`adopt` refuses migrations that:
+
+- change another database than the one in the URL;
+- create databases;
+- use a statement that UncutSQL cannot read, such as `ALTER TABLE … AUTO_INCREMENT`.
+
+It also refuses a database that holds routines, triggers or other objects UncutSQL cannot manage.
+`--replay-database` is not supported for MySQL yet.
 
 ## When a migration fails
 

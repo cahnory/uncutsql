@@ -7,8 +7,12 @@ import { canonicalDatabaseSchema } from "@uncutsql/mysql";
 import { mysqlTrivia } from "@uncutsql/mysql/tokens";
 import type { MysqlTrivia } from "@uncutsql/mysql/tokens";
 
-import { mysqlExtractCatalogQueries, mysqlFingerprintQueries } from "./catalog.ts";
-import type { ExtractCatalogQueries, FingerprintQueries } from "./catalog.ts";
+import {
+  mysqlExtractCatalogQueries,
+  mysqlFingerprintQueries,
+  mysqlReplayQueries,
+} from "./catalog.ts";
+import type { ExtractCatalogQueries, FingerprintQueries, MysqlReplayQueries } from "./catalog.ts";
 import { checkServerVersion, mysqlSessionSettings, mysqlTargetRules } from "./connection.ts";
 import type { MysqlConnectionIdentity, MysqlSessionSettings } from "./connection.ts";
 import type { MysqlExecutionError } from "./error.ts";
@@ -77,6 +81,11 @@ export interface MysqlDriverProfile {
   readonly lock: MysqlLockRules;
   /** The environment variable that supplies the password when the target has none. */
   readonly passwordVariable: string;
+  /**
+   * The statements the replay of a migration prefix reads besides the introspection and
+   * fingerprint ones. Internal: absent means the executor has no `adopt`.
+   */
+  readonly replay?: MysqlReplayQueries;
   readonly session: MysqlSessionSettings;
   /** Databases a target may not name, in lower case. */
   readonly systemDatabases: readonly string[];
@@ -104,6 +113,7 @@ export const mysqlProfile: MysqlDriverProfile = Object.freeze({
       select.replace(/^SELECT /, "SELECT /*+ SET_VAR(max_execution_time = 0) */ "),
   }),
   passwordVariable: mysqlTargetRules.passwordVariable,
+  replay: mysqlReplayQueries,
   session: mysqlSessionSettings,
   systemDatabases: mysqlTargetRules.systemDatabases,
   targetScheme: mysqlTargetRules.targetScheme,

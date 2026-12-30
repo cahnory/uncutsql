@@ -2,14 +2,13 @@
 // PostgreSQL driver's loop with Decision 7's differences: a session-level GET_LOCK held for the
 // whole run, and each file run step by step with a progress row: a statement, or a transaction
 // group of data statements (ADR 0065 Decision 4). `extract` reads one snapshot without the lock
-// (Decision 11). `adopt` and `compact` are not exported. This entry point exposes no mysql2
-// type.
+// (Decision 11) and `adopt` follows Decision 12. `compact` is not exported. This entry point
+// exposes no mysql2 type.
 
 import { Effect } from "effect";
 
-import { continuesRun, migrationRun, nextMigration } from "@uncutsql/core";
+import { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "@uncutsql/core";
 import type {
-  DatabaseExternals,
   DatabaseSchema,
   ExecutionOptions,
   ExecutionResult,
@@ -19,46 +18,54 @@ import type {
   MigrationSource,
 } from "@uncutsql/core";
 
-import { catalogFingerprint, fingerprintDifferences } from "./catalog.ts";
-import type { ExtractCatalogQueries } from "./catalog.ts";
-import {
-  checkNameCase,
-  foldConnectionName,
-  openConnection,
-  parseTarget,
-  readConnectionIdentity,
-  redactMessageOf,
-  setUpSession,
-  verifyServerVersion,
-} from "./connection.ts";
-import type { MysqlConnection, MysqlSession, MysqlTarget } from "./connection.ts";
+import { defaultDatabase, fingerprintDifferences } from "./catalog.ts";
+import type { CatalogFingerprint, ExtractCatalogQueries, MysqlReplayQueries } from "./catalog.ts";
+import { checkNameCase, foldConnectionName, readConnectionIdentity } from "./connection.ts";
+import type { MysqlConnection } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
+import {
+  carriesExternals,
+  caseCheckedNames,
+  checkReservedNames,
+  databaseNames,
+  externalsNotSupported,
+  fail,
+  inspect,
+  redact,
+  stateOf,
+  withConnection,
+} from "./execution.ts";
+import type { Driver, Inspection } from "./execution.ts";
 import { checkPendingExternals, checkRepeatExternals, downExternals } from "./externals.ts";
 import type { ExternalCheckOptions } from "./externals.ts";
 import { extractSchema } from "./extract.ts";
 import {
   acquireLock,
+  acquireLockWithin,
   createTables,
   deleteProgress,
   finishMigration,
   lockName,
   readHistory,
   readProgress,
+  recordHistory,
   recordProgressError,
   releaseLock,
   startProgress,
   updateProgress,
   updateProgressInGroup,
 } from "./history.ts";
-import type { HistoryRules, HistoryState, LiveState } from "./history.ts";
+import type { HistoryState } from "./history.ts";
 import { StatementHook } from "./hook.ts";
-import { inspectDatabase } from "./inspect.ts";
+import { inspectForExtract } from "./inspect.ts";
 import type { LiveSchema } from "./inspect.ts";
+import { unsupportedOmission } from "./omissions.ts";
 import { externalCheckOptions, mysqlProfile } from "./profile.ts";
 import type { MysqlDriverProfile } from "./profile.ts";
 import { differsMessage, resumption } from "./progress.ts";
+import { checkPrefix, replayScripts, withReplayDatabase } from "./replay.ts";
 import { excerpt, scriptProtocol } from "./script.ts";
-import type { ScriptProtocol, ScriptStatement } from "./script.ts";
+import type { ScriptStatement } from "./script.ts";
 import { committedRange, endsStep, runGroup, splitSteps } from "./steps.ts";
 
 export {
@@ -89,6 +96,7 @@ export type {
   ExtractCatalogQueries,
   FingerprintQueries,
   FingerprintQuery,
+  MysqlReplayQueries,
 } from "./catalog.ts";
 export { mysqlProfile } from "./profile.ts";
 export type {
@@ -103,107 +111,6 @@ export type {
 export type { ExternalCatalogQueries } from "./externals.ts";
 export { checkScript, splitScript } from "./script.ts";
 export type { ScriptGuard, ScriptStatement, ScriptWrite } from "./script.ts";
-
-const reservedPrefix = "__uncutsql_";
-
-const fail = (message: string) => Effect.fail(new MysqlExecutionError({ message }));
-
-const environmentPassword = (variable: string): readonly string[] => {
-  const value = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-    ?.env?.[variable];
-  return value === undefined || value === "" ? [] : [value];
-};
-
-/** A profile with the values derived from it once per executor. */
-interface Driver {
-  readonly history: HistoryRules;
-  readonly profile: MysqlDriverProfile;
-  readonly script: ScriptProtocol;
-}
-
-const redact = (driver: Driver, message: string, target: string) =>
-  redactMessageOf(
-    driver.profile.targetScheme,
-    message,
-    target,
-    environmentPassword(driver.profile.passwordVariable),
-  );
-
-const databaseNames = (model: DatabaseSchema): string[] =>
-  (model.namespaces ?? []).map((namespace) => namespace.name);
-
-const declaredNames = (model: DatabaseSchema): string[] => [
-  ...databaseNames(model),
-  ...model.tables.map((table) => table.name),
-  ...(model.views ?? []).map((view) => view.name),
-];
-
-/** The external table database and table names of one externals value, by the declared-name conventions; absent externals add no identities. */
-const externalTableNames = (externals: DatabaseExternals | undefined): string[] =>
-  (externals?.tables ?? []).flatMap((table) => [
-    ...(table.identity.schema === undefined ? [] : [table.identity.schema]),
-    table.name,
-  ]);
-
-/**
- * The names the `lower_case_table_names=1` case rule checks before the lock: the managed
- * declarations plus the external table names of the desired model and of every migration's up and
- * sql down reliance (ADR 0065 Decision 10.4). Absent externals add none.
- */
-const caseCheckedNames = (
-  model: DatabaseSchema,
-  migrations: readonly MigrationSource[],
-): string[] => [
-  ...declaredNames(model),
-  ...externalTableNames(model.externals),
-  ...migrations.flatMap((migration) => [
-    ...externalTableNames(migration.externals),
-    ...("sql" in migration.down ? externalTableNames(migration.down.externals) : []),
-  ]),
-];
-
-/** Whether an externals value carries any object at all. */
-const hasExternals = (externals: DatabaseExternals | undefined): boolean =>
-  externals !== undefined &&
-  [externals.enums, externals.extensions, externals.functions, externals.tables].some(
-    (entries) => entries !== undefined && entries.length > 0,
-  );
-
-/**
- * Whether the run's inputs carry externals anywhere the active profile would have to check:
- * the desired model, a source's up reliance, or a source's down reliance.
- */
-const carriesExternals = (
-  desired: DatabaseSchema,
-  migrations: readonly MigrationSource[],
-): boolean =>
-  hasExternals(desired.externals) ||
-  migrations.some(
-    (migration) =>
-      hasExternals(migration.externals) ||
-      ("sql" in migration.down && hasExternals(migration.down.externals)),
-  );
-
-const reservedNames = (model: DatabaseSchema): boolean =>
-  [
-    ...declaredNames(model),
-    ...model.tables.flatMap((table) => (table.indexes ?? []).map((index) => index.name)),
-  ].some((name) => name.toLowerCase().startsWith(reservedPrefix));
-
-/** The canonical live model and the catalog fingerprint of the connection's and `databases`. */
-const inspect = (driver: Driver, session: MysqlSession, databases: readonly string[]) =>
-  Effect.gen(function* () {
-    const live = yield* inspectDatabase(session, databases, driver.profile.introspection);
-    const fingerprint = yield* catalogFingerprint(session, databases, driver.profile.fingerprint);
-    return { fingerprint, live };
-  });
-
-type Inspection = Effect.Success<ReturnType<typeof inspect>>;
-
-const stateOf = (inspection: Inspection): LiveState => ({
-  fingerprint: inspection.fingerprint,
-  snapshot: inspection.live.schema,
-});
 
 /** Decision 3's message for statement `statement` failing with `cause`. */
 const statementMessage = (
@@ -240,30 +147,6 @@ const withCommitted = (message: string, appliedIds: readonly number[]): string =
       : `Migrations ${appliedIds.join(", ")} were`;
   return `${message.endsWith(".") ? message : `${message}.`} ${ids} committed before this failure.`;
 };
-
-/** One driver connection on `target`, set up and version-checked, closed afterwards. */
-const withConnection = <A, E, R>(
-  { profile }: Driver,
-  target: string,
-  use: (session: MysqlConnection, parsed: MysqlTarget, version: string) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | MysqlExecutionError, R> =>
-  Effect.gen(function* () {
-    const parsed = yield* parseTarget(target, undefined, profile);
-    return yield* Effect.acquireUseRelease(
-      openConnection(parsed, profile.session),
-      (connection) =>
-        Effect.gen(function* () {
-          yield* setUpSession(connection, parsed, profile.session);
-          const version = yield* verifyServerVersion(
-            connection,
-            parsed,
-            profile.checkServerVersion,
-          );
-          return yield* use(connection, parsed, version);
-        }),
-      (connection) => Effect.promise(() => connection.close().catch(() => undefined)),
-    );
-  });
 
 const checkpointOf =
   (driver: Driver): MigrationExecutor<MysqlExecutionError>["checkpoint"] =>
@@ -308,6 +191,168 @@ const extractOf =
       ),
     );
 
+/** One line per catalog entry of `live` that differs from the replayed `expected` state. */
+const differenceLines = (
+  live: CatalogFingerprint,
+  expected: CatalogFingerprint,
+): readonly string[] =>
+  fingerprintDifferences(live, expected).map((entry) => {
+    const kind =
+      live[entry] === undefined
+        ? "missing"
+        : expected[entry] === undefined
+          ? "unexpected"
+          : "changed";
+    return `  ${kind} ${entry.replace(`${defaultDatabase}.`, "")}`;
+  });
+
+/**
+ * ADR 0065 Decision 12: replays `prefix` in a temporary database, compares the target with its last
+ * snapshot by model then fingerprint, and writes one history row per migration in one transaction.
+ * Under the migration lock throughout.
+ */
+const adoptOf =
+  (
+    driver: Driver,
+    queries: MysqlReplayQueries,
+  ): NonNullable<MigrationExecutor<MysqlExecutionError>["adopt"]> =>
+  (target, prefix, verifySchema, desired, options = {}) =>
+    Effect.gen(function* () {
+      if (options.replayDatabase !== undefined) {
+        return yield* fail("--replay-database is not supported by the MySQL driver yet");
+      }
+      const scripts = yield* checkPrefix(driver, prefix);
+      if (desired !== undefined) {
+        yield* checkReservedNames(desired);
+      }
+      const { externals } = options;
+      if (
+        driver.profile.externalTables === undefined &&
+        carriesExternals(externals ?? desired?.externals, prefix)
+      ) {
+        return yield* externalsNotSupported(driver);
+      }
+      return yield* withConnection(driver, target, (session, parsed, serverVersion) =>
+        Effect.gen(function* () {
+          const identity = yield* readConnectionIdentity(session, parsed);
+          const { lowerCaseTableNames } = identity;
+          if (desired !== undefined) {
+            yield* checkNameCase(lowerCaseTableNames, caseCheckedNames(desired, prefix));
+          }
+          const underLock = Effect.gen(function* () {
+            // Before the replay, so that a tracked database fails early.
+            const history = yield* readHistory(session, false, driver.history);
+            if (history.lastId !== 0) {
+              return yield* fail(
+                "Database already has UncutSQL migration history (__uncutsql_migrations); run apply instead of adopt",
+              );
+            }
+            if ((yield* readProgress(session, driver.history)) !== undefined) {
+              return yield* fail(
+                "Database has an unfinished migration (__uncutsql_progress); run apply instead of adopt",
+              );
+            }
+            const externalOptions = externalCheckOptions(driver.profile, identity);
+            if (externalOptions !== undefined && externals?.tables?.length) {
+              yield* checkRepeatExternals(session, "up", externals, undefined, externalOptions);
+            }
+            const replayed = yield* withReplayDatabase(
+              driver,
+              queries,
+              { database: parsed.database, lowerCaseTableNames, session, url: target },
+              (connection, version) =>
+                Effect.map(replayScripts(driver, connection, scripts), (snapshots) => ({
+                  snapshots,
+                  version,
+                })),
+            );
+            // `checkPrefix` refused an empty prefix.
+            const tip = replayed.snapshots.at(-1)!;
+            const { defaults, schema } = tip.inspection.live;
+            if (desired !== undefined) {
+              const expected = yield* driver.profile.dialect
+                .canonicalDatabaseSchema(desired, defaults)
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new MysqlExecutionError({
+                        message: `Invalid desired model: ${describeCause(cause)}`,
+                      }),
+                  ),
+                );
+              yield* verifySchema(schema, expected);
+            }
+            const databases = databaseNames(schema);
+            const { refusals } = yield* inspectForExtract(
+              session,
+              databases,
+              driver.profile.introspection,
+            );
+            if (refusals.length) {
+              return yield* fail(
+                [
+                  "Cannot adopt: the managed databases hold objects UncutSQL cannot manage:",
+                  ...formatExtractOmissions(refusals.map(unsupportedOmission)),
+                  "Drop them or move them to another database, then run adopt again.",
+                ].join("\n"),
+              );
+            }
+            const live = yield* inspect(driver, session, databases);
+            yield* verifySchema(live.live.schema, schema);
+            const lines = differenceLines(live.fingerprint, tip.inspection.fingerprint);
+            if (lines.length) {
+              const servers =
+                replayed.version === serverVersion
+                  ? []
+                  : [
+                      `The replay server runs MySQL ${replayed.version} and the target MySQL ${serverVersion}: different servers can write catalog text differently without a schema change`,
+                    ];
+              return yield* fail(
+                [`Database differs from migration ${tip.migration.id}:`, ...lines, ...servers].join(
+                  "\n",
+                ),
+              );
+            }
+            yield* createTables(session, driver.history);
+            yield* recordHistory(
+              session,
+              [
+                ...replayed.snapshots.slice(0, -1).map(({ inspection, migration }) => ({
+                  migration,
+                  serverVersion: replayed.version,
+                  state: stateOf(inspection),
+                })),
+                { migration: tip.migration, serverVersion, state: stateOf(live) },
+              ],
+              driver.profile.dialect.name,
+            );
+          });
+          const lock = lockName(parsed.database, lowerCaseTableNames);
+          return yield* Effect.uninterruptibleMask((restore) =>
+            Effect.flatMap(
+              restore(acquireLockWithin(session, parsed.database, lock, driver.profile.lock)),
+              () => Effect.ensuring(restore(underLock), releaseLock(session, lock)),
+            ),
+          );
+        }),
+      );
+    }).pipe(
+      Effect.mapError((error) =>
+        error instanceof MysqlExecutionError
+          ? new MysqlExecutionError({
+              message: redact(driver, error.message, target),
+              ...(error.migrationId === undefined ? {} : { migrationId: error.migrationId }),
+              ...(error.statementNumber === undefined
+                ? {}
+                : { statementNumber: error.statementNumber }),
+              ...(error.statementCount === undefined
+                ? {}
+                : { statementCount: error.statementCount }),
+            })
+          : error,
+      ),
+    );
+
 /**
  * Checks the externals `migration` runs against in `direction` (the desired ones up, its own
  * down externals for a rollback), attributed to it alone.
@@ -344,22 +389,19 @@ const runMigrations = <V extends Error, RV>(
   options: ExecutionOptions = {},
 ): Effect.Effect<ExecutionResult, MysqlExecutionError, RV> =>
   Effect.gen(function* () {
-    if (reservedNames(desired)) {
-      return yield* fail(
-        `This executor reserves names starting with ${reservedPrefix}, including __uncutsql_migrations and __uncutsql_progress`,
-      );
-    }
+    yield* checkReservedNames(desired);
     const down = direction === "down";
     const run = migrationRun(direction, migrations, start);
     if (!run) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
-    if (driver.profile.externalTables === undefined && carriesExternals(desired, migrations)) {
+    if (
+      driver.profile.externalTables === undefined &&
+      carriesExternals(desired.externals, migrations)
+    ) {
       // A profile without the externalTables capability refuses before connecting: external
       // support must never leak through a shared executor.
-      return yield* fail(
-        `External objects are not supported by the ${driver.profile.dialect.name} driver profile`,
-      );
+      return yield* externalsNotSupported(driver);
     }
     const { lastId } = run;
     const hook = yield* StatementHook;
@@ -521,7 +563,9 @@ const runMigrations = <V extends Error, RV>(
               const { schema } = actual.live;
               if (schema.tables.length > 0 || (schema.views?.length ?? 0) > 0) {
                 return yield* fail(
-                  "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for MySQL)",
+                  driver.profile.replay === undefined
+                    ? "Refusing to apply to a nonempty database without migration history; apply to an empty database (this driver does not support adopt)"
+                    : "Refusing to apply to a nonempty database without migration history. Use adopt <database> <migration-number> to verify it and initialize its history, or apply to an empty database.",
                 );
               }
               const existing = new Set([fold(parsed.database), ...databaseNames(schema).map(fold)]);
@@ -773,6 +817,7 @@ export const mysqlExecutor = (
       runMigrations(driver, "up", target, migrations, desired, verifySchema, checkpoint, options),
     checkpoint: checkpointOf(driver),
     dialect: profile.dialect.name,
+    ...(profile.replay === undefined ? {} : { adopt: adoptOf(driver, profile.replay) }),
     ...(profile.extract === undefined ? {} : { extract: extractOf(driver, profile.extract) }),
     rollback: (target, migrations, desired, verifySchema, checkpoint, options) =>
       runMigrations(driver, "down", target, migrations, desired, verifySchema, checkpoint, options),

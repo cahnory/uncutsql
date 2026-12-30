@@ -123,7 +123,7 @@ test(
         assert.equal(ok(["apply", target]), "Database is up to date.\n");
 
         for (const [args, message] of [
-          [["adopt", target, "1"], /Driver does not support adoption/],
+          [["adopt", target, "1"], /Database already has UncutSQL migration history/],
           [["compact", "2", "--yes"], /Driver does not support compaction/],
         ] as const) {
           const result = run(cwd, [...args]);
