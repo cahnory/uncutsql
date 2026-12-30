@@ -1010,8 +1010,7 @@ const migrateAnswers: Record<string, RegExp | undefined> = {
   duckdb: /data statements are not supported yet for duckdb: answer the question another way/,
   libsql: undefined,
   mariadb: /data statements are not supported yet for mariadb: answer the question another way/,
-  // MySQL has data statements but no expand, fill and contract lowering.
-  mysql: /t\.b: the "migrate" answer is not supported yet: answer the question another way/,
+  mysql: undefined,
   postgresql: undefined,
   sqlite: undefined,
 };

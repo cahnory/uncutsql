@@ -1828,12 +1828,11 @@ test("a foreign key or view read that may alias an external declaration is refus
   );
 });
 
-test("a migrate answer is refused in up and in down, naming each subject", () => {
+test("a removed or re-created table answered migrate is refused, naming it", () => {
   const table = { name: "t" };
   const migrations: DatabaseMigration[] = [
     { migrations: [{ table }, { column: "a", table }], procedures: [] },
-    { procedures: [], typeChanges: [{ column: "b", migrate: true, table }] },
-    { down: { recreated: [{ column: "c", table }] }, procedures: [] },
+    { down: { recreated: [{ table }] }, procedures: [] },
   ];
   const empty: DatabaseSchema = { tables: [] };
   const subjects = migrations.flatMap((migration) => {
@@ -1843,8 +1842,6 @@ test("a migrate answer is refused in up and in down, naming each subject", () =>
   });
   assert.deepEqual(subjects, [
     ["NotModelledYet", "t"],
-    ["NotModelledYet", "t.a"],
-    ["NotModelledYet", "t.b"],
-    ["NotModelledYet", "t.c"],
+    ["NotModelledYet", "t"],
   ]);
 });

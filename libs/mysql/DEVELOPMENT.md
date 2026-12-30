@@ -421,17 +421,17 @@ encodeMigration, canonicalDatabaseSchema }` under a `LoweringProfile`
 `lowerMigration`, `encodeMigration` and `canonicalDatabaseSchema` are `mysqlLowering()`'s, with
 unchanged signatures and behavior. Instances share no state.
 
-| Field            | Type                                                      | MySQL's value                                                           |
-| ---------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `derivedNames`   | `DerivedNames`: `{ check(context), foreignKey(context) }` | `<table>_chk_<n>` and `<table>_ibfk_<n>`, `n` the context's ordinal     |
-| `renameRule`     | `RenameRule`: `(name, from, to) => string`                | `renamedConstraintName`: rewrites `<from>_chk_` and `<from>_ibfk_`      |
-| `dropCheck`      | `"dropCheck" \| "dropConstraint"`                         | `"dropCheck"`: `DROP CHECK name`                                        |
-| `dropTables`     | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                                   |
-| `omittedAction`  | `"NO ACTION" \| "RESTRICT"`                               | `"NO ACTION"`: an omitted foreign-key action reads as `NO ACTION`       |
-| `dataStatements` | `boolean`                                                 | `true`: an empty plan is the header line; a `migrate` answer is refused |
-| `typeChanges`    | `"guarded" \| "warned"`                                   | `"guarded"`: questions and `CHECK` guards; `"warned"`: a warning        |
-| `scriptHeader`   | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                        |
-| `model`          | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                     |
+| Field            | Type                                                      | MySQL's value                                                                                                    |
+| ---------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `derivedNames`   | `DerivedNames`: `{ check(context), foreignKey(context) }` | `<table>_chk_<n>` and `<table>_ibfk_<n>`, `n` the context's ordinal                                              |
+| `renameRule`     | `RenameRule`: `(name, from, to) => string`                | `renamedConstraintName`: rewrites `<from>_chk_` and `<from>_ibfk_`                                               |
+| `dropCheck`      | `"dropCheck" \| "dropConstraint"`                         | `"dropCheck"`: `DROP CHECK name`                                                                                 |
+| `dropTables`     | `"multiTable" \| "perTable"`                              | `"multiTable"`: one `DROP TABLE a, b`                                                                            |
+| `omittedAction`  | `"NO ACTION" \| "RESTRICT"`                               | `"NO ACTION"`: an omitted foreign-key action reads as `NO ACTION`                                                |
+| `dataStatements` | `boolean`                                                 | `true`: an empty plan is the header line; a `migrate` answer or `carry` is laid out in expand, fill and contract |
+| `typeChanges`    | `"guarded" \| "warned"`                                   | `"guarded"`: questions and `CHECK` guards; `"warned"`: a warning                                                 |
+| `scriptHeader`   | `string`, a one-line `--` comment                         | `-- MySQL commits each statement: …` (unchanged)                                                                 |
+| `model`          | `ModelProfile` (partial in `mysqlLowering`)               | `mysqlModelProfile`                                                                                              |
 
 - **`derivedNames`.** Called in model order (column checks, then table constraints) for each
   `CHECK` or foreign key that declares no name. A `DerivedNameContext` holds `table`, the model
@@ -790,12 +790,33 @@ target, column, condition or version changes them (ADR 0048 Decision 9).
 
 Type changes are described below.
 
-**Refused `migrate` answers.** Under a profile with `dataStatements`, a migration holding
-`migrations`, `down.recreated` or a type change answered `migrate` fails with `SchemaDiffError`
-(`NotModelledYet`, `<table>[.<column>]: the "migrate" answer is not supported yet: answer the
-question another way`): there is no expand, fill and contract lowering.
-
 ## Expand, fill and contract (ADR 0065 Decision 8)
+
+**When.** Under a profile with `dataStatements`, a migration for which core's `migratedOf` is
+defined (a removal or type change answered `migrate`, a down's `recreated`, or `carry`) is laid
+out; every other plan is unchanged.
+
+**Layout.** `src/migration/phases.ts` derives the expanded schema and the two migrations around it;
+`lower.ts` writes each in the phase order of ADR 0010 Decision 2, and `MigrationPlan.phases` says
+where contract starts.
+
+- The expanded schema is the parent's physical tables (every constraint and supporting index named)
+  under the target's table and column names. A migrated column whose name the target reuses takes
+  `__uncutsql_old_<name>`. New columns, with `FIRST`/`AFTER`, and new tables are relaxed: no
+  `NOT NULL`, `CHECK`, key, index or foreign key.
+- Expand renames a table's columns in one `ALTER TABLE`, which rewrites their readers, and adds
+  columns in another. A `CHECK` that reads a temporarily renamed column is only dropped. Views that
+  read a table expand changes are dropped first.
+- Contract is the ordinary migration from the expanded schema to the target. Views are dropped and
+  created there.
+- Guards lead the script, except a type-change guard of a column expand renames, which opens
+  contract on the new name. A fallback runs in contract, after the foreign-key drops.
+
+**Refusals.** `TemporaryNameCollision`, `TemporaryNameTooLong` (over 64 characters) and
+`UnsatisfiableOrder` (a new table takes the name of a view that contract drops). A removed or
+re-created table, and a new or migrated column that is `AUTO_INCREMENT`, fail with
+`SchemaDiffError` (`NotModelledYet`, `<table>[.<column>]: the "migrate" answer is not supported yet:
+answer the question another way`).
 
 Engine facts, 8.4.13.1 under the driver's session settings: `tests/native/expand-contract.ts`.
 `old_x` stands for `__uncutsql_old_x`.
@@ -1144,6 +1165,11 @@ Decision 2); under a profile without `dataStatements` it is `""`. Otherwise the 
    `RowsMayFail`, `AutoIncrementValues`, `ConstraintRecreated`);
 3. one statement per line, each ending with `;`.
 
+A plan with `phases` puts `-- Expand` before the statements and, at the end of expand, `-- Fill: write
+the data step here.`, one `-- <name> is re-created empty.` line per column a down re-creates, one
+`-- [db.]table.column still holds the old values.` line per migrated column, under its current name,
+and `-- Contract`. Without a subject (`carry`) there is no such line.
+
 Statements come in the phase order of ADR 0010 Decision 2, in these forms:
 
 - drop guards, first: `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` for a
@@ -1221,6 +1247,10 @@ MySQL 8.4.13.1:
   applies it, not of the session that created the view.
 
 ## Breaking changes
+
+- MYF-09-4: `MigrationPlan` gains `phases`, and `MigrationDiagnosticCode` gains
+  `TemporaryNameCollision`, `TemporaryNameTooLong` and `UnsatisfiableOrder`. A `migrate` answer on a
+  column writes a phased draft instead of being refused with `NotModelledYet`.
 
 - MYF-07-3: the dialect record gains `typeChange`, and `LoweringProfile` the required
   `typeChanges`. A MySQL type change asks the ADR 0042 questions and is written with guards

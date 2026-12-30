@@ -138,3 +138,26 @@ test("mysql: generate prints what a type change and a new index cost", (t) => {
       "ALTER TABLE app.t DROP CHECK __uncutsql_guard_1, MODIFY COLUMN a INT, ADD INDEX ib (b);\n",
   );
 });
+
+test("mysql: a migrate answer writes a draft that finalize accepts once filled", (t) => {
+  const f = setup(t, "CREATE TABLE app.t (id INT PRIMARY KEY, a VARCHAR(10));\n");
+  const result = f.change(
+    "CREATE TABLE app.t (id INT PRIMARY KEY, c VARCHAR(10) NOT NULL);\n",
+    () => ({
+      action: "migrate",
+    }),
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const draft = join(f.directory, "draft.up.sql");
+  const drafted = readFileSync(draft, "utf8");
+  assert.match(drafted, /^-- Expand$/m);
+  assert.match(drafted, /^-- app\.t\.a still holds the old values\.$/m);
+  const empty = f.run("finalize");
+  assert.equal(empty.status, 1, empty.stdout);
+  assert.match(empty.stderr, /drops app\.t\.a \(answered migrate\)/);
+  writeFileSync(draft, drafted.replace("-- Contract", "UPDATE app.t SET c = a;\n-- Contract"));
+  const finalized = f.run("finalize");
+  assert.equal(finalized.status, 0, finalized.stderr);
+  const verified = f.run("verify");
+  assert.equal(verified.status, 0, verified.stderr);
+});

@@ -26,6 +26,16 @@ import { relationLabel } from "../model/identity.ts";
  */
 
 export interface MigrationPlan {
+  /**
+   * The expand, fill and contract layout (ADR 0047): where contract starts in `statements`, and
+   * the tables and columns the fill comment names.
+   */
+  readonly phases?: {
+    readonly contract: number;
+    /** The columns a down re-creates without values. */
+    readonly recreated?: readonly string[];
+    readonly subjects: readonly string[];
+  };
   /** Execution order (Decision 2), one statement each. */
   readonly statements: readonly PlannedStatement[];
   readonly warnings: readonly MigrationWarning[];
@@ -111,7 +121,10 @@ export type MigrationDiagnosticCode =
   | "IncompatibleForeignKey"
   | "ReservedName"
   | "RetainedForeignKey"
+  | "TemporaryNameCollision"
+  | "TemporaryNameTooLong"
   | "UnprovenCaseAlias"
+  | "UnsatisfiableOrder"
   | "UnresolvedCharset"
   | "UnresolvedTypeChange"
   | "UnsupportedComment"

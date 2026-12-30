@@ -124,7 +124,11 @@ export const answeredDecisions = (
     });
     // A rename brings nested questions: a renamed table's columns, then their type changes.
     let supplied = answer(pending);
-    const rounds = Object.keys(resolutions).some((key) => key.includes(":")) ? 2 : 0;
+    const rounds = Object.entries(resolutions).some(
+      ([key, resolution]) => key.includes(":") || resolution.action === "rename",
+    )
+      ? 2
+      : 0;
     for (let round = 0; round < rounds; round += 1) {
       supplied = answer(yield* mergeMigrationDecisions(pending, supplied, typeChange));
     }

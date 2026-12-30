@@ -192,7 +192,9 @@ column needs your [explicit decision](../cli/README.md#review-removals-and-renam
 Migrations may hold the data statements above: write them in a draft, then `finalize`
 ([Drafts and data migrations](../cli/README.md#drafts-and-data-migrations)). Not supported yet:
 
-- the `migrate` answer: `generate` refuses it and writes nothing;
+- the `migrate` answer for a removed table, or in a migration that adds or retypes an
+  `AUTO_INCREMENT` column that way: `generate` refuses it and writes nothing. For other columns it
+  writes a draft in [expand, fill and contract](../cli/README.md#migrate-expand-fill-and-contract);
 - a write that MySQL may store altered without an error: `finalize` refuses it and says what the
   server does. Write the conversion (`CAST(n + 1 AS SIGNED)` rather than `n + 1`), and give a
   date-time written into a `TIMESTAMP` its offset (`'2026-01-01 00:00:00+00:00'`). A value that is

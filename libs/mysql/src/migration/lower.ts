@@ -45,8 +45,8 @@ import type {
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
-  DatabaseView,
   DiffDiagnostic,
+  Migrated,
   MigrationProcedure,
   TableIdentity,
 } from "@uncutsql/core";
@@ -88,7 +88,7 @@ import {
 } from "../model/names.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { optionsPair, tableSyntax } from "../model/tables.ts";
-import { queryRelations, viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
+import { viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
 import { virtualTablesUnsupported } from "../model/virtual-tables.ts";
 import {
   alterActions,
@@ -103,6 +103,15 @@ import {
 } from "./alter.ts";
 import type { AlteredTable } from "./alter.ts";
 import { derivedNameCollisions, longDerivedNames, maxNameLength } from "./names.ts";
+import {
+  affectedViews,
+  autoIncrementAdditions,
+  expansionOf,
+  migratedOf,
+  viewReaders,
+  viewReads,
+} from "./phases.ts";
+import type { Expansion, Run } from "./phases.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {
   MigrationDiagnostic,
@@ -208,15 +217,6 @@ const unknownOptions = (options: unknown): readonly string[] =>
 
 const foreignKeysOf = (table: DatabaseTable): readonly Constraint[] =>
   table.constraints.filter((item) => item.kind === "ForeignKey");
-
-/** The relations a view reads; a malformed query reads nothing and is refused by its encoder. */
-const viewReads = (view: DatabaseView): readonly TableIdentity[] => {
-  try {
-    return queryRelations(view.query as never);
-  } catch {
-    return [];
-  }
-};
 
 const databaseOf = (name: string): TableIdentity => ({ name });
 
@@ -732,12 +732,26 @@ const externalProcedureDiagnostics = (
   return diagnostics;
 };
 
+const droppedTablesOf = (procedures: readonly MigrationProcedure[]): readonly DatabaseTable[] =>
+  procedures.flatMap((procedure) => (procedure._tag === "DropTable" ? [procedure.table] : []));
+
+/** The altered and renamed tables, by `after` table key. */
+const alteredOf = (procedures: readonly MigrationProcedure[]): ReadonlyMap<string, AlteredTable> =>
+  new Map(
+    procedures.flatMap((procedure): (readonly [string, AlteredTable])[] =>
+      procedure._tag === "AlterTable" || procedure._tag === "RenameTable"
+        ? [[tableKey(procedure.after.identity), procedure]]
+        : [],
+    ),
+  );
+
 /**
  * Lowers caller-approved logical procedures to a physical plan in the execution order of
  * ADR 0010 Decision 2. Unsupported changes fail with `MigrationPlanError` before any SQL is
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
- * Under a profile with data statements, a migration answered `migrate` fails with
- * `NotModelledYet`: there is no expand, fill and contract lowering.
+ * Under a profile with data statements, a migration answered `migrate` or carrying statements is
+ * laid out in expand, fill and contract (ADR 0065 Decision 8). A removed or re-created table and an
+ * added `AUTO_INCREMENT` column of that layout fail with `NotModelledYet`.
  */
 export const lowerMigration = (
   migration: DatabaseMigration,
@@ -746,28 +760,35 @@ export const lowerMigration = (
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   lowerMigrationOf(mysqlLoweringRules, migration, before, after);
 
-/** The refusal of each subject whose data a `migrate` answer leaves to the author, up or down. */
-const migrateRefusals = ({
-  down,
-  migrations,
-  typeChanges,
-}: DatabaseMigration): readonly DiffDiagnostic[] =>
+/** The refusal of each subject that the expand, fill and contract layout does not cover yet. */
+const migrateRefusals = (
+  migration: DatabaseMigration,
+  migrated: Migrated,
+): readonly DiffDiagnostic[] =>
   [
-    ...(migrations ?? []),
-    ...(down?.recreated ?? []),
-    ...(typeChanges ?? []).filter((answer) => answer.migrate),
+    ...[...(migration.migrations ?? []), ...(migration.down?.recreated ?? [])].flatMap((subject) =>
+      "enum" in subject || subject.column !== undefined ? [] : [{ table: subject.table }],
+    ),
+    ...autoIncrementAdditions(migration, migrated),
   ].map((subject) => {
-    const table = "enum" in subject ? subject.enum : subject.table;
     const column = "column" in subject ? subject.column : undefined;
-    const name = relationLabel(table) + (column === undefined ? "" : `.${column}`);
+    const name = relationLabel(subject.table) + (column === undefined ? "" : `.${column}`);
     return {
       code: NotModelledYet,
       ...(column === undefined ? {} : { column }),
       message: `${name}: the "migrate" answer is not supported yet: answer the question another way`,
       side: "after",
-      table,
+      table: subject.table,
     };
   });
+
+/** A type-change guard; a `late` one opens contract, under the names that expand gives. */
+interface TypeGuard {
+  readonly key: string;
+  readonly late?: boolean;
+  readonly predicate: Expression;
+  readonly table: TableIdentity;
+}
 
 /**
  * The `UPDATE` that writes a fallback into the values of `column` that do not convert. Each
@@ -800,7 +821,8 @@ const fallbackUpdate = (
 
 /**
  * The guards of the retyped columns of a guarded profile, in the order of the `after` model, and
- * the changes that are refused or lack an answer (ADR 0065 Decision 6).
+ * the changes that are refused or lack an answer (ADR 0065 Decision 6). A change answered
+ * `migrate` is the fill's. With an `expansion`, a fallback runs in contract.
  */
 const typeChangeGuards = (
   rules: LoweringRules,
@@ -808,11 +830,12 @@ const typeChangeGuards = (
   before: DatabaseSchema,
   after: DatabaseSchema,
   altered: ReadonlyMap<string, AlteredTable>,
+  expansion?: Expansion,
 ) => {
   const diagnostics: MigrationDiagnostic[] = [];
-  const guards: { key: string; predicate: Expression; table: TableIdentity }[] = [];
-  // Each fallback's UPDATE, on the names before the migration, and the failure guard it precedes.
-  const fallbacks: ((typeof guards)[number] & { update: Update })[] = [];
+  const guards: TypeGuard[] = [];
+  // Each fallback's UPDATE, on the names it runs under, and the failure guard it precedes.
+  const fallbacks: (TypeGuard & { readonly update: Update })[] = [];
   if (rules.typeChanges !== "guarded") {
     return { diagnostics, fallbacks, guards };
   }
@@ -840,9 +863,27 @@ const typeChangeGuards = (
       if (!pair) {
         continue;
       }
+      const answer = answers.get(
+        JSON.stringify([tableKey(table.before.identity), pair.before.key]),
+      );
+      if (answer?.migrate) {
+        continue;
+      }
+      // The column as expand leaves it, which a fallback and a late guard work on.
+      const renamed = expansion?.renamed(table.before.identity, pair.before.key);
+      const source = expansion?.expand.after.tables.find(
+        ({ identity: item }) => tableKey(item) === key,
+      );
+      const live = source ?? table.before;
+      const liveColumn =
+        source?.columns.find((item) => item.key === foldKey(renamed ?? pair.before.name)) ??
+        pair.before;
       const change = {
         after: { column: pair.after, schema: after, table: table.after },
-        before: { column: pair.before, schema: before, table: table.before },
+        before:
+          renamed === undefined
+            ? { column: pair.before, schema: before, table: table.before }
+            : { column: liveColumn, schema: expansion!.expand.after, table: live },
       };
       const report = (code: "UnresolvedTypeChange" | "UnsupportedTypeChange", reason: string) =>
         diagnostics.push({
@@ -860,9 +901,6 @@ const typeChangeGuards = (
       if (typeof conversion !== "object") {
         continue;
       }
-      const answer = answers.get(
-        JSON.stringify([tableKey(table.before.identity), pair.before.key]),
-      );
       const failure = answer?.failure;
       if ((conversion.convertible && !failure) || (conversion.kept && !answer?.loss)) {
         report(
@@ -874,15 +912,18 @@ const typeChangeGuards = (
       const fallback = failure && "fallback" in failure ? failure.fallback : undefined;
       guards.push(
         ...guardPredicates(conversion, { failure: !fallback, loss: answer?.loss === "guard" }).map(
-          (predicate) => ({ key, predicate, table: table.before.identity }),
+          (predicate) =>
+            renamed === undefined
+              ? { key, predicate, table: table.before.identity }
+              : { key, late: true, predicate, table: live.identity },
         ),
       );
       if (fallback && conversion.convertible) {
         fallbacks.push({
           key,
           predicate: conversion.convertible,
-          table: table.before.identity,
-          update: fallbackUpdate(table.before, pair.before, {
+          table: live.identity,
+          update: fallbackUpdate(live, liveColumn, {
             assigned: fallbackExpression(fallback.literal, typeOf(pair.before), typeOf(pair.after)),
             convertible: conversion.convertible,
           }),
@@ -892,6 +933,360 @@ const typeChangeGuards = (
   }
   return { diagnostics, fallbacks, guards };
 };
+
+/**
+ * The statements of phases 2 to 11 of one migration between two schemas. `fallbacks` follow the
+ * foreign-key drops, `typeGuards` names the guards each table's `ALTER TABLE` drops, and
+ * `splitAdditions` adds columns in a statement of their own.
+ */
+const phaseStatements = (
+  rules: LoweringRules,
+  { after, before, procedures }: Run,
+  {
+    fallbacks = [],
+    splitAdditions = false,
+    typeGuards = new Map(),
+  }: {
+    readonly fallbacks?: readonly PlannedStatement[];
+    readonly splitAdditions?: boolean;
+    readonly typeGuards?: ReadonlyMap<string, readonly string[]>;
+  },
+) =>
+  Effect.gen(function* () {
+    const droppedTables = droppedTablesOf(procedures);
+    const droppedKeys = new Set(droppedTables.map((table) => tableKey(table.identity)));
+    const altered = alteredOf(procedures);
+    const renames = renamesOf([...altered.values()]);
+    const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
+    const statements: PlannedStatement[] = [];
+    const warnings: MigrationWarning[] = [];
+
+    // Phase 2: create and alter databases.
+    for (const procedure of procedures) {
+      if (procedure._tag === "CreateNamespace") {
+        statements.push({
+          _tag: "CreateDatabase",
+          definition: yield* namespaceStatement(procedure.namespace, rules.model.charsets),
+        });
+      } else if (procedure._tag === "AlterNamespace") {
+        const pair = yield* optionsPair(
+          `Database ${procedure.after.name}`,
+          procedure.after.options,
+          rules.model.charsets,
+        );
+        statements.push({ _tag: "AlterDatabase", name: procedure.after.name, ...pair! });
+      }
+    }
+
+    // Phase 3: affected views, dependents first, in one statement.
+    const beforeViews = new Map(
+      (before.views ?? []).map((view) => [tableKey(view.identity), view]),
+    );
+    const afterViews = new Map((after.views ?? []).map((view) => [tableKey(view.identity), view]));
+    const seed = new Set<string>();
+    for (const procedure of procedures) {
+      if (procedure._tag === "DropView") {
+        seed.add(tableKey(procedure.view.identity));
+      } else if (procedure._tag === "ReplaceView") {
+        seed.add(tableKey(procedure.before.identity));
+      }
+    }
+    // Relations whose readers are affected: dropped, renamed, or with any column added, removed,
+    // renamed or changed, since a view's definition is frozen at creation.
+    const changedKeys = new Set(droppedKeys);
+    for (const table of altered.values()) {
+      if (
+        table.before.name !== table.after.name ||
+        table.changes.some((change) =>
+          ["ColumnAdded", "ColumnChanged", "ColumnRemoved", "ColumnRenamed"].includes(change._tag),
+        )
+      ) {
+        changedKeys.add(tableKey(table.before.identity));
+      }
+    }
+    const readers = viewReaders(beforeViews);
+    const affected = affectedViews(readers, changedKeys, seed);
+    const viewDrops: TableIdentity[] = [];
+    {
+      const done = new Set<string>();
+      const visit = (key: string): void => {
+        if (done.has(key)) {
+          return;
+        }
+        done.add(key);
+        for (const reader of readers.get(key) ?? []) {
+          visit(reader);
+        }
+        viewDrops.push(beforeViews.get(key)!.identity);
+      };
+      for (const key of beforeViews.keys()) {
+        if (affected.has(key)) {
+          visit(key);
+        }
+      }
+    }
+    if (viewDrops.length) {
+      statements.push({ _tag: "DropViews", views: viewDrops });
+    }
+
+    // Phase 4: foreign keys dropped, one statement per table in `before` order, under their
+    // `before` names. Those of surviving tables that phase 9 adds back are kept by `after` key
+    // and folded `after` name.
+    const foreignKeyDrops = new Map<string, string[]>();
+    const foreignKeyAdds = new Map<string, Set<string>>();
+    const dropForeignKey = (table: TableIdentity, name: string) => {
+      const key = tableKey(table);
+      foreignKeyDrops.set(key, [...(foreignKeyDrops.get(key) ?? []), name]);
+    };
+    const addForeignKey = (table: TableIdentity, name: string) => {
+      const key = tableKey(table);
+      foreignKeyAdds.set(key, new Set([...(foreignKeyAdds.get(key) ?? []), foldKey(name)]));
+    };
+    // Changed foreign keys: removed, changed or recreated ones (the physical diff), and equal
+    // ones that use a retyped column on either side or reference a key phase 7 drops.
+    const byBefore = new Map(
+      [...altered.values()].map((table) => [tableKey(table.before.identity), table]),
+    );
+    const afterTables = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
+    const retyped = new Map<string, Set<string>>();
+    const keysDropped = new Map<string, readonly (readonly string[])[]>();
+    for (const [key, table] of altered) {
+      retyped.set(
+        key,
+        new Set(
+          table.changes.flatMap((change) =>
+            (change._tag === "ColumnChanged" || change._tag === "ColumnRenamed") &&
+            !schemaValueEqual(change.before.dataType, change.after.dataType)
+              ? [change.after.key]
+              : [],
+          ),
+        ),
+      );
+      keysDropped.set(key, keysDroppedBy(rules, table, renames));
+    }
+    for (const table of before.tables) {
+      const beforeKey = tableKey(table.identity);
+      if (droppedKeys.has(beforeKey)) {
+        continue;
+      }
+      const alteration = byBefore.get(beforeKey);
+      const target = alteration?.after ?? afterTables.get(beforeKey);
+      if (target === undefined) {
+        continue;
+      }
+      const afterKey = tableKey(target.identity);
+      const diff =
+        alteration === undefined ? undefined : constraintDiff(rules, alteration, renames);
+      const changed = new Set<string>();
+      for (const entry of diff?.drops ?? []) {
+        if (entry.constraint.kind === "ForeignKey") {
+          changed.add(foldKey(entry.name));
+          dropForeignKey(table.identity, entry.original);
+        }
+      }
+      for (const item of diff?.adds ?? []) {
+        if (item.kind === "ForeignKey") {
+          addForeignKey(target.identity, constraintName(item));
+        }
+      }
+      for (const entry of liveConstraints(rules, table, target, renames)) {
+        const item = entry.constraint;
+        if (item.kind !== "ForeignKey" || changed.has(foldKey(entry.name))) {
+          continue;
+        }
+        const columns = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+        const referencedKey = tableKey(foreignKeyTarget(item));
+        const own = columns(item.properties["columns"]);
+        const referenced = columns(item.properties["referencedColumns"]);
+        const usesRetyped =
+          own.some((column) => retyped.get(afterKey)?.has(column)) ||
+          referenced.some((column) => retyped.get(referencedKey)?.has(column));
+        const losesKey = (keysDropped.get(referencedKey) ?? []).some(
+          (key) =>
+            key.length >= referenced.length &&
+            referenced.every((column, index) => key[index] === column),
+        );
+        if (usesRetyped || losesKey) {
+          dropForeignKey(table.identity, entry.original);
+          addForeignKey(target.identity, entry.name);
+        }
+      }
+    }
+    // Foreign keys that connect dropped tables in a cycle.
+    const drops = foreignKeyOrder(droppedTables);
+    for (const [table, item] of drops.cyclic) {
+      dropForeignKey(
+        table.identity,
+        constraintNames(table, rules.derivedNames).find((entry) => entry.constraint === item)!.name,
+      );
+    }
+    for (const table of before.tables) {
+      const names = foreignKeyDrops.get(tableKey(table.identity));
+      if (names !== undefined) {
+        statements.push({
+          _tag: "AlterTable",
+          actions: names.map((name) => ({ _tag: "DropForeignKey", name })),
+          table: table.identity,
+        });
+      }
+    }
+
+    // Then the type-change fallbacks: no foreign key is left to fire, and nothing is dropped yet.
+    statements.push(...fallbacks);
+
+    // Phase 5: drop tables, children first, in one statement or one per table (the profile's
+    // `dropTables` form).
+    if (droppedTables.length) {
+      const tables = drops.ordered.toReversed().map((table) => table.identity);
+      if (rules.dropTables === "perTable") {
+        statements.push(
+          ...tables.map((table): PlannedStatement => ({ _tag: "DropTables", tables: [table] })),
+        );
+      } else {
+        statements.push({ _tag: "DropTables", tables });
+      }
+      for (const table of tables) {
+        warnings.push({
+          code: "TableDataLoss",
+          message: `Dropping table ${relationLabel(table)} removes all its data.`,
+          table,
+        });
+      }
+    }
+
+    // Phase 6: rename tables, in one statement. A rename never moves a table between databases.
+    const renamed = [...altered.values()].filter((table) => table.before.name !== table.after.name);
+    if (renamed.length) {
+      statements.push({
+        _tag: "RenameTables",
+        pairs: renamed.map((table) => [table.before.identity, table.after.name] as const),
+      });
+    }
+
+    // Phase 7: alter surviving tables, one statement each, in model order. The supporting
+    // indexes of the foreign keys phase 9 adds back are rebuilt explicitly, so the server keeps
+    // their names (an index it generated would take the constraint's name).
+    const beforeTables = new Map(before.tables.map((table) => [tableKey(table.identity), table]));
+    for (const table of after.tables) {
+      const key = tableKey(table.identity);
+      const added = foreignKeyAdds.get(key) ?? new Set<string>();
+      const keyColumns = constraintNames(table, rules.derivedNames).flatMap(
+        ({ constraint, kind, name }) =>
+          kind === "ForeignKey" &&
+          added.has(foldKey(name)) &&
+          Array.isArray(constraint.properties["columns"])
+            ? [constraint.properties["columns"].map(String)]
+            : [],
+      );
+      const rebuilt = new Set(
+        supportIndexes(table, rules.model.usableKeyPart)
+          .filter((index) => {
+            const columns = index.terms.map((term) =>
+              isRecord(term) ? String(term["column"]) : "",
+            );
+            return keyColumns.some((own) => own.every((column, at) => columns[at] === column));
+          })
+          .map((index) => foldKey(index.name)),
+      );
+      const source = beforeTables.get(key);
+      const alteration =
+        altered.get(key) ??
+        (rebuilt.size && source !== undefined
+          ? { after: table, before: source, changes: [] }
+          : undefined);
+      if (alteration !== undefined) {
+        const result = yield* alterActions(rules, alteration, renames, rebuilt);
+        const actions = [
+          ...(typeGuards.get(key) ?? []).map((name) => ({ _tag: "DropCheck" as const, name })),
+          ...result.actions,
+        ];
+        // A column added in the statement that renames another takes that column's key parts.
+        const groups = splitAdditions
+          ? [
+              actions.filter((action) => action._tag !== "AddColumn"),
+              actions.filter((action) => action._tag === "AddColumn"),
+            ]
+          : [actions];
+        for (const group of groups) {
+          const statement = alterStatement(table.identity, group);
+          if (statement !== undefined) {
+            statements.push(statement);
+          }
+        }
+        warnings.push(...result.warnings);
+      }
+    }
+
+    // Phase 8: create tables, referenced tables first. Foreign keys to tables that exist by
+    // then are inline; those that close a cycle among new tables wait for phase 9.
+    const createdKeys = new Set(
+      procedures.flatMap((procedure) =>
+        procedure._tag === "CreateTable" ? [tableKey(procedure.table.identity)] : [],
+      ),
+    );
+    const creates = foreignKeyOrder(
+      after.tables.filter((table) => createdKeys.has(tableKey(table.identity))),
+    );
+    const deferred = new Set(creates.cyclic.map(([, item]) => item));
+    for (const table of creates.ordered) {
+      statements.push({
+        _tag: "CreateTable",
+        definition: yield* createTableSyntax(rules, table, declared, deferred),
+      });
+    }
+
+    // Phase 9: foreign keys added, one statement per table: the deferred ones of new tables in
+    // creation order, then those of surviving tables in model order.
+    const surviving = after.tables.filter((table) => !createdKeys.has(tableKey(table.identity)));
+    for (const table of [...creates.ordered, ...surviving]) {
+      const added = foreignKeyAdds.get(tableKey(table.identity)) ?? new Set<string>();
+      const names = new Map(
+        constraintNames(table, rules.derivedNames).map((item) => [item.constraint, item.name]),
+      );
+      const items = foreignKeysOf(table).filter(
+        (item) => deferred.has(item) || added.has(foldKey(names.get(item)!)),
+      );
+      if (items.length) {
+        statements.push({
+          _tag: "AlterTable",
+          actions: yield* Effect.forEach(items, (item) =>
+            Effect.map(foreignKeySyntax(rules, table, item, declared), (element) => ({
+              _tag: "AddForeignKey" as const,
+              element,
+            })),
+          ),
+          table: table.identity,
+        });
+      }
+    }
+
+    // Phase 10: create views, dependencies first: new, replaced, and dropped in phase 3 but
+    // still desired.
+    const viewCreates = new Set([...affected].filter((key) => afterViews.has(key)));
+    for (const procedure of procedures) {
+      if (procedure._tag === "CreateView") {
+        viewCreates.add(tableKey(procedure.view.identity));
+      } else if (procedure._tag === "ReplaceView") {
+        viewCreates.add(tableKey(procedure.after.identity));
+      }
+    }
+    const views = yield* viewsInDependencyOrder(
+      yield* Effect.forEach([...afterViews.values()], (view) => viewSyntax(view, declared)),
+    );
+    for (const definition of views) {
+      if (viewCreates.has(tableKey(relationIdentity(definition.database, definition.name)))) {
+        statements.push({ _tag: "CreateView", definition });
+      }
+    }
+
+    // Phase 11: drop databases after every object they contained.
+    for (const procedure of procedures) {
+      if (procedure._tag === "DropNamespace") {
+        statements.push({ _tag: "DropDatabase", name: procedure.namespace.name });
+      }
+    }
+    return { statements, warnings };
+  });
 
 /** `lowerMigration` under a lowering profile. */
 export const lowerMigrationOf = (
@@ -908,9 +1303,10 @@ export const lowerMigrationOf = (
     if (externalProcedures.length) {
       return yield* fail(externalProcedures);
     }
-    const migrated = rules.dataStatements ? migrateRefusals(migration) : [];
-    if (migrated.length) {
-      return yield* Effect.fail(new SchemaDiffError({ diagnostics: migrated }));
+    const migrated = rules.dataStatements ? migratedOf(migration) : undefined;
+    const refused = migrated === undefined ? [] : migrateRefusals(migration, migrated);
+    if (refused.length) {
+      return yield* Effect.fail(new SchemaDiffError({ diagnostics: refused }));
     }
     const procedures = migration.procedures;
     const virtualTables = virtualTableObjects(before, after);
@@ -940,18 +1336,10 @@ export const lowerMigrationOf = (
         }),
       );
     }
-    const droppedTables = procedures.flatMap((procedure) =>
-      procedure._tag === "DropTable" ? [procedure.table] : [],
+    const droppedKeys = new Set(
+      droppedTablesOf(procedures).map((table) => tableKey(table.identity)),
     );
-    const droppedKeys = new Set(droppedTables.map((table) => tableKey(table.identity)));
-    const altered = new Map(
-      procedures.flatMap((procedure): (readonly [string, AlteredTable])[] =>
-        procedure._tag === "AlterTable" || procedure._tag === "RenameTable"
-          ? [[tableKey(procedure.after.identity), procedure]]
-          : [],
-      ),
-    );
-    const renames = renamesOf([...altered.values()]);
+    const altered = alteredOf(procedures);
 
     const early: MigrationDiagnostic[] = [
       ...procedures.flatMap(procedureDiagnostics),
@@ -1150,379 +1538,65 @@ export const lowerMigrationOf = (
     if (derived.length) {
       return yield* fail(derived);
     }
-    const typeChanges = typeChangeGuards(rules, migration, before, after, altered);
+    const expansion =
+      migrated === undefined ? undefined : expansionOf(rules, migration, migrated, before, after);
+    if (expansion?.diagnostics.length) {
+      return yield* fail(expansion.diagnostics);
+    }
+    const typeChanges = typeChangeGuards(rules, migration, before, after, altered, expansion);
     if (typeChanges.diagnostics.length) {
       return yield* fail(typeChanges.diagnostics);
     }
 
-    const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
-    const statements: PlannedStatement[] = [];
-    const warnings: MigrationWarning[] = [];
-
-    // Phase 1: drop guards, numbered per script. The check fails on a row or a non-NULL value
-    // and keeps data out until the drop, which removes it.
-    for (const [index, guard] of (migration.dropGuards ?? []).entries()) {
-      statements.push({
+    const declaredGuards = [...(migration.dropGuards ?? []).entries()].map(
+      // Drop guards are numbered per script. The check fails on a row or a non-NULL value and
+      // keeps data out until the drop, which removes it.
+      ([index, guard]): PlannedStatement => ({
         _tag: "Guard",
         ...(guard.column === undefined ? {} : { column: guard.column }),
         name: guardName(index + 1),
         table: guard.table,
-      });
-    }
-
-    // Then the type-change guards, on the names before the migration, in the same sequence. The
-    // ALTER TABLE of phase 7 that converts the column drops them.
+      }),
+    );
+    // Then the type-change guards, in the same sequence: on the names before the migration, except
+    // those of a column that expand renames, which open contract. The ALTER TABLE that converts
+    // the column drops them.
     const typeGuards = new Map<string, string[]>();
-    let guards = migration.dropGuards?.length ?? 0;
-    for (const { key, predicate, table } of typeChanges.guards) {
+    let guards = declaredGuards.length;
+    const guard = ({ key, predicate, table }: TypeGuard): PlannedStatement => {
       guards += 1;
       const name = guardName(guards);
       typeGuards.set(key, [...(typeGuards.get(key) ?? []), name]);
-      statements.push({ _tag: "Guard", name, predicate, table });
-    }
-
-    // Phase 2: create and alter databases.
-    for (const procedure of procedures) {
-      if (procedure._tag === "CreateNamespace") {
-        statements.push({
-          _tag: "CreateDatabase",
-          definition: yield* namespaceStatement(procedure.namespace, rules.model.charsets),
-        });
-      } else if (procedure._tag === "AlterNamespace") {
-        const pair = yield* optionsPair(
-          `Database ${procedure.after.name}`,
-          procedure.after.options,
-          rules.model.charsets,
-        );
-        statements.push({ _tag: "AlterDatabase", name: procedure.after.name, ...pair! });
-      }
-    }
-
-    // Phase 3: affected views, dependents first, in one statement.
-    const beforeViews = new Map(
-      (before.views ?? []).map((view) => [tableKey(view.identity), view]),
-    );
-    const afterViews = new Map((after.views ?? []).map((view) => [tableKey(view.identity), view]));
-    const affected = new Set<string>();
-    for (const procedure of procedures) {
-      if (procedure._tag === "DropView") {
-        affected.add(tableKey(procedure.view.identity));
-      } else if (procedure._tag === "ReplaceView") {
-        affected.add(tableKey(procedure.before.identity));
-      }
-    }
-    // Relations whose readers are affected: dropped, renamed, or with any column added, removed,
-    // renamed or changed, since a view's definition is frozen at creation.
-    const changedKeys = new Set(droppedKeys);
-    for (const table of altered.values()) {
-      if (
-        table.before.name !== table.after.name ||
-        table.changes.some((change) =>
-          ["ColumnAdded", "ColumnChanged", "ColumnRemoved", "ColumnRenamed"].includes(change._tag),
-        )
-      ) {
-        changedKeys.add(tableKey(table.before.identity));
-      }
-    }
-    const readers = new Map<string, string[]>();
-    for (const [key, view] of beforeViews) {
-      for (const target of viewReads(view)) {
-        const targetKey = tableKey(target);
-        readers.set(targetKey, [...(readers.get(targetKey) ?? []), key]);
-        if (changedKeys.has(targetKey)) {
-          affected.add(key);
-        }
-      }
-    }
-    // A Set visits the members added while iterating it.
-    for (const key of affected) {
-      const pending = [key];
-      while (pending.length) {
-        for (const reader of readers.get(pending.pop()!) ?? []) {
-          if (!affected.has(reader)) {
-            affected.add(reader);
-            pending.push(reader);
-          }
-        }
-      }
-    }
-    const viewDrops: TableIdentity[] = [];
-    {
-      const done = new Set<string>();
-      const visit = (key: string): void => {
-        if (done.has(key)) {
-          return;
-        }
-        done.add(key);
-        for (const reader of readers.get(key) ?? []) {
-          visit(reader);
-        }
-        viewDrops.push(beforeViews.get(key)!.identity);
-      };
-      for (const key of beforeViews.keys()) {
-        if (affected.has(key)) {
-          visit(key);
-        }
-      }
-    }
-    if (viewDrops.length) {
-      statements.push({ _tag: "DropViews", views: viewDrops });
-    }
-
-    // Phase 4: foreign keys dropped, one statement per table in `before` order, under their
-    // `before` names. Those of surviving tables that phase 9 adds back are kept by `after` key
-    // and folded `after` name.
-    const foreignKeyDrops = new Map<string, string[]>();
-    const foreignKeyAdds = new Map<string, Set<string>>();
-    const dropForeignKey = (table: TableIdentity, name: string) => {
-      const key = tableKey(table);
-      foreignKeyDrops.set(key, [...(foreignKeyDrops.get(key) ?? []), name]);
+      return { _tag: "Guard", name, predicate, table };
     };
-    const addForeignKey = (table: TableIdentity, name: string) => {
-      const key = tableKey(table);
-      foreignKeyAdds.set(key, new Set([...(foreignKeyAdds.get(key) ?? []), foldKey(name)]));
+    const leading = [
+      ...declaredGuards,
+      ...typeChanges.guards.filter((item) => !item.late).map(guard),
+    ];
+    const late = typeChanges.guards.filter((item) => item.late).map(guard);
+    // Each fallback with its failure guard, which can only be added once every value converts.
+    const fallbacks = typeChanges.fallbacks.flatMap(({ update, ...item }) => [
+      { _tag: "Update" as const, definition: update },
+      guard(item),
+    ]);
+
+    if (expansion === undefined) {
+      const plan = yield* phaseStatements(
+        rules,
+        { after, before, procedures },
+        { fallbacks, typeGuards },
+      );
+      return { statements: [...leading, ...plan.statements], warnings: plan.warnings };
+    }
+    const expand = yield* phaseStatements(rules, expansion.expand, { splitAdditions: true });
+    const contract = yield* phaseStatements(rules, expansion.contract, { fallbacks, typeGuards });
+    return {
+      phases: {
+        contract: leading.length + expand.statements.length,
+        ...(expansion.recreated.length ? { recreated: expansion.recreated } : {}),
+        subjects: expansion.subjects,
+      },
+      statements: [...leading, ...expand.statements, ...late, ...contract.statements],
+      warnings: [...expand.warnings, ...contract.warnings],
     };
-    // Changed foreign keys: removed, changed or recreated ones (the physical diff), and equal
-    // ones that use a retyped column on either side or reference a key phase 7 drops.
-    const byBefore = new Map(
-      [...altered.values()].map((table) => [tableKey(table.before.identity), table]),
-    );
-    const afterTables = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
-    const retyped = new Map<string, Set<string>>();
-    const keysDropped = new Map<string, readonly (readonly string[])[]>();
-    for (const [key, table] of altered) {
-      retyped.set(
-        key,
-        new Set(
-          table.changes.flatMap((change) =>
-            (change._tag === "ColumnChanged" || change._tag === "ColumnRenamed") &&
-            !schemaValueEqual(change.before.dataType, change.after.dataType)
-              ? [change.after.key]
-              : [],
-          ),
-        ),
-      );
-      keysDropped.set(key, keysDroppedBy(rules, table, renames));
-    }
-    for (const table of before.tables) {
-      const beforeKey = tableKey(table.identity);
-      if (droppedKeys.has(beforeKey)) {
-        continue;
-      }
-      const alteration = byBefore.get(beforeKey);
-      const target = alteration?.after ?? afterTables.get(beforeKey);
-      if (target === undefined) {
-        continue;
-      }
-      const afterKey = tableKey(target.identity);
-      const diff =
-        alteration === undefined ? undefined : constraintDiff(rules, alteration, renames);
-      const changed = new Set<string>();
-      for (const entry of diff?.drops ?? []) {
-        if (entry.constraint.kind === "ForeignKey") {
-          changed.add(foldKey(entry.name));
-          dropForeignKey(table.identity, entry.original);
-        }
-      }
-      for (const item of diff?.adds ?? []) {
-        if (item.kind === "ForeignKey") {
-          addForeignKey(target.identity, constraintName(item));
-        }
-      }
-      for (const entry of liveConstraints(rules, table, target, renames)) {
-        const item = entry.constraint;
-        if (item.kind !== "ForeignKey" || changed.has(foldKey(entry.name))) {
-          continue;
-        }
-        const columns = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
-        const referencedKey = tableKey(foreignKeyTarget(item));
-        const own = columns(item.properties["columns"]);
-        const referenced = columns(item.properties["referencedColumns"]);
-        const usesRetyped =
-          own.some((column) => retyped.get(afterKey)?.has(column)) ||
-          referenced.some((column) => retyped.get(referencedKey)?.has(column));
-        const losesKey = (keysDropped.get(referencedKey) ?? []).some(
-          (key) =>
-            key.length >= referenced.length &&
-            referenced.every((column, index) => key[index] === column),
-        );
-        if (usesRetyped || losesKey) {
-          dropForeignKey(table.identity, entry.original);
-          addForeignKey(target.identity, entry.name);
-        }
-      }
-    }
-    // Foreign keys that connect dropped tables in a cycle.
-    const drops = foreignKeyOrder(droppedTables);
-    for (const [table, item] of drops.cyclic) {
-      dropForeignKey(
-        table.identity,
-        constraintNames(table, rules.derivedNames).find((entry) => entry.constraint === item)!.name,
-      );
-    }
-    for (const table of before.tables) {
-      const names = foreignKeyDrops.get(tableKey(table.identity));
-      if (names !== undefined) {
-        statements.push({
-          _tag: "AlterTable",
-          actions: names.map((name) => ({ _tag: "DropForeignKey", name })),
-          table: table.identity,
-        });
-      }
-    }
-
-    // Then each fallback with its failure guard, which can only be added once every value converts:
-    // no foreign key is left to fire, and nothing is dropped yet.
-    for (const { key, predicate, table, update } of typeChanges.fallbacks) {
-      guards += 1;
-      const name = guardName(guards);
-      typeGuards.set(key, [...(typeGuards.get(key) ?? []), name]);
-      statements.push(
-        { _tag: "Update", definition: update },
-        { _tag: "Guard", name, predicate, table },
-      );
-    }
-
-    // Phase 5: drop tables, children first, in one statement or one per table (the profile's
-    // `dropTables` form).
-    if (droppedTables.length) {
-      const tables = drops.ordered.toReversed().map((table) => table.identity);
-      if (rules.dropTables === "perTable") {
-        statements.push(
-          ...tables.map((table): PlannedStatement => ({ _tag: "DropTables", tables: [table] })),
-        );
-      } else {
-        statements.push({ _tag: "DropTables", tables });
-      }
-      for (const table of tables) {
-        warnings.push({
-          code: "TableDataLoss",
-          message: `Dropping table ${relationLabel(table)} removes all its data.`,
-          table,
-        });
-      }
-    }
-
-    // Phase 6: rename tables, in one statement. A rename never moves a table between databases.
-    const renamed = [...altered.values()].filter((table) => table.before.name !== table.after.name);
-    if (renamed.length) {
-      statements.push({
-        _tag: "RenameTables",
-        pairs: renamed.map((table) => [table.before.identity, table.after.name] as const),
-      });
-    }
-
-    // Phase 7: alter surviving tables, one statement each, in model order. The supporting
-    // indexes of the foreign keys phase 9 adds back are rebuilt explicitly, so the server keeps
-    // their names (an index it generated would take the constraint's name).
-    const beforeTables = new Map(before.tables.map((table) => [tableKey(table.identity), table]));
-    for (const table of after.tables) {
-      const key = tableKey(table.identity);
-      const added = foreignKeyAdds.get(key) ?? new Set<string>();
-      const keyColumns = constraintNames(table, rules.derivedNames).flatMap(
-        ({ constraint, kind, name }) =>
-          kind === "ForeignKey" &&
-          added.has(foldKey(name)) &&
-          Array.isArray(constraint.properties["columns"])
-            ? [constraint.properties["columns"].map(String)]
-            : [],
-      );
-      const rebuilt = new Set(
-        supportIndexes(table, rules.model.usableKeyPart)
-          .filter((index) => {
-            const columns = index.terms.map((term) =>
-              isRecord(term) ? String(term["column"]) : "",
-            );
-            return keyColumns.some((own) => own.every((column, at) => columns[at] === column));
-          })
-          .map((index) => foldKey(index.name)),
-      );
-      const source = beforeTables.get(key);
-      const alteration =
-        altered.get(key) ??
-        (rebuilt.size && source !== undefined
-          ? { after: table, before: source, changes: [] }
-          : undefined);
-      if (alteration !== undefined) {
-        const result = yield* alterActions(rules, alteration, renames, rebuilt);
-        const statement = alterStatement(table.identity, [
-          ...(typeGuards.get(key) ?? []).map((name) => ({ _tag: "DropCheck" as const, name })),
-          ...result.actions,
-        ]);
-        if (statement !== undefined) {
-          statements.push(statement);
-        }
-        warnings.push(...result.warnings);
-      }
-    }
-
-    // Phase 8: create tables, referenced tables first. Foreign keys to tables that exist by
-    // then are inline; those that close a cycle among new tables wait for phase 9.
-    const createdKeys = new Set(
-      procedures.flatMap((procedure) =>
-        procedure._tag === "CreateTable" ? [tableKey(procedure.table.identity)] : [],
-      ),
-    );
-    const creates = foreignKeyOrder(
-      after.tables.filter((table) => createdKeys.has(tableKey(table.identity))),
-    );
-    const deferred = new Set(creates.cyclic.map(([, item]) => item));
-    for (const table of creates.ordered) {
-      statements.push({
-        _tag: "CreateTable",
-        definition: yield* createTableSyntax(rules, table, declared, deferred),
-      });
-    }
-
-    // Phase 9: foreign keys added, one statement per table: the deferred ones of new tables in
-    // creation order, then those of surviving tables in model order.
-    const surviving = after.tables.filter((table) => !createdKeys.has(tableKey(table.identity)));
-    for (const table of [...creates.ordered, ...surviving]) {
-      const added = foreignKeyAdds.get(tableKey(table.identity)) ?? new Set<string>();
-      const names = new Map(
-        constraintNames(table, rules.derivedNames).map((item) => [item.constraint, item.name]),
-      );
-      const items = foreignKeysOf(table).filter(
-        (item) => deferred.has(item) || added.has(foldKey(names.get(item)!)),
-      );
-      if (items.length) {
-        statements.push({
-          _tag: "AlterTable",
-          actions: yield* Effect.forEach(items, (item) =>
-            Effect.map(foreignKeySyntax(rules, table, item, declared), (element) => ({
-              _tag: "AddForeignKey" as const,
-              element,
-            })),
-          ),
-          table: table.identity,
-        });
-      }
-    }
-
-    // Phase 10: create views, dependencies first: new, replaced, and dropped in phase 3 but
-    // still desired.
-    const viewCreates = new Set([...affected].filter((key) => afterViews.has(key)));
-    for (const procedure of procedures) {
-      if (procedure._tag === "CreateView") {
-        viewCreates.add(tableKey(procedure.view.identity));
-      } else if (procedure._tag === "ReplaceView") {
-        viewCreates.add(tableKey(procedure.after.identity));
-      }
-    }
-    const views = yield* viewsInDependencyOrder(
-      yield* Effect.forEach([...afterViews.values()], (view) => viewSyntax(view, declared)),
-    );
-    for (const definition of views) {
-      if (viewCreates.has(tableKey(relationIdentity(definition.database, definition.name)))) {
-        statements.push({ _tag: "CreateView", definition });
-      }
-    }
-
-    // Phase 11: drop databases after every object they contained.
-    for (const procedure of procedures) {
-      if (procedure._tag === "DropNamespace") {
-        statements.push({ _tag: "DropDatabase", name: procedure.namespace.name });
-      }
-    }
-    return { statements, warnings };
   });
