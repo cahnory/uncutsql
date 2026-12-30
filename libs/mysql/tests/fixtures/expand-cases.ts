@@ -398,7 +398,70 @@ export const autoIncrementRemoved: ExpandCase = {
   seed: "INSERT INTO t VALUES (1, 8)",
 };
 
+const listed = (first: number | string, second: number | string) => ({
+  users: [
+    [first, "b"],
+    [second, "a"],
+  ],
+});
+
+export const autoIncrementKeyless: ExpandCase = {
+  after: "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(10))",
+  before: "CREATE TABLE users (id VARCHAR(10), name VARCHAR(10))",
+  counters: { up: ["users"] },
+  downFill: "UPDATE users SET id = __uncutsql_old_id;",
+  fill: "UPDATE users SET id = CAST(__uncutsql_old_id AS SIGNED);",
+  name: "a keyless VARCHAR column retyped to an AUTO_INCREMENT key",
+  resolutions: { "users.id": migrate },
+  rows: { down: listed("1", "2"), up: listed(1, 2) },
+  seed: "INSERT INTO users VALUES ('2', 'a'), ('1', 'b')",
+};
+
+const sequenced = {
+  t: [
+    [1, 2],
+    [2, 1],
+  ],
+};
+
+export const autoIncrementUniqueRemoved: ExpandCase = {
+  after: "CREATE TABLE t (id INT PRIMARY KEY, label INT)",
+  before: "CREATE TABLE t (id INT PRIMARY KEY, seq INT AUTO_INCREMENT UNIQUE)",
+  counters: { down: ["t"] },
+  downFill: "UPDATE t SET seq = label;",
+  fill: "UPDATE t SET label = seq;",
+  name: "a removed unique AUTO_INCREMENT column",
+  resolutions: { "t.seq": migrate },
+  rows: { down: sequenced, up: sequenced },
+  seed: "INSERT INTO t VALUES (1, 2), (2, 1)",
+};
+
+const moodTable = (values: string) =>
+  `CREATE TABLE people (id INT PRIMARY KEY, mood ENUM(${values}) NOT NULL)`;
+const moodRows = (second: string) => ({
+  people: [
+    [1, "ok"],
+    [2, second],
+  ],
+});
+const remapped = (from: string, to: string) =>
+  `UPDATE people SET mood = CASE WHEN __uncutsql_old_mood = '${from}' THEN '${to}' ELSE __uncutsql_old_mood END;`;
+
+export const enumRemoval: ExpandCase = {
+  after: moodTable("'ok', 'meh'"),
+  before: moodTable("'ok', 'sad'"),
+  downFill: remapped("meh", "sad"),
+  fill: remapped("sad", "meh"),
+  name: "a removed ENUM label with an authored remap",
+  resolutions: { "people.mood": migrate },
+  rows: { down: moodRows("sad"), up: moodRows("meh") },
+  seed: "INSERT INTO people VALUES (1, 'ok'), (2, 'sad')",
+};
+
 export const expandCases: readonly ExpandCase[] = [
+  autoIncrementKeyless,
+  autoIncrementUniqueRemoved,
+  enumRemoval,
   reusedByView,
   removedFree,
   cycle,

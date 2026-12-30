@@ -805,10 +805,13 @@ where contract starts.
   target reuses takes `__uncutsql_old_<name>`; a removed table stays until contract. New columns,
   with `FIRST`/`AFTER`, and new tables are relaxed: no `NOT NULL`, `CHECK`, key, index or foreign
   key.
-- An added `AUTO_INCREMENT` column keeps the property, `NOT NULL` and a key it leads in expand,
-  unless the table already has an `AUTO_INCREMENT` column there or the key cannot exist yet (another
-  primary key, a relaxed column in the primary key, a held index name). Contract then adds them,
-  after a `MODIFY … NOT NULL` of its own.
+- An added `AUTO_INCREMENT` column that the fill does not write keeps the property, `NOT NULL` and
+  a key it leads in expand, unless the table already has an `AUTO_INCREMENT` column there or the key
+  cannot exist yet (another primary key, a relaxed column in the primary key, a held index name).
+  Contract then adds them, after a `MODIFY … NOT NULL` of its own, as it does for a column the fill
+  writes: the replacement of a migrated or generated-fill column, or a column of a kept table that a
+  down re-creates. A new column under another name is still numbered in expand, so filling it from a
+  removed column can collide.
 - Expand renames tables with one `RENAME TABLE`, a table's columns with one `ALTER TABLE`, which
   rewrites their readers, and adds columns and their keys in another. A `CHECK` that reads a
   temporarily renamed column is only dropped. Views that read a table expand changes are dropped

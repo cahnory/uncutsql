@@ -9,7 +9,13 @@ import { checkDataFlows, diffStructures, planDatabaseMigration } from "@uncutsql
 import type { DatabaseMigration } from "@uncutsql/core";
 
 import { dialect, encodeMigration, lowerMigration } from "../src/index.ts";
-import { expandCases, guardedRename, keyless, split } from "./fixtures/expand-cases.ts";
+import {
+  enumRemoval,
+  expandCases,
+  guardedRename,
+  keyless,
+  split,
+} from "./fixtures/expand-cases.ts";
 import type { ExpandCase } from "./fixtures/expand-cases.ts";
 import { drafts, filled } from "./native/expand-fill-contract.ts";
 import { modelOf, upMigration } from "./native/migrations.ts";
@@ -25,7 +31,11 @@ const assertModels = (text: string, desired: string) => {
 };
 
 /** What finalize's checks on the net flow (ADR 0048 Decision 7) refuse in `up`. */
-const losses = ({ before, resolutions }: ExpandCase, up: string) => {
+const losses = (
+  { before, resolutions }: ExpandCase,
+  up: string,
+  fitGuard?: typeof dialect.fitGuard,
+) => {
   const parts = [before, up].map((text) => Effect.runSync(dialect.parse(text)));
   const flows = Effect.runSync(dialect.toDataFlow!(dialect.combineSchemas!(parts)));
   return checkDataFlows({
@@ -35,6 +45,7 @@ const losses = ({ before, resolutions }: ExpandCase, up: string) => {
       return { ...(column === undefined ? {} : { column }), resolution, table: { name: name! } };
     }),
     before: flows.filter((flow) => flow.document === 0),
+    ...(fitGuard === undefined ? {} : { fitGuard }),
     flows: flows.filter((flow) => flow.document === 1),
     schema: modelOf(before),
     typeChange: dialect.typeChange,
@@ -89,6 +100,11 @@ for (const item of expandCases) {
     assert.deepEqual(counted(down), item.counters?.down ?? []);
   });
 }
+
+test("the remap of a removed ENUM label needs no fit guard", () => {
+  const up = filled(drafts(enumRemoval).up, enumRemoval.fill);
+  assert.deepEqual(losses(enumRemoval, up, dialect.fitGuard), []);
+});
 
 test("a split is laid out as expand, fill and contract", () => {
   assert.equal(

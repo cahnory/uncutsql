@@ -9,7 +9,12 @@ import type { Connection, RowDataPacket } from "mysql2/promise";
 import { planDownMigration } from "@uncutsql/core";
 
 import { encodeMigration, lowerMigration } from "../../src/index.ts";
-import { autoIncrementKey, expandCases } from "../fixtures/expand-cases.ts";
+import {
+  autoIncrementKey,
+  autoIncrementKeyless,
+  autoIncrementUniqueRemoved,
+  expandCases,
+} from "../fixtures/expand-cases.ts";
 import type { ExpandCase, TableRows } from "../fixtures/expand-cases.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import { setDriverSession } from "./foundations.ts";
@@ -78,6 +83,45 @@ export const registerExpandFillContract = (server: NativeServer, driverSqlMode: 
         assert.deepEqual(
           rows.map((row) => row["id"]),
           [null, null],
+        );
+      });
+    },
+  );
+
+  test(
+    "a partly filled keyless AUTO_INCREMENT retype leaves the other row NULL",
+    { skip: server.skip },
+    async () => {
+      const { up } = drafts(autoIncrementKeyless);
+      const partial = autoIncrementKeyless.fill.replace(";", " WHERE name = 'a';");
+      await withDriver(async (client) => {
+        await client.query(autoIncrementKeyless.before);
+        await client.query(autoIncrementKeyless.seed);
+        await assert.rejects(apply(client, filled(up, partial)), { errno: 1138 });
+        const [rows] = await client.query<RowDataPacket[]>("SELECT id FROM users ORDER BY name");
+        assert.deepEqual(
+          rows.map((row) => row["id"]),
+          [2, null],
+        );
+      });
+    },
+  );
+
+  test(
+    "a partly filled down of a removed unique counter leaves the other row NULL",
+    { skip: server.skip },
+    async () => {
+      const { down, up } = drafts(autoIncrementUniqueRemoved);
+      const partial = autoIncrementUniqueRemoved.downFill!.replace(";", " WHERE id = 1;");
+      await withDriver(async (client) => {
+        await client.query(autoIncrementUniqueRemoved.before);
+        await client.query(autoIncrementUniqueRemoved.seed);
+        await apply(client, filled(up, autoIncrementUniqueRemoved.fill));
+        await assert.rejects(apply(client, filled(down!, partial)), { errno: 1138 });
+        const [rows] = await client.query<RowDataPacket[]>("SELECT seq FROM t ORDER BY id");
+        assert.deepEqual(
+          rows.map((row) => row["seq"]),
+          [2, null],
         );
       });
     },

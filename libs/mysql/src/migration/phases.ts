@@ -137,6 +137,8 @@ interface ColumnPlan {
   readonly added: ReadonlySet<string>;
   /** Source column key → the name expand gives it, when it renames it. */
   readonly names: ReadonlyMap<string, string>;
+  /** The target keys of the columns that replace a carried one, which the fill writes. */
+  readonly replacements: ReadonlySet<string>;
   /** The source keys of the columns renamed to a temporary name. */
   readonly temporary: ReadonlySet<string>;
 }
@@ -172,8 +174,10 @@ const columnPlan = (
   const temporary = new Set<string>();
   /** The target keys that a column of `before` keeps. */
   const kept = new Set<string>();
+  const replacements = new Set<string>();
   for (const column of before.columns) {
     if (carried.has(column.key)) {
+      replacements.add(renamed.get(column.key)?.key ?? column.key);
       if (!targets.has(column.key)) {
         continue;
       }
@@ -208,7 +212,22 @@ const columnPlan = (
     }
   }
   const added = new Set(after.columns.flatMap(({ key }) => (kept.has(key) ? [] : [key])));
-  return { added, names, temporary };
+  return { added, names, replacements, temporary };
+};
+
+/** The columns expand adds to a kept table that the fill does not write. */
+const unwritten = (
+  { after, plan }: KeptTable & { readonly plan: ColumnPlan },
+  recreated: Migrated["recreated"],
+): ReadonlySet<string> => {
+  const table = tableKey(after.identity);
+  const written = new Set(plan.replacements);
+  for (const subject of recreated) {
+    if (!("enum" in subject) && subject.column !== undefined && tableKey(subject.table) === table) {
+      written.add(foldKey(subject.column));
+    }
+  }
+  return new Set([...plan.added].filter((key) => !written.has(key)));
 };
 
 /** A column without the restrictions that the fill's data must satisfy afterwards. */
@@ -262,7 +281,8 @@ const leadingKey = (
 /**
  * `expanded` with `AUTO_INCREMENT`, `NOT NULL` and a leading key on the column of `added` that
  * `target` numbers, unless the table already has an `AUTO_INCREMENT` column or the key cannot exist
- * yet; contract adds them then.
+ * yet; contract adds them then. `added` holds no column that the fill writes: the server would
+ * number its rows before the fill.
  */
 const withAutoIncrement = (
   rules: LoweringRules,
@@ -511,7 +531,7 @@ export const expansionOf = (
         after: setAside(rules, table, existing, diagnostics),
         before: table,
         changes: [],
-        plan: { added: new Set(), names: new Map(), temporary: new Set() },
+        plan: { added: new Set(), names: new Map(), replacements: new Set(), temporary: new Set() },
       });
     }
   }
@@ -544,7 +564,8 @@ export const expansionOf = (
     let expanded = expandedTable(rules, table, change, renames);
     if (change !== undefined) {
       added.set(tableKey(expanded.identity), change.plan.added);
-      expanded = withAutoIncrement(rules, expanded, change.after, change.plan.added);
+      const numberable = unwritten(change, migrated.recreated);
+      expanded = withAutoIncrement(rules, expanded, change.after, numberable);
     }
     return {
       expanded,
