@@ -1309,7 +1309,8 @@ statement order. `statement` is 0-based as in the flow; numbers inside `text` ar
   strongest `blocks`. None for a table the file created.
 - A lock line lists the later statements that write the table (data writes, side writes, rewrites;
   guards excluded); a database lock lists those writing any table. A write to an unknown table counts
-  for every lock.
+  for every lock. A `Lock` with `held: "statement"` ends with its statement: it gets a line at each statement taking it
+  (none for a table the file created), with no later-writes list and no effect on the other locks.
 
 ## Language service contract
 

@@ -111,10 +111,12 @@ export type CostItem =
       readonly table: TableIdentity;
     }
   | { readonly _tag: "IndexBuild"; readonly index: string; readonly table: TableIdentity }
-  /** A lock held until commit. */
+  /** A lock held until commit, or until its statement ends when `held` is `"statement"`. */
   | {
       readonly _tag: "Lock";
       readonly blocks: "reads and writes" | "writes";
+      /** `"statement"`: the lock ends with its statement. Absent: it is held until commit. */
+      readonly held?: "statement";
       /** The dialect's name for the lock mode. */
       readonly mode: string;
       /** Absent: the whole database. */

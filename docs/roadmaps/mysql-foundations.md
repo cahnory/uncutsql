@@ -436,6 +436,7 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] If a reason answers `Guard`, build the temporary-table form inside the group (Decision 7.3, 4.5); otherwise record that none does.
       No reason answers `Guard`, so the temporary-table form and the driver allowlist stay as they are ([reasons](../../libs/mysql/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)).
 - [ ] Structure costs from online DDL: `Rewrite`, `IndexBuild`, `Scan`, `Lock` with the metadata lock mode, each action's algorithm proven natively (Decision 7.4).
+      MYF-08-3 done: a cost `Lock` can end with its statement (`held: "statement"`), and the preview words it ([record](../../libs/core/DEVELOPMENT.md#cost-preview)).
 
 **Planning (2026-12-29):** ADR 0065 Decision 7 "Precisions" records how writes, session reads, combined `ALTER TABLE` actions and locks are answered; no reason is expected to answer `Guard`.
 
