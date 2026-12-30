@@ -22,6 +22,7 @@ import { schemaDigest } from "../src/lock.ts";
 
 // The CLI does not depend on the dialects, so they are loaded from their source.
 const loaders = {
+  mysql: () => import(new URL("../../mysql/src/index.ts", import.meta.url).href),
   postgresql: () => import(new URL("../../postgresql/src/index.ts", import.meta.url).href),
   sqlite: () => import(new URL("../../sqlite/src/index.ts", import.meta.url).href),
 };
@@ -885,7 +886,7 @@ const staleDraft = async (
 };
 
 // ADR 0050 encoding i (6): only a stale draft without data statements is re-parented.
-for (const name of ["sqlite", "postgresql"] as const) {
+for (const name of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${name}: a stale draft is re-parented, or regenerated for its data statements`, async () => {
     const { dialect } = (await loaders[name]()) as { dialect: AnyDialect };
     const directory = mkdtempSync(join(tmpdir(), "uncutsql-stale-"));
@@ -945,7 +946,7 @@ for (const name of ["sqlite", "postgresql"] as const) {
 
 // ADR 0050 Decision 5.2: a stale draft holding data statements is regenerated over the tip, with its
 // authored statements carried.
-for (const name of ["sqlite", "postgresql"] as const) {
+for (const name of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${name}: a stale draft is regenerated with its data statements, or refused`, async () => {
     const { dialect } = (await loaders[name]()) as { dialect: AnyDialect };
     const directory = mkdtempSync(join(tmpdir(), "uncutsql-carry-draft-"));
@@ -1071,7 +1072,8 @@ for (const name of ["sqlite", "postgresql"] as const) {
       writeFileSync(
         path("uncutsql.config.json"),
         JSON.stringify({
-          dialect: name === "sqlite" ? sqliteDialect : postgresqlDialect,
+          dialect: new URL(`../../${name}/src/index.ts`, import.meta.url).href,
+          ...(name === "mysql" ? { experimentalDialect: "mysql" } : {}),
           migrations: "main",
           schema: "schema.sql",
         }),

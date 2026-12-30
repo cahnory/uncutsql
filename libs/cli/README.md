@@ -739,7 +739,7 @@ onto the latest migration when it has no data statements: no `INSERT`, `UPDATE`,
 `TRUNCATE` in up or down, generated ones included. A generated down file that drops a table or column
 has some in its guard.
 
-Otherwise, on SQLite and PostgreSQL with a `schema` path in the configuration, `finalize`
+Otherwise, on SQLite, PostgreSQL and MySQL with a `schema` path in the configuration, `finalize`
 regenerates the draft from the latest migration to your schema files, with the answers of the draft's
 decisions line, and carries the data statements you wrote, as
 [rebase's `regenerate`](#rebase-decisions) does. Other edits of the draft are not kept, and the
@@ -834,17 +834,17 @@ statement decisions. Its answer is one of:
 After choosing `regenerate`, run `--merge-decisions` to get the questions about the generated
 migration, then answer them. Rebase proposes no answers.
 
-`skip` and `retarget` are not supported yet for MySQL, MariaDB and DuckDB. There, only `regenerate`
+`skip` and `retarget` are not supported yet for MariaDB and DuckDB. There, only `regenerate`
 is offered, and a decision file with `skip` or `retarget` stops rebase.
 
 A branch migration that rebase keeps is checked in place: a data statement you wrote in its up or down
 file gets the `Concurrent` and `Analysis` decisions below, where `skip` removes it from the file and
 `retarget` edits it. Generated statements are not asked about. After a decision, rebase writes nothing
 if the migration then fails a check of finalize that it passed before, or gains a finalize question
-without a recorded answer. On MySQL, MariaDB and DuckDB, rebase stops on a kept migration whose up
+without a recorded answer. On MariaDB and DuckDB, rebase stops on a kept migration whose up
 file holds data statements: `skip` them first.
 
-On SQLite and PostgreSQL, `regenerate` carries the data statements you wrote in the migrations it
+On SQLite, PostgreSQL and MySQL, `regenerate` carries the data statements you wrote in the migrations it
 replaces. Generated ones (table copies, guards) are written afresh. The new migration is split into
 expand and contract, with your statements between them: up statements in migration order, down
 statements in reverse order. A `Carried statement` line lists each one. Finalize answers are kept
@@ -864,7 +864,7 @@ gets a `Concurrent` decision, one per statement of an up or down file. Its answe
 | `{ "action": "skip" }`    | Drop it from the new migration. Rebase still stops if values would then be lost unanswered. |
 
 A carried statement that edits a step the new migration generates too (a SQLite rebuild copy, a
-PostgreSQL `ALTER COLUMN … TYPE … USING`), or that writes what a generated statement writes, gets an
+PostgreSQL `ALTER COLUMN … TYPE … USING`, a MySQL `MODIFY`), or that writes what a generated statement writes, gets an
 `Overlap` decision. Its answer is one of:
 
 | Answer                             | Effect                                                                          |
@@ -882,6 +882,8 @@ a value cannot convert or would lose information. A conversion you wrote in the 
 unless it is that same conversion: answer `keep_regenerated` for it. Rebase stops without asking when
 the new migration also changes something else on that table, or any view: rewrite the conversion as a
 fill.
+On MySQL the same holds for a `MODIFY` of your own that replaces the expand and contract of a
+`migrate` answer; the down file converts the column back with the generated, guarded `MODIFY`.
 
 A carried data statement that finalize would judge differently than over its original schema (other
 refusals or questions), or that no longer applies, gets an `Analysis` decision. Its message lists

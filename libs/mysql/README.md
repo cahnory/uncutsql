@@ -203,9 +203,7 @@ where the MySQL differences and limits are listed. Not supported yet:
   server does. Write the conversion (`CAST(n + 1 AS SIGNED)` rather than `n + 1`), and give a
   date-time written into a `TIMESTAMP` its offset (`'2026-01-01 00:00:00+00:00'`). A value that is
   not a literal cannot yet be written into a `TIMESTAMP`, and an omitted column with an expression
-  default is refused too;
-- a stale draft holding data statements, and a `rebase` that has to regenerate a migration
-  holding them.
+  default is refused too.
 
 ## Good to know
 

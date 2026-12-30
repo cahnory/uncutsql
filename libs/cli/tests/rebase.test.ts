@@ -39,7 +39,7 @@ test("sqlite: rebase ignores a draft in the branch and leaves it untouched", (t)
   assert.equal(f.read("migrations", "draft.down.sql").length > 0, true);
 });
 
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${dialect}: rebase renumbers the branch migrations after the target`, (t) => {
     const f = project(t, dialect);
     f.generate("migrations", [a]);
@@ -288,7 +288,7 @@ for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   });
 }
 
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${dialect}: rebase regenerates a statement on a renamed column`, (t) => {
     const f = renamedColumn(t, dialect);
     // The branch adds a table and writes into x, then adds another table.

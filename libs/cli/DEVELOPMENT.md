@@ -412,6 +412,15 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
 
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 
+MySQL does not run these rebase scenarios:
+
+- a concurrent write through a view's trigger: the MySQL dialect models no trigger;
+- an edited rebuild copy, a join or filter in it, and two statements replacing one copy: MySQL
+  rebuilds no table;
+- an edited conversion step without a `migrate` answer: MySQL has no `USING`, so an authored
+  `MODIFY` is the generated one. Under `migrate`, `tests/rebase-acceptance.test.ts` covers it;
+- a down conversion of your own: a `MODIFY` in a down file is the plain conversion, never carried.
+
 ### Stale drafts
 
 [ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decision 5.2 and encodings h and i (6):

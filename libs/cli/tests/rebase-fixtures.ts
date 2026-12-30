@@ -457,8 +457,8 @@ export const guarded = (f: ReturnType<typeof project>, directory: string, schema
 };
 
 /** The target shortens x, which the carried fill reads and writes. */
-export const retypedFill = (t: TestContext) => {
-  const f = project(t, "postgresql");
+export const retypedFill = (t: TestContext, dialect: keyof typeof dialects) => {
+  const f = project(t, dialect);
   const table = (length: number, n = "") =>
     `CREATE TABLE a (id integer, x varchar(${length})${n});`;
   f.generate("migrations", [table(10)]);
