@@ -434,9 +434,9 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 - [x] `fitGuard` with the answers of ADR 0065 Decision 7.2, reading the `mysql:statement IGNORE` table option that MYQ will set; the reason table in `libs/mysql/DEVELOPMENT.md` (ADR 0049 E9).
 - [x] If a reason answers `Guard`, build the temporary-table form inside the group (Decision 7.3, 4.5); otherwise record that none does.
-      No reason answers `Guard`, so the temporary-table form and the driver allowlist stay as they are ([reasons](../../libs/mysql/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)).
+      None does; the temporary-table form and the driver allowlist stay as they are.
 - [x] Structure costs from online DDL: `Rewrite`, `IndexBuild`, `Scan`, `Lock` with the metadata lock mode, each action's algorithm proven natively (Decision 7.4).
-      Done: every action's algorithm is measured natively ([record](../../libs/mysql/DEVELOPMENT.md#costs-adr-0049-decision-7); [lock wording](../../libs/core/DEVELOPMENT.md#cost-preview)).
+      All measured natively ([lock wording](../../libs/core/DEVELOPMENT.md#cost-preview)).
 
 **Status (2026-12-30):** done ([fit guards](../../libs/mysql/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2), [costs](../../libs/mysql/DEVELOPMENT.md#costs-adr-0049-decision-7)).
 
