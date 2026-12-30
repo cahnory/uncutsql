@@ -120,6 +120,33 @@ test("mysql: a SET that may reorder its members is asked about", () => {
   assert.equal(verdict(flowOf("SET('a','b')", "SET('a','b','c')", "v"), "w"), "Fits");
 });
 
+test("mysql: a label the collation may match loosely is not accepted", () => {
+  const roman = "COLLATE utf8mb4_roman_ci";
+  for (const [source, target, expression] of [
+    ["ENUM('é','x')", "ENUM('e','x')"],
+    ["ENUM('ss','x')", "ENUM('ß','x')"],
+    ["ENUM('é','x')", "SET('e','x')"],
+    ["TEXT", "ENUM('e','x')", "CASE WHEN v = '1' THEN 'é' ELSE 'x' END"],
+    [`ENUM('i','x') ${roman}`, `ENUM('j','x') ${roman}`],
+  ] as const) {
+    assert.match(
+      answer(source, target, expression)!,
+      /under the column's collation/,
+      `${source} into ${target}`,
+    );
+  }
+  // A literal alone is no label of the column, so core refuses it without asking the hook.
+  assert.equal(verdict(flowOf("TEXT", "ENUM('e','x')", "'é'"), "w"), "NeverFits");
+  for (const [source, target] of [
+    ["ENUM('é')", "ENUM('é','x')"],
+    ["ENUM('a','b')", "ENUM('a','x')"],
+    ["ENUM('é','x')", "ENUM('e','x') COLLATE utf8mb4_bin"],
+  ] as const) {
+    const found = answer(source, target);
+    assert.ok(found === undefined || found === "NoGuardNeeded", `${source}→${target}: ${found}`);
+  }
+});
+
 /** The hook's answer for a request on `flow`'s column `w`, with a table changed by `change`. */
 const request = (
   expression: string,

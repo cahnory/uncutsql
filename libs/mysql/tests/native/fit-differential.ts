@@ -76,6 +76,8 @@ const columns: readonly Column[] = [
   column("ENUM('ON','x')", "member", ["'ON'", "'x'"]),
   column("SET('a','b','1')", "member", ["''", "'a'", "'a,b'", "'1'"]),
   column("SET('b','a')", "member", ["'a'", "'b,a'"]),
+  column("ENUM('é','ss')", "member", ["'é'", "'ss'"]),
+  column("ENUM('e','ß')", "member", ["'e'", "'ß'"]),
   column("JSON", "other", [`'{"a": 1}'`, "'1'", "'1.5'", `'"x"'`, `'"2020-01-02"'`, "'true'", "'null'", "'\"3\"'", `'"12:00:00"'`, `'"a"'`]),
   column(`ENUM('2020/1/2','{"b":1,"a":2}')`, "member", ["'2020/1/2'", '\'{"b":1,"a":2}\'']),
   column("DATE", "temporal", ["'2020-01-02'", "'1000-01-01'"]),
@@ -243,7 +245,8 @@ const judge = (
   return failures;
 };
 
-const pair = async (client: Connection, source: Column, target: Column) => {
+/** The outcome of each seed of `source`, and of NULL, written into `target`. */
+const outcomesOf = async (client: Connection, source: Column, target: Column) => {
   await client.query("DROP TABLE IF EXISTS t, back");
   await client.query(
     `CREATE TABLE t (id INT PRIMARY KEY, v ${source.type}, w ${target.type}) CHARACTER SET utf8mb4`,
@@ -259,6 +262,11 @@ const pair = async (client: Connection, source: Column, target: Column) => {
   for (const id of seeds.keys()) {
     outcomes.push(await rowOutcome(client, source, target, id));
   }
+  return outcomes;
+};
+
+const pair = async (client: Connection, source: Column, target: Column) => {
+  const outcomes = await outcomesOf(client, source, target);
   const label = `${source.type} into ${target.type}`;
   return judge(
     label,
@@ -268,6 +276,18 @@ const pair = async (client: Connection, source: Column, target: Column) => {
     reasonOf(source.type, target.type),
   );
 };
+
+const roman = "COLLATE utf8mb4_roman_ci";
+
+/** Member pairs whose collation matches a label that is not spelled the same. */
+const loose: readonly (readonly [Column, Column])[] = [
+  [column("ENUM('é','ss')", "member", ["'é'", "'ss'"]), column("ENUM('e','ß')", "member")],
+  [column("ENUM('é','x')", "member", ["'é'", "'x'"]), column("SET('e','x')", "member")],
+  [
+    column(`ENUM('i','x') ${roman}`, "member", ["'i'", "'x'"]),
+    column(`ENUM('j','x') ${roman}`, "member"),
+  ],
+];
 
 interface Literal {
   readonly expression: string;
@@ -355,6 +375,14 @@ export const registerFitDifferential = (server: NativeServer, driverSqlMode: str
       }
     }
     assert.deepEqual(failures, []);
+  });
+
+  native("a label matched loosely by the collation changes a row", async (client) => {
+    for (const [source, target] of loose) {
+      const outcomes = await outcomesOf(client, source, target);
+      const label = `${source.type} into ${target.type}: ${outcomes.join(",")}`;
+      assert.ok(outcomes.includes("changed"), label);
+    }
   });
 
   native("literals and NULL store what the verdict says", async (client) => {

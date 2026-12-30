@@ -340,6 +340,11 @@ const intoText = (
 
 type MemberTarget = Extract<DataType, { readonly name: "enum" | "set" }>;
 
+/** The collations tailored to no language, which equate ASCII text by letter case at most. */
+const untailored = /^(?:ascii_|latin1_|utf8(?:mb3|mb4)_(?:general|unicode|0900|tolower)_)/;
+
+const printableAscii = (value: string): boolean => !/[^\x20-\x7e]/.test(value);
+
 const intoMember = (
   source: Source,
   domain: SemanticValueDomain,
@@ -371,12 +376,20 @@ const intoMember = (
     return binary ? trimmed : trimmed.toLowerCase();
   };
   const labels = new Set(target.values.map(fold));
+  // Whether case and trailing spaces are all that the collation may ignore in an ASCII text. An
+  // undeclared collation is assumed not to be tailored to a language.
+  const folded = target.collation === undefined || untailored.test(target.collation);
+  const asciiLabels = target.values.every(printableAscii);
   const altered = (value: string) => {
-    if (target.values.includes(value)) {
+    // The empty string is the empty SET.
+    if (target.values.includes(value) || (target.name === "set" && value === "")) {
       return false;
     }
+    if (/^\d+$/.test(value) || (!binary && !(folded && asciiLabels && printableAscii(value)))) {
+      return true;
+    }
     const parts = target.name === "set" ? value.split(",") : [value];
-    return parts.every((part) => labels.has(fold(part))) || /^\d+$/.test(value);
+    return parts.every((part) => labels.has(fold(part)));
   };
   return values.some(altered) ? matched : undefined;
 };

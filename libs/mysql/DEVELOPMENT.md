@@ -832,6 +832,10 @@ write is `NoGuardPossible` when any value it may hold is altered. The answers as
 
 - A value of which nothing is known gets every silent row that some type family reaches in the
   column's type: the author writes `CAST(n + 1 AS SIGNED)`.
+- A known label that is not exactly one of the column's is compared by letter case and trailing
+  spaces only when both are ASCII and the collation is undeclared or not tailored to a language;
+  otherwise it is refused, as the collation may match it. An undeclared collation is assumed not to
+  be tailored.
 - Writes differ from `MODIFY`: the answers rest on `INSERT` and `UPDATE` probes only.
 - `IGNORE` is refused by the parser; the queries roadmap sets the option.
 - A literal with an offset and more fraction digits than the column is refused as altered. When it
