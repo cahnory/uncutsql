@@ -147,7 +147,9 @@ in backticks.
 Changes are made in place with `ALTER TABLE`, one statement per table where possible: adding,
 dropping, renaming, modifying and moving columns (`FIRST` / `AFTER`), indexes, primary keys,
 `CHECK` and foreign keys, and character set changes. Tables are renamed with `RENAME TABLE`.
-Views over changed tables are recreated. Every `CHECK` and foreign key gets an explicit name,
+`generate` and `finalize`
+print what a migration may cost on a database that holds data
+([Cost preview](../cli/README.md#cost-preview)). Views over changed tables are recreated. Every `CHECK` and foreign key gets an explicit name,
 and the index that InnoDB needs for each foreign key is declared explicitly, so the database
 ends up exactly as described.
 

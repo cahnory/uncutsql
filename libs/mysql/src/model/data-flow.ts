@@ -14,6 +14,7 @@ import {
 } from "@uncutsql/core";
 import type {
   ColumnRef,
+  CostItem,
   DatabaseColumn,
   DatabaseTable,
   DataFlow,
@@ -27,6 +28,7 @@ import type {
 import { uniqueSorted } from "@uncutsql/core/utils";
 
 import type { AlterTable, AlterTableAction } from "../codecs/alter-table.ts";
+import type { CreateIndex } from "../codecs/create-index.ts";
 import type { ColumnDefinition } from "../codecs/create-table/types.ts";
 import type { DataStatement, Insert, Update } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -35,6 +37,7 @@ import { statementLocation } from "../documents.ts";
 import { guardPredicates, typeConversion } from "../migration/type-change.ts";
 import { referencesTable, targetOf } from "./alterations.ts";
 import { expressionColumns } from "./constraints.ts";
+import { structureCosts } from "./data-flow-costs.ts";
 import {
   constantOf,
   domainOfType,
@@ -444,9 +447,11 @@ const typeGuardOf = (
   return undefined;
 };
 
-const guardFlow = (guard: NonNullable<DataFlow["guard"]>): Flow => ({
+/** The flow of a generated guard, which runs for its scan beside what its `ADD CHECK` costs. */
+const guardFlow = (guard: NonNullable<DataFlow["guard"]>, costs: readonly CostItem[]): Flow => ({
   _tag: "DataFlow",
   assignments: [],
+  costs: [...costs, { _tag: "Scan", reason: "guard", table: guard.table! }],
   guard,
   mayAbort: true,
   reads:
@@ -705,11 +710,14 @@ export const flowCollector = (statements: readonly Statement[]) => {
     const structural = (
       steps: () => readonly StructureStep[],
       touches: readonly TableIdentity[] = [],
+      costs: () => readonly CostItem[] = () => [],
     ) => {
       return () => {
         const found = steps();
+        const cost = costs();
         flows.push({
           _tag: "StructureFlow",
+          ...(cost.length ? { costs: cost } : {}),
           steps: found,
           ...(!found.length && touches.length ? { touches } : {}),
           ...location,
@@ -718,6 +726,15 @@ export const flowCollector = (statements: readonly Statement[]) => {
     };
     const identityOf = (item: { readonly database?: string; readonly name: string }) =>
       relationIdentity(item.database, item.name);
+    /** Reads the table before `altering` applies; the result gives its costs once it applied. */
+    const costsOf = (altering: AlterTable | CreateIndex, identity: TableIdentity) => {
+      const before = structure.table(identity);
+      const costs = before && structureCosts(altering, before);
+      return () => {
+        const after = structure.table(identity);
+        return costs && after ? costs(after) : [];
+      };
+    };
     const dropped = (tables: readonly TableIdentity[]) =>
       structural(() => tables.map((table): StructureStep => ({ _tag: "TableDropped", table })));
     switch (statement._tag) {
@@ -769,8 +786,9 @@ export const flowCollector = (statements: readonly Statement[]) => {
           before &&
           (guardOf(statement, before.identity) ??
             typeGuardOf(statement, before, documentRest(position)));
+        const costs = costsOf(statement, identity);
         if (guard) {
-          return () => void flows.push({ ...guardFlow(guard), ...location });
+          return () => void flows.push({ ...guardFlow(guard, costs()), ...location });
         }
         return structural(
           () => {
@@ -778,6 +796,14 @@ export const flowCollector = (statements: readonly Statement[]) => {
             return before && after ? alterSteps(statement, before, after) : [];
           },
           before ? [before.identity] : [],
+          costs,
+        );
+      }
+      case "CreateIndex": {
+        return structural(
+          () => [],
+          [],
+          costsOf(statement, relationIdentity(statement.database, statement.table)),
         );
       }
       case "Delete":

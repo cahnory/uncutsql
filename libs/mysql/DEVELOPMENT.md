@@ -841,6 +841,61 @@ write is `NoGuardPossible` when any value it may hold is altered. The answers as
 - `tests/native/fit-differential.ts` runs every ordered pair of type families under two
   `time_zone`s; a `NoGuardPossible` pair no seed alters states why.
 
+## Costs (ADR 0049 Decision 7)
+
+`toDataFlow` sets `costs` on `ALTER TABLE`, `CREATE INDEX` and the generated guards
+(`src/model/data-flow-costs.ts`). `tests/native/online-ddl.ts` measures each row on MySQL 8.4.13.1
+with `foreign_key_checks = 1` and compares the rebuild and the lock with the costs. "Blocks" means
+the server refuses `LOCK=NONE`.
+
+| Action                                                                                                                 | Alone   | In place beside others | Rebuild | Blocks |
+| ---------------------------------------------------------------------------------------------------------------------- | ------- | ---------------------- | ------- | ------ |
+| `ADD COLUMN` (any position, `NOT NULL`, literal or `CURRENT_TIMESTAMP` default)                                        | INSTANT | yes                    | yes     | no     |
+| `ADD COLUMN` with an expression default, `STORED`, or inline `CHECK`                                                   | COPY    | no                     | yes     | yes    |
+| `ADD COLUMN … AUTO_INCREMENT`                                                                                          | INPLACE | yes                    | yes     | yes    |
+| `ADD`/`DROP` of a `VIRTUAL` column                                                                                     | INSTANT | see below              | no      | no     |
+| `DROP COLUMN` in no key                                                                                                | INSTANT | yes                    | stored  | no     |
+| `DROP COLUMN` in a key                                                                                                 | INPLACE | yes                    | stored  | no     |
+| `RENAME COLUMN`, `SET`/`DROP DEFAULT`, `MODIFY` of default or `ON UPDATE`                                              | INSTANT | yes                    | no      | no     |
+| `MODIFY` of nullability, or of a stored column's position                                                              | INPLACE | yes                    | yes     | no     |
+| `MODIFY` of a virtual column's position                                                                                | INSTANT | yes                    | no      | no     |
+| `ENUM`/`SET` members appended in the same storage size, their collation or `utf8mb3` to `utf8mb4`; `BOOLEAN`/`TINYINT` | INSTANT | yes                    | no      | no     |
+| `VARCHAR`/`VARBINARY` longer on the same side of 255 bytes                                                             | INPLACE | yes                    | no      | no     |
+| `CHAR`, `VARCHAR`, `TEXT` collation or `utf8mb3` to `utf8mb4`, column in no key, byte size on the same side            | INPLACE | yes                    | no      | no     |
+| Any other type change, `AUTO_INCREMENT` on or off, a generated expression                                              | COPY    | no                     | yes     | yes    |
+| `DEFAULT CHARACTER SET`, `DROP INDEX`, `RENAME INDEX`, `DROP FOREIGN KEY`                                              | INPLACE | yes                    | no      | no     |
+| `ADD INDEX`, `ADD UNIQUE`, `CREATE INDEX`                                                                              | INPLACE | yes                    | no      | no     |
+| `ADD INDEX` with a functional part, or on a virtual column the statement adds                                          | INPLACE | yes                    | no      | yes    |
+| `ADD PRIMARY KEY`, also with `DROP PRIMARY KEY`                                                                        | INPLACE | yes                    | yes     | no     |
+| `DROP PRIMARY KEY` without a new one, or dropping every column of it                                                   | COPY    | no                     | yes     | yes    |
+| `ADD CHECK`, `ADD FOREIGN KEY`                                                                                         | COPY    | no                     | yes     | yes    |
+| `DROP CHECK`                                                                                                           | INSTANT | yes                    | no      | no     |
+
+One statement runs with one algorithm: `COPY` if any action needs it, else `INSTANT` if every action
+can, else `INPLACE`, which rebuilds if any action's in-place form does and blocks writes if any
+action does. A `VIRTUAL` column, and the hidden one of a functional key part, do not follow that
+rule. The statement is a `COPY` when it adds or drops one and:
+
+- it runs in place and has any action but such adds and drops and `ADD`/`DROP` of a non-unique index;
+- it renames a column;
+- it drops one and adds a stored column;
+- it adds one before an existing column without adding a stored column.
+
+Costs, in this order:
+
+- `Lock` `SHARED_READ_ONLY` on the table each `ADD FOREIGN KEY` references;
+- `Lock` `SHARED_NO_WRITE` when the statement blocks writes, and `Rewrite` for a copy or rebuild;
+- `IndexBuild` per added secondary index, and a `unique` `Scan` for a unique one without a rewrite.
+  No `check`, `foreign key` or `not null` scan exists: MySQL does each of those with a rewrite;
+- on a generated guard, its `guard` `Scan` after the costs of its `ADD CHECK`.
+
+Limits:
+
+- A table with 64 instant row versions, or one whose row format refuses `INSTANT`, falls back to
+  `INPLACE` and is rebuilt: the preview does not say so.
+- The short `EXCLUSIVE` lock at the start or end of each DDL statement is not listed.
+- An undeclared charset counts as 4 bytes a character.
+
 ## Type changes
 
 ADR 0065 Decision 6. `src/migration/type-change.ts` holds the classification, the predicates, the

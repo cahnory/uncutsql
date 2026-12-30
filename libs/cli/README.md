@@ -612,7 +612,8 @@ Cost preview of 000002.up.sql:
 It lists table rewrites, rows possibly written, validation scans, index builds, locks held until
 commit and triggers that fire, with the number of the statement in the file. It gives shapes, not
 numbers: UncutSQL has no statistics about your data. It is information and never fails a command.
-Nothing is printed when there is no item, and MySQL, MariaDB and DuckDB print none.
+Nothing is printed when there is no item, and MariaDB and DuckDB print none. MySQL locks end with
+their statement, not at commit: the preview then says `wait until the statement ends`.
 
 ### Data that a file destroys
 

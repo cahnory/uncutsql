@@ -51,7 +51,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ✅ Done                     |
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ✅ Done                     |
 | MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ✅ Done                     |
-| MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | 🟡 In progress              |
+| MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ✅ Done                     |
 | MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ⬜ Todo                     |
 | MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                     |
 | MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | ✅ Done                     |
@@ -79,8 +79,8 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F2,F3,F4,F5,F6,F7,F10,F11 done
-    class F0,F8 active
+    class F1,F2,F3,F4,F5,F6,F7,F8,F10,F11 done
+    class F0 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -435,10 +435,10 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] `fitGuard` with the answers of ADR 0065 Decision 7.2, reading the `mysql:statement IGNORE` table option that MYQ will set; the reason table in `libs/mysql/DEVELOPMENT.md` (ADR 0049 E9).
 - [x] If a reason answers `Guard`, build the temporary-table form inside the group (Decision 7.3, 4.5); otherwise record that none does.
       No reason answers `Guard`, so the temporary-table form and the driver allowlist stay as they are ([reasons](../../libs/mysql/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2)).
-- [ ] Structure costs from online DDL: `Rewrite`, `IndexBuild`, `Scan`, `Lock` with the metadata lock mode, each action's algorithm proven natively (Decision 7.4).
-      MYF-08-3 done: a cost `Lock` can end with its statement (`held: "statement"`), and the preview words it ([record](../../libs/core/DEVELOPMENT.md#cost-preview)).
+- [x] Structure costs from online DDL: `Rewrite`, `IndexBuild`, `Scan`, `Lock` with the metadata lock mode, each action's algorithm proven natively (Decision 7.4).
+      Done: every action's algorithm is measured natively ([record](../../libs/mysql/DEVELOPMENT.md#costs-adr-0049-decision-7); [lock wording](../../libs/core/DEVELOPMENT.md#cost-preview)).
 
-**Planning (2026-12-29):** ADR 0065 Decision 7 "Precisions" records how writes, session reads, combined `ALTER TABLE` actions and locks are answered; no reason is expected to answer `Guard`.
+**Status (2026-12-30):** done ([fit guards](../../libs/mysql/DEVELOPMENT.md#fit-guard-answers-adr-0049-decision-2), [costs](../../libs/mysql/DEVELOPMENT.md#costs-adr-0049-decision-7)).
 
 **Acceptance:** finalize and `generate` answer every MayNotFit write of the MYF-05 subset with the MySQL hook, never the refuse-all fallback; the cost preview of a MySQL migration names its copies and index builds.
 **Depends on:** MYF-05, MYF-07

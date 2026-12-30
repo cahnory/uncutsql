@@ -115,3 +115,26 @@ test("mysql: finalize asks the MySQL fit guard about an authored write", (t) => 
   const finalized = f.run("finalize");
   assert.equal(finalized.status, 0, finalized.stderr);
 });
+
+test("mysql: generate prints what a type change and a new index cost", (t) => {
+  const f = setup(t, "CREATE TABLE app.t (id INT PRIMARY KEY, a BIGINT, b INT);\n");
+  const result = f.change(
+    "CREATE TABLE app.t (id INT PRIMARY KEY, a INT, b INT, KEY ib (b));\n",
+    () => ({ action: "accept_failure" }),
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Cost preview of 000002\.up\.sql:/);
+  assert.match(result.stdout, /writes of app\.t wait until the statement ends/);
+  assert.match(result.stdout, /statement 2: rewrites every row of app\.t and rebuilds its indexes/);
+  assert.match(result.stdout, /statement 2: builds index ib on app\.t/);
+  // The preview is printed, never written: the file holds the statements alone.
+  assert.equal(
+    f
+      .up(2)
+      .split("\n")
+      .filter((line) => !line.startsWith("--"))
+      .join("\n"),
+    "ALTER TABLE app.t ADD CONSTRAINT __uncutsql_guard_1 CHECK (a >= -2147483648 AND a <= 2147483647);\n" +
+      "ALTER TABLE app.t DROP CHECK __uncutsql_guard_1, MODIFY COLUMN a INT, ADD INDEX ib (b);\n",
+  );
+});

@@ -223,13 +223,20 @@ test("mysql: structural statements without content effect give one flow without 
     flows.map((flow) => flow.statement),
     [0, 1, 2, 3, 4, 5, 6, 7],
   );
+  const build = (index: string) => [{ _tag: "IndexBuild", index, table: table("t") }];
   assert.deepEqual(flows[5], {
     _tag: "StructureFlow",
+    costs: build("j"),
     statement: 5,
     steps: [],
     touches: [table("t")],
   });
-  assert.deepEqual(flows[3], { _tag: "StructureFlow", statement: 3, steps: [] });
+  assert.deepEqual(flows[3], {
+    _tag: "StructureFlow",
+    costs: build("i"),
+    statement: 3,
+    steps: [],
+  });
 });
 
 test("mysql: the flows of combined documents hold their document", () => {
@@ -257,6 +264,17 @@ test("mysql: the generated guard forms are plumbing, and dropping them has no st
   const guard = (statement: number, column?: string) => ({
     _tag: "DataFlow",
     assignments: [],
+    costs: [
+      {
+        _tag: "Lock",
+        blocks: "writes",
+        held: "statement",
+        mode: "SHARED_NO_WRITE",
+        table: table("t"),
+      },
+      { _tag: "Rewrite", table: table("t") },
+      { _tag: "Scan", reason: "guard", table: table("t") },
+    ],
     guard: { kind: "drop", table: table("t"), ...(column ? { column } : {}) },
     mayAbort: true,
     reads: column ? [{ column, table: table("t") }] : [],
