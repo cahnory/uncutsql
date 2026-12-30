@@ -447,14 +447,13 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 ### MYF-09 — "Migrate" answer and rebase of data migrations
 
 - [x] Define the core interface for `migratedOf`, `fillLine`, `fillSubjects` and `relaxedColumn`, with dialect adapters for their different core-model/AST inputs, key folding and name helpers (ADR 0065 Decision 2.4).
-  - Done: [interface](../../libs/core/DEVELOPMENT.md#migrated-subjects-and-fill-lines), used by PostgreSQL and SQLite.
+  - Done: used by PostgreSQL and SQLite.
 - [x] Expand/fill/contract for MySQL: relaxed `ADD COLUMN … AFTER`, renames in expand, temporary names within 64 characters, contract step by step, fill as one group (Decision 8.1–8.4).
-  - Done: [layout](../../libs/mysql/DEVELOPMENT.md#expand-fill-and-contract-adr-0065-decision-8). Filling from a removed table waits for `INSERT … SELECT` (MYQ-04).
 - [x] Down tail with the `AUTO_INCREMENT` warning line (8.5).
 - [x] The type-change fallback through expand/fill/contract (Decision 6.5).
-  - Done: [generated fill](../../libs/mysql/DEVELOPMENT.md#type-changes), with the pairs that keep the refusal.
+  - Done: [generated fill and refused pairs](../../libs/mysql/DEVELOPMENT.md#type-changes).
 - [x] Rebase, `regenerate` and stale drafts with authored data on MySQL; carry at the core fill point (8.6, ADR 0050).
-  - Done: proven by the CLI scenarios, with no source change; [scenarios MySQL does not run](../../libs/cli/DEVELOPMENT.md#carried-statements).
+  - Done: proven by the CLI scenarios; the rebase record lists those MySQL does not run.
 
 **Decision (2026-12-30):** ADR 0065 Decision 8 Precisions a to n record the layout, its order, the generated fallback fill and its limits.
 **Status (2026-12-30):** done ([layout and engine facts](../../libs/mysql/DEVELOPMENT.md#expand-fill-and-contract-adr-0065-decision-8), [fill lines](../../libs/core/DEVELOPMENT.md#migrated-subjects-and-fill-lines), [rebase](../../libs/cli/DEVELOPMENT.md#carried-statements)); filling from a removed table waits for MYQ-04.
