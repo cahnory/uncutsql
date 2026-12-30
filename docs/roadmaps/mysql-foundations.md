@@ -52,7 +52,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ✅ Done                     |
 | MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ✅ Done                     |
 | MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ✅ Done                     |
-| MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ⬜ Todo                     |
+| MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | 🟡 In progress              |
 | MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                     |
 | MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | ✅ Done                     |
 | MYF-12 | Driver / CLI              | MYF-06, MYF-11                 | `adopt` and `compact`                                      | Medium          | ⬜ Todo                     |
@@ -80,7 +80,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1,F2,F3,F4,F5,F6,F7,F8,F10,F11 done
-    class F0 active
+    class F0,F9 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -453,6 +453,7 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [ ] Rebase, `regenerate` and stale drafts with authored data on MySQL; carry at the core fill point (8.6, ADR 0050).
 
 **Planning (2026-12-29):** the `__uncutsql_old_<name>` names of Decision 4.7 enter the driver's allowlist here.
+**Decision (2026-12-30):** ADR 0065 Decision 8 Precisions a to n record the layout, its order, the generated fallback fill and its limits.
 
 **Acceptance:** the PostgreSQL data-migration scenarios of DMG-10 and DMG-19 pass on MySQL fixtures natively, up and down; a failed contract resumes forward.
 **Depends on:** MYF-04, MYF-06, MYF-08
