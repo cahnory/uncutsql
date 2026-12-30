@@ -489,13 +489,12 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 ### MYF-12 — `adopt` and `compact`
 
 - [x] Replay database: the `replayDatabase` option, else the created and dropped `__uncutsql_replay_<hash>` for `adopt`; a chain that creates databases requires `replayDatabase` on another server (ADR 0065 Decision 12.1–12.2).
-      Done for `adopt`, with stand-ins and cleanup on a supplied server ([Replay](../../libs/mysql-driver/DEVELOPMENT.md#replay)).
+      With stand-ins and cleanup on a supplied server ([Replay](../../libs/mysql-driver/DEVELOPMENT.md#replay)).
 - [x] Replay through the statement loop with groups (12.3); comparison by canonical model and fingerprint (12.4); history initialization (12.5).
-      Done: the driver's `adopt` replays in the temporary database ([Adopt](../../libs/mysql-driver/DEVELOPMENT.md#adopt)).
+      The driver's `adopt` ([Adopt](../../libs/mysql-driver/DEVELOPMENT.md#adopt)).
 - [x] `compact` with data, rows as `INSERT` statements in foreign-key order (12.6); privilege messages (12.7).
-      Done: `baselineMigration` ([Baseline](../../libs/mysql/DEVELOPMENT.md#baseline)) and the driver's `compact` ([Compact](../../libs/mysql-driver/DEVELOPMENT.md#compact)).
+      `baselineMigration` ([Baseline](../../libs/mysql/DEVELOPMENT.md#baseline)) and the driver's `compact` ([Compact](../../libs/mysql-driver/DEVELOPMENT.md#compact)).
 - [x] Remove "adopt is not available for MySQL" and update ADR 0010 Decision 7's table in the README.
-      Done.
 
 **Status (2026-12-30):** done ([Adopt](../../libs/mysql-driver/DEVELOPMENT.md#adopt), [Replay](../../libs/mysql-driver/DEVELOPMENT.md#replay), [Compact](../../libs/mysql-driver/DEVELOPMENT.md#compact)); limits: `adopt` names a model difference by table or view only, `compact` neither keeps `AUTO_INCREMENT` counters nor sees an opaque JSON scalar, and `verify` of externals needs the configured schema.
 **Acceptance:** a demo scenario adopts an existing MySQL database built outside UncutSQL, then compacts its chain with data, natively.
