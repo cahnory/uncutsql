@@ -451,7 +451,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] Expand/fill/contract for MySQL: relaxed `ADD COLUMN … AFTER`, renames in expand, temporary names within 64 characters, contract step by step, fill as one group (Decision 8.1–8.4).
   - Done: [layout](../../libs/mysql/DEVELOPMENT.md#expand-fill-and-contract-adr-0065-decision-8). Filling from a removed table waits for `INSERT … SELECT` (MYQ-04).
 - [x] Down tail with the `AUTO_INCREMENT` warning line (8.5).
-- [ ] The type-change fallback through expand/fill/contract (Decision 6.5).
+- [x] The type-change fallback through expand/fill/contract (Decision 6.5).
+  - Done: [generated fill](../../libs/mysql/DEVELOPMENT.md#type-changes), with the pairs that keep the refusal.
 - [ ] Rebase, `regenerate` and stale drafts with authored data on MySQL; carry at the core fill point (8.6, ADR 0050).
 
 **Planning (2026-12-29):** the `__uncutsql_old_<name>` names of Decision 4.7 enter the driver's allowlist here.

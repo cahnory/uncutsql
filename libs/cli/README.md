@@ -447,7 +447,9 @@ ALTER TABLE t DROP CHECK __uncutsql_guard_1, DROP CHECK __uncutsql_guard_2, MODI
 
 A failing check stops `apply` with
 `type change: \`t\` has values that the conversion refuses or would alter (…). Nothing was applied`.
-A fallback literal must be a value of both the old and the new type.
+A fallback literal must be a value of the new type. One that the old type cannot hold is written by
+adding the new column, filling it and dropping the old one; see the
+[MySQL dialect](../mysql/README.md) for the exceptions.
 
 `generate` refuses these MySQL changes and writes nothing:
 

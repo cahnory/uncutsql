@@ -164,7 +164,7 @@ const encodeStatement = (
 /**
  * Writes a plan as a script: the fixed first comment line, its `-- WARNING:` lines, then one
  * statement per line, each ending with `;`. A plan with phases is laid out in `-- Expand`, the fill
- * slot and `-- Contract`. An empty plan without phases is the first line alone, the empty draft of a
+ * slot, unless the fill is generated, and `-- Contract`. An empty plan without phases is the first line alone, the empty draft of a
  * data-only migration (ADR 0045 Decision 2); `""` under a profile without data statements.
  */
 export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
@@ -195,9 +195,15 @@ export const encodeMigrationOf = (
       body.splice(
         phases.contract,
         0,
-        fillPoint,
-        ...(phases.recreated ?? []).map((subject) => fillLine(subject, "is re-created empty")),
-        ...phases.subjects.map((subject) => fillLine(subject, "still holds the old values")),
+        ...(phases.generated
+          ? []
+          : [
+              fillPoint,
+              ...(phases.recreated ?? []).map((subject) =>
+                fillLine(subject, "is re-created empty"),
+              ),
+              ...phases.subjects.map((subject) => fillLine(subject, "still holds the old values")),
+            ]),
         "-- Contract",
       );
       body.unshift("-- Expand");

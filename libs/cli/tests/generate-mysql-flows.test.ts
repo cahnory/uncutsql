@@ -44,6 +44,22 @@ test("mysql: a type change asks its question, generates its guard and verifies",
   assert.equal(verified.status, 0, verified.stderr);
 });
 
+test("mysql: a fallback the source type cannot hold generates a fill and verifies", (t) => {
+  const f = setup(t, "CREATE TABLE app.t (id INT PRIMARY KEY, a ENUM('a', 'b'));\n");
+  const result = f.change("CREATE TABLE app.t (id INT PRIMARY KEY, a ENUM('a', 'c'));\n", () => ({
+    fallback: { literal: "c" },
+  }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(f.up(2), /^-- Expand$/m);
+  assert.doesNotMatch(f.up(2), /-- Fill/);
+  assert.match(
+    f.up(2),
+    /^UPDATE app\.t SET a = CASE WHEN __uncutsql_old_a IS NULL THEN NULL .* ELSE 'c' END;$/m,
+  );
+  const verified = f.run("verify");
+  assert.equal(verified.status, 0, verified.stderr);
+});
+
 test("mysql: generate refuses a type change without predicates", (t) => {
   const f = setup(t, "CREATE TABLE app.t (id INT PRIMARY KEY, a INT);\n");
   const result = f.generate(

@@ -34,7 +34,7 @@ import type { DataStatement, Insert, Update } from "../codecs/data-statements.ts
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { statementLocation } from "../documents.ts";
-import { guardPredicates, typeConversion } from "../migration/type-change.ts";
+import { fallbackFill, guardPredicates, typeConversion } from "../migration/type-change.ts";
 import { referencesTable, targetOf } from "./alterations.ts";
 import { expressionColumns } from "./constraints.ts";
 import { structureCosts } from "./data-flow-costs.ts";
@@ -48,13 +48,16 @@ import {
 } from "./data-flow-domains.ts";
 import {
   assignedValue,
+  converted,
   declaredValue,
   isGeneratedValue,
   loweredCondition,
   now,
+  numeric,
 } from "./data-flow-values.ts";
 import type { ResolvedDataStatement } from "./data-resolution.ts";
 import { toDataType } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
 import { guardCheck, isGuardName } from "./drop-guard.ts";
 import { relationIdentity } from "./identity.ts";
 import { foldKey } from "./names.ts";
@@ -574,6 +577,87 @@ const updateAssignments = (statement: Update, table: DatabaseTable): DataFlow["a
   ];
 };
 
+/** A constant as the answered literal of a column of `type` spells it. */
+const answeredLiteral = ({ name }: DataType, value: string): SchemaValue => {
+  if (name === "boolean") {
+    return value === "1";
+  }
+  return numeric.has(name) ? Number(value) : value;
+};
+
+/**
+ * The assignments of the generated fill of a column that takes the expand/fill/contract layout
+ * (ADR 0065 Decision 8, Precision k), recognized by writing it again from the old and the new
+ * column: the new one takes the old value converted, else the literal. Each `ON UPDATE` column is
+ * assigned to itself, which writes nothing. `undefined` for any other `UPDATE`.
+ */
+const fillAssignments = (
+  { assignments, where }: Update,
+  table: DatabaseTable,
+): DataFlow["assignments"] | undefined => {
+  const changes = assignments.filter(
+    ({ column, value }) =>
+      value._tag !== "ColumnReference" || foldKey(value.column) !== foldKey(column),
+  );
+  const [filled] = changes;
+  if (where || changes.length !== 1 || filled?.value._tag !== "CaseExpression") {
+    return undefined;
+  }
+  const { branches, else: otherwise } = filled.value;
+  const condition = branches[0]?.condition;
+  if (condition?._tag !== "IsExpression" || condition.expression._tag !== "ColumnReference") {
+    return undefined;
+  }
+  const name = condition.expression.column;
+  const source = columnOf(table, foldKey(name));
+  const target = columnOf(table, foldKey(filled.column));
+  const constant = otherwise && constantOf(otherwise);
+  if (!source || !target || !otherwise || !constant || constant.kind === "null") {
+    return undefined;
+  }
+  const kept = assignments.filter((item) => item !== filled).map((item) => foldKey(item.column));
+  const updated = table.columns.filter(
+    (column) => column.key !== target.key && find(column, "OnUpdate"),
+  );
+  const conversion = typeConversion({ after: { column: target }, before: { column: source } });
+  if (
+    kept.length !== updated.length ||
+    !updated.every((column) => kept.includes(column.key)) ||
+    typeof conversion !== "object" ||
+    !conversion.convertible ||
+    !schemaValueEqual(
+      fallbackFill(name, conversion.convertible, otherwise) as unknown as SchemaValue,
+      filled.value as unknown as SchemaValue,
+    )
+  ) {
+    return undefined;
+  }
+  const stored = assignedValue(otherwise, target, { reads: () => [] });
+  if (stored?._tag !== "Literal") {
+    return undefined;
+  }
+  const read = { column: source.key, table: table.identity };
+  const value: ValueExpression = { _tag: "Column", ...read };
+  return [
+    {
+      column: target.key,
+      value: {
+        _tag: "Case",
+        branches: [
+          // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+          { then: { _tag: "Null" }, when: { _tag: "IsNull", negated: false, value } },
+          {
+            // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+            then: converted(value, typeOf(source), typeOf(target), "implicit"),
+            when: { _tag: "OpaqueCondition", reads: [read] },
+          },
+        ],
+        else: { ...stored, value: answeredLiteral(typeOf(target), constant.text) },
+      },
+    },
+  ];
+};
+
 /** The tables that the referential actions of the foreign keys write, transitively. */
 const sideWrites = (
   { externals, tables }: FlowStructure,
@@ -646,7 +730,7 @@ const dataFlow = (
     statement._tag === "Insert"
       ? insertAssignments(statement, target, external !== undefined)
       : statement._tag === "Update"
-        ? updateAssignments(statement, target)
+        ? (fillAssignments(statement, target) ?? updateAssignments(statement, target))
         : [];
   const write = facts.kind as FiringWrite["kind"];
   return {

@@ -819,7 +819,8 @@ where contract starts.
 - A down that re-creates a table with `AUTO_INCREMENT`, and each `AUTO_INCREMENT` column added again
   (a migrated retype, a down's re-created column), write an `AutoIncrementValues` warning.
 - Guards lead the script, except a type-change guard of a column expand renames, which opens
-  contract on the new name. A fallback runs in contract, after the foreign-key drops.
+  contract on the new name. A fallback that the source type holds runs in contract, after the
+  foreign-key drops; any other is a [generated fill](#type-changes) at the end of expand.
 
 **Refusals.** `TemporaryNameCollision`, `TemporaryNameTooLong` (the temporary name, or a `CHECK` or
 foreign-key name the server derives from a temporary table name, over 64 characters) and
@@ -1134,25 +1135,43 @@ CASCADE | SET NULL | SET DEFAULT`; the refused pairs above. A change without its
 the migration, numbered in the same sequence; the `ALTER TABLE` of phase 7 starts with their
 `DROP CHECK`. A profile with `typeChanges: "warned"` writes none of this.
 
-**Fallback.** `validateFallback` accepts a literal that both the source and the target column
-store unchanged (`storedConstant` and core's `fitsInto`), of the target's JSON form (boolean for
-`BOOLEAN`, number for number types and `YEAR`, string otherwise; to or from a narrower charset only
-printable ASCII is proven; between text and binary only ASCII). Dates, times and `JSON` take
-MySQL's canonical spelling (for `JSON`, safe integers, decimals without exponent and no rare
-control characters), `NULL` only when the column is nullable on both sides, and no
-`CHECK` of the table before the change, still enforced when the `UPDATE` runs, nor of the target
-table evaluates to false for it (`IN` and `BETWEEN` are read as comparisons; a part core cannot
-evaluate is left to the server). The source `CHECK`s are evaluated on the value the `UPDATE` writes
-in the source type. A decimal or floating source takes no literal of
-2^63 or more into an integer. Between text and number the source holds the literal's text:
+**Fallback.** `validateFallback` accepts a literal that the target column stores unchanged
+(`storedConstant` and core's `fitsInto`), of the target's JSON form (boolean for `BOOLEAN`, number
+for number types and `YEAR`, string otherwise; to or from a narrower charset only printable ASCII
+is proven). Dates, times and `JSON` take MySQL's canonical spelling (for `JSON`, safe integers,
+decimals without exponent and no rare control characters), `NULL` only when the column is nullable
+on both sides, and no `CHECK` of the target table evaluates to false for it (`IN` and `BETWEEN` are
+read as comparisons; a part core cannot evaluate is left to the server).
 
-- text to number: the `UPDATE` writes the number's canonical text (`'1.50'` for 1.5 into
-  `DECIMAL(5, 2)`), which must convert back to the literal, below 1e35 in magnitude;
-- number to text: the literal must be the text the server writes for a value of the source type
-  (`floatingText` follows its `FLOAT` and `DOUBLE` layout). After phase 4, each fallback writes `UPDATE t SET c = <literal>,
-  <on-update column> = <on-update column> WHERE NOT (<convertible>)` and then its failure guard,
-  numbered after the leading guards (`tests/native/type-changes.ts`; resumption in the driver's native
-  tests).
+`fallbackPath` then picks how it is written. The `UPDATE` writes it when the source column also
+stores it unchanged: between text and binary only ASCII, no literal of 2^63 or more from a decimal
+or floating source into an integer, and between text and number the literal's text:
+
+- text to number: the number's canonical text (`'1.50'` for 1.5 into `DECIMAL(5, 2)`), which must
+  convert back to the literal, below 1e35 in magnitude;
+- number to text: the text the server writes for a value of the source type (`floatingText` follows
+  its `FLOAT` and `DOUBLE` layout).
+
+The `CHECK`s of the table before the change, still enforced then, are evaluated on the value written
+in the source type. After phase 4, each such fallback writes `UPDATE t SET c = <literal>,
+<on-update column> = <on-update column> WHERE NOT (<convertible>)` and then its failure guard,
+numbered after the leading guards (`tests/native/type-changes.ts`; resumption in the driver's native
+tests). Any other literal is written by the generated fill.
+
+**Generated fill** (ADR 0065 Decision 8, Precision k). The column takes the
+[layout](#expand-fill-and-contract-adr-0065-decision-8) as a retyped migrated one, without draft or
+subject line; without a migrated subject or `carry` there is no `-- Fill:` line. The last statements
+of expand are each loss guard (`CHECK` on the old column, dropped with it), then one `UPDATE` per
+column: `CASE WHEN <old> IS NULL THEN NULL WHEN <convertible> THEN <old> ELSE <literal> END`, each
+`ON UPDATE` column assigned to itself. The `CHECK`s of the table before the change do not constrain
+the literal. Proven for every ordered pair of modelled types with such a literal, plus `latin1` and
+new-label types. These keep the refusal of the literal, because the fill would not store what the
+`MODIFY` stores:
+
+- a `DECIMAL` with a scale into an unsigned integer or `YEAR`: a value that rounds to zero from
+  below fails the assignment (errno 1264);
+- between a text and a binary type with a non-ASCII literal: the `CASE` writes its bytes in the
+  text column's charset (or stores them unconverted), which the files may not state.
 
 **Generated scripts** (`tests/native/type-changes.ts`, MySQL 8.4.13.1). For every classified
 ordered pair of modelled types, each guard of the generated script fails on boundary rows and
@@ -1163,7 +1182,9 @@ have no literal of both types (dates and times to and from short texts, for one)
 
 **Flows.** `ColumnConverted` carries `classification`. A guard is `type_change` when writing it
 again from the retype that drops it gives the same AST. Core recognizes the fallback `UPDATE`
-([core](../core/DEVELOPMENT.md#flow-functions)).
+([core](../core/DEVELOPMENT.md#flow-functions)). A generated fill is recognized by writing it again
+from the old and new column (`fillAssignments`); its flow is a `Case` with an implicit `Convert`,
+which core classifies as the answered fallback, and the `x = x` assignments are left out.
 
 ## Migration script format
 
@@ -1179,7 +1200,8 @@ Decision 2); under a profile without `dataStatements` it is `""`. Otherwise the 
 A plan with `phases` puts `-- Expand` before the statements and, at the end of expand, `-- Fill: write
 the data step here.`, one `-- <name> is re-created empty.` line per column a down re-creates, one
 `-- [db.]table.column still holds the old values.` line per migrated column, under its current name,
-and `-- Contract`. Without a subject (`carry`) there is no such line.
+and `-- Contract`. Without a subject (`carry`) there is no such line. A layout for generated fills
+alone has `-- Expand` and `-- Contract` only.
 
 Statements come in the phase order of ADR 0010 Decision 2, in these forms:
 
@@ -1189,7 +1211,8 @@ Statements come in the phase order of ADR 0010 Decision 2, in these forms:
   row or a non-NULL value, before any other statement; the drop that follows removes it;
 - then type-change guards: `ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (…)`, dropped
   by the `ALTER TABLE` that converts the column ([Type changes](#type-changes));
-- after the phase 4 foreign-key drops, one `UPDATE` and its guard per fallback;
+- after the phase 4 foreign-key drops, one `UPDATE` and its guard per fallback that the source type
+  holds;
 - `CREATE DATABASE`, `ALTER DATABASE name CHARACTER SET = x COLLATE = y`, `DROP DATABASE`;
 - `DROP VIEW a, b` and `CREATE VIEW`;
 - `DROP TABLE a, b` (children first; one `DROP TABLE` per table under `dropTables: "perTable"`)

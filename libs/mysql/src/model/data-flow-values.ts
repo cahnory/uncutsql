@@ -54,7 +54,7 @@ export const now: ValueExpression = {
   volatile: true,
 };
 
-const numeric: ReadonlySet<string> = new Set([
+export const numeric: ReadonlySet<string> = new Set([
   "bigint",
   "boolean",
   "decimal",
@@ -83,7 +83,7 @@ const columnValue = (column: DatabaseColumn, context: ValueContext): ValueExpres
 };
 
 /** A `Convert` to `to`, or the value itself when the types hold the same values. */
-const converted = (
+export const converted = (
   value: ValueExpression,
   from: DataType,
   to: DataType,

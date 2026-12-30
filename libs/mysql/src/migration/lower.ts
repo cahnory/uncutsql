@@ -43,6 +43,7 @@ import type {
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
+  Migrated,
   MigrationProcedure,
   SchemaDiffError,
   TableIdentity,
@@ -115,6 +116,8 @@ import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
 import {
   fallbackExpression,
+  fallbackFill,
+  fallbackPath,
   guardPredicates,
   typeChangeRefusal,
   typeConversion,
@@ -759,24 +762,28 @@ interface TypeGuard {
   readonly table: TableIdentity;
 }
 
+/** Column keys by previous table key. */
+type Filled = ReadonlyMap<string, ReadonlySet<string>>;
+
 /**
- * The `UPDATE` that writes a fallback into the values of `column` that do not convert. Each
- * `ON UPDATE` column is assigned to itself, so that the write does not change it.
+ * The `UPDATE` that writes a fallback into `column`. Each other `ON UPDATE` column is assigned to
+ * itself, so that the write does not change it.
  */
 const fallbackUpdate = (
   table: DatabaseTable,
-  column: DatabaseColumn,
-  { assigned, convertible }: { readonly assigned: Expression; readonly convertible: Expression },
+  column: string,
+  { assigned, where }: { readonly assigned: Expression; readonly where?: Expression },
 ): Update => {
   const { name, schema: database } = table.identity;
+  const written = foldKey(column);
   return {
     _tag: "Update",
     assignments: [
-      { column: column.name, value: assigned },
+      { column, value: assigned },
       ...table.columns
         .filter(
           (item) =>
-            item.key !== column.key && item.constraints.some(({ kind }) => kind === "OnUpdate"),
+            item.key !== written && item.constraints.some(({ kind }) => kind === "OnUpdate"),
         )
         .map((item) => ({
           column: item.name,
@@ -784,7 +791,7 @@ const fallbackUpdate = (
         })),
     ],
     table: database === undefined ? { name } : { database, name },
-    where: { _tag: "NotExpression", operand: convertible },
+    ...(where ? { where } : {}),
   };
 };
 
@@ -799,14 +806,17 @@ const typeChangeGuards = (
   before: DatabaseSchema,
   after: DatabaseSchema,
   altered: ReadonlyMap<string, AlteredTable>,
-  expansion?: Expansion,
+  { expansion, filled }: { readonly expansion?: Expansion | undefined; readonly filled: Filled },
 ) => {
   const diagnostics: MigrationDiagnostic[] = [];
   const guards: TypeGuard[] = [];
+  // The generated fill of each column that takes the layout, and its loss guard, which precedes it.
+  const fills: Update[] = [];
+  const fillGuards: TypeGuard[] = [];
   // Each fallback's UPDATE, on the names it runs under, and the failure guard it precedes.
   const fallbacks: (TypeGuard & { readonly update: Update })[] = [];
   if (rules.typeChanges !== "guarded") {
-    return { diagnostics, fallbacks, guards };
+    return { diagnostics, fallbacks, fillGuards, fills, guards };
   }
   const answers = new Map(
     (migration.typeChanges ?? []).map((answer) => [
@@ -879,28 +889,96 @@ const typeChangeGuards = (
         continue;
       }
       const fallback = failure && "fallback" in failure ? failure.fallback : undefined;
-      guards.push(
-        ...guardPredicates(conversion, { failure: !fallback, loss: answer?.loss === "guard" }).map(
-          (predicate) =>
+      const fill = filled.get(tableKey(table.before.identity))?.has(pair.before.key) === true;
+      const found = guardPredicates(conversion, {
+        failure: !fallback,
+        loss: answer?.loss === "guard",
+      });
+      if (fill) {
+        fillGuards.push(...found.map((predicate) => ({ key, predicate, table: live.identity })));
+      } else {
+        guards.push(
+          ...found.map((predicate) =>
             renamed === undefined
               ? { key, predicate, table: table.before.identity }
               : { key, late: true, predicate, table: live.identity },
-        ),
-      );
-      if (fallback && conversion.convertible) {
+          ),
+        );
+      }
+      if (fill && fallback && conversion.convertible) {
+        fills.push(
+          fallbackUpdate(live, pair.after.name, {
+            assigned: fallbackFill(
+              liveColumn.name,
+              conversion.convertible,
+              fallbackExpression(fallback.literal, typeOf(pair.before), typeOf(pair.after)),
+            ),
+          }),
+        );
+      } else if (fallback && conversion.convertible) {
         fallbacks.push({
           key,
           predicate: conversion.convertible,
           table: live.identity,
-          update: fallbackUpdate(live, liveColumn, {
+          update: fallbackUpdate(live, liveColumn.name, {
             assigned: fallbackExpression(fallback.literal, typeOf(pair.before), typeOf(pair.after)),
-            convertible: conversion.convertible,
+            where: { _tag: "NotExpression", operand: conversion.convertible },
           }),
         });
       }
     }
   }
-  return { diagnostics, fallbacks, guards };
+  return { diagnostics, fallbacks, fillGuards, fills, guards };
+};
+
+/**
+ * The retyped columns, as column keys by previous table key, whose fallback the source type cannot
+ * hold: each takes the expand/fill/contract layout (ADR 0065 Decision 8, Precision k).
+ */
+const filledColumns = (
+  rules: LoweringRules,
+  migration: DatabaseMigration,
+  altered: ReadonlyMap<string, AlteredTable>,
+): Filled => {
+  const filled = new Map<string, Set<string>>();
+  if (rules.typeChanges !== "guarded" || !rules.dataStatements) {
+    return filled;
+  }
+  const tables = new Map(
+    [...altered.values()].map((table) => [tableKey(table.before.identity), table]),
+  );
+  for (const { column, failure, migrate, table } of migration.typeChanges ?? []) {
+    const key = tableKey(table);
+    const pair = tables
+      .get(key)
+      ?.changes.find(
+        (change) =>
+          (change._tag === "ColumnChanged" || change._tag === "ColumnRenamed") &&
+          change.before.key === column,
+      );
+    if (
+      !migrate &&
+      failure &&
+      "fallback" in failure &&
+      (pair?._tag === "ColumnChanged" || pair?._tag === "ColumnRenamed") &&
+      fallbackPath(typeOf(pair.before), typeOf(pair.after), failure.fallback.literal) === "fill"
+    ) {
+      filled.set(key, (filled.get(key) ?? new Set()).add(column));
+    }
+  }
+  return filled;
+};
+
+/** The subjects of the layout: the migrated ones, and the columns that a generated fill writes. */
+const layoutOf = (migrated: Migrated | undefined, filled: Filled): Migrated | undefined => {
+  if (!filled.size) {
+    return migrated;
+  }
+  const columns = new Map(migrated?.columns);
+  for (const [table, keys] of filled) {
+    columns.set(table, new Set([...(columns.get(table) ?? []), ...keys]));
+  }
+  return { recreated: [], subjects: [], tables: new Set(), ...migrated, columns };
 };
 
 /**
@@ -1518,12 +1596,17 @@ export const lowerMigrationOf = (
     if (derived.length) {
       return yield* fail(derived);
     }
+    const filled = filledColumns(rules, migration, altered);
+    const layout = layoutOf(migrated, filled);
     const expansion =
-      migrated === undefined ? undefined : expansionOf(rules, migration, migrated, before, after);
+      layout === undefined ? undefined : expansionOf(rules, migration, layout, before, after);
     if (expansion?.diagnostics.length) {
       return yield* fail(expansion.diagnostics);
     }
-    const typeChanges = typeChangeGuards(rules, migration, before, after, altered, expansion);
+    const typeChanges = typeChangeGuards(rules, migration, before, after, altered, {
+      expansion,
+      filled,
+    });
     if (typeChanges.diagnostics.length) {
       return yield* fail(typeChanges.diagnostics);
     }
@@ -1543,15 +1626,23 @@ export const lowerMigrationOf = (
     // the column drops them.
     const typeGuards = new Map<string, string[]>();
     let guards = declaredGuards.length;
-    const guard = ({ key, predicate, table }: TypeGuard): PlannedStatement => {
+    const numbered = ({ predicate, table }: TypeGuard) => {
       guards += 1;
-      const name = guardName(guards);
-      typeGuards.set(key, [...(typeGuards.get(key) ?? []), name]);
-      return { _tag: "Guard", name, predicate, table };
+      return { _tag: "Guard" as const, name: guardName(guards), predicate, table };
+    };
+    const guard = (item: TypeGuard): PlannedStatement => {
+      const statement = numbered(item);
+      typeGuards.set(item.key, [...(typeGuards.get(item.key) ?? []), statement.name]);
+      return statement;
     };
     const leading = [
       ...declaredGuards,
       ...typeChanges.guards.filter((item) => !item.late).map(guard),
+    ];
+    // A loss guard of a generated fill follows expand, on the column that contract drops with it.
+    const fills = [
+      ...typeChanges.fillGuards.map(numbered),
+      ...typeChanges.fills.map((definition) => ({ _tag: "Update" as const, definition })),
     ];
     const late = typeChanges.guards.filter((item) => item.late).map(guard);
     // Each fallback with its failure guard, which can only be added once every value converts.
@@ -1576,11 +1667,12 @@ export const lowerMigrationOf = (
     });
     return {
       phases: {
-        contract: leading.length + expand.statements.length,
+        contract: leading.length + expand.statements.length + fills.length,
+        ...(migrated === undefined ? { generated: true } : {}),
         ...(expansion.recreated.length ? { recreated: expansion.recreated } : {}),
         subjects: expansion.subjects,
       },
-      statements: [...leading, ...expand.statements, ...late, ...contract.statements],
+      statements: [...leading, ...expand.statements, ...fills, ...late, ...contract.statements],
       warnings: [...expand.warnings, ...contract.warnings, ...expansion.warnings],
     };
   });

@@ -1103,7 +1103,27 @@ export const typeChangeRefusal = (change: TypeChange): string | undefined => {
 // ---------------------------------------------------------------------------
 // Fallback literals.
 
-/** The expression the fallback `UPDATE` writes for a literal that `validateFallback` accepts. */
+/**
+ * The generated fill of a column that takes the expand/fill/contract layout (ADR 0065 Decision 8,
+ * Precision k): `column`, the old one, where it converts, else `otherwise`, and `NULL` kept.
+ */
+export const fallbackFill = (
+  column: string,
+  convertible: Expression,
+  otherwise: Expression,
+): Expression => {
+  const old: Expression = { _tag: "ColumnReference", column };
+  return {
+    _tag: "CaseExpression",
+    branches: [
+      { condition: isNull(old), result: { _tag: "NullLiteral" } },
+      { condition: convertible, result: old },
+    ],
+    else: otherwise,
+  };
+};
+
+/** The expression a fallback writes for a literal that `validateFallback` accepts. */
 export const fallbackExpression = (
   value: TypeChangeLiteral,
   from: DataType,
@@ -1114,7 +1134,8 @@ export const fallbackExpression = (
   }
   const target = numberOf(to);
   if (textTypes.has(from.name) && (target || to.name === "year")) {
-    return text(target ? numberText(target, Number(value)) : yearText(Number(value)));
+    // A text that only the layout writes may not be the one the server writes for the number.
+    return text(writtenText(to, value as number | boolean | string) ?? String(value));
   }
   return typeof value === "boolean"
     ? { _tag: "BooleanLiteral", value }
@@ -1297,6 +1318,14 @@ const acceptedValues = (type: DataType): ValueDomain["values"] => {
 };
 
 /**
+ * Whether the bytes of `value` may differ between its text and binary spellings: only those of ASCII
+ * are those of the literal, whatever the charset of the text column.
+ */
+const altersBytes = (from: DataType, to: DataType, value: number | boolean | string): boolean =>
+  binaryNames.has(from.name) !== binaryNames.has(to.name) &&
+  new TextEncoder().encode(value as string).length !== (value as string).length;
+
+/**
  * Whether a column of the source type holds what the fallback `UPDATE` writes for a literal of the
  * target type, and converts it to that literal.
  */
@@ -1322,10 +1351,8 @@ const writableInSource = (
       return false;
     }
   }
-  // Only the bytes of ASCII are those of the literal, whatever the charset of the text column.
-  const bytes = binaryNames.has(from.name) !== binaryNames.has(to.name);
   return (
-    !(bytes && new TextEncoder().encode(value as string).length !== (value as string).length) &&
+    !altersBytes(from, to, value) &&
     storedUnchanged(from, value) !== undefined &&
     // A decimal or floating value of 2^63 or more does not convert to an integer unchanged.
     !(source && source.kind !== "integer" && target?.kind === "integer" && Number(value) >= 2 ** 63)
@@ -1371,8 +1398,42 @@ const neverFitsSide = (
   })._tag === "NeverFits";
 
 /**
- * Why the fallback `UPDATE`, which writes the literal in the source type before the conversion,
- * cannot leave the literal in the converted column (ADR 0065 Decision 6, Precision g).
+ * Whether the server stores a converted fill as the strict `MODIFY` does (ADR 0065 Decision 8,
+ * Precision k). It does not where a fraction rounds to zero from below into an unsigned type, which
+ * the assignment refuses (errno 1264), nor for bytes that the fill would write in another charset.
+ */
+const fillsAlike = (from: DataType, to: DataType, value: number | boolean | string): boolean => {
+  const source = numberOf(from);
+  const target = to.name === "year" ? yearNumbers : numberOf(to);
+  return !(
+    altersBytes(from, to, value) ||
+    (source?.kind === "decimal" &&
+      source.scale > 0 &&
+      target?.kind === "integer" &&
+      target.min === 0n)
+  );
+};
+
+/**
+ * How a fallback that fits the target type is written (ADR 0065 Decision 6.5): by an `UPDATE` before
+ * the `MODIFY` when the source type holds it, else by the fill of the expand/fill/contract layout,
+ * or not at all (`undefined`) where that fill would not store what the `MODIFY` stores.
+ */
+export const fallbackPath = (
+  from: DataType,
+  to: DataType,
+  value: TypeChangeLiteral,
+): "fill" | "update" | undefined => {
+  if (value === null || writableInSource(from, to, value as number | boolean | string)) {
+    return "update";
+  }
+  return fillsAlike(from, to, value as number | boolean | string) ? "fill" : undefined;
+};
+
+/**
+ * Why the fallback cannot leave the literal in the converted column (ADR 0065 Decision 6,
+ * Precision g, and Decision 8, Precision k). The fill writes the literal into the new column, so the
+ * CHECK constraints of the table before the change do not constrain it.
  */
 const validateFallback = (
   { after, before }: TypeChange,
@@ -1399,12 +1460,16 @@ const validateFallback = (
       return `The fallback literal does not fit the target type ${typeLabel(to)}.`;
     }
     stored = fits;
-    if (!writableInSource(from, to, value as number | boolean | string)) {
-      return `The fallback literal is not a value of the source type ${typeLabel(from)}, in which the UPDATE writes it before the conversion; answer accept_failure.`;
-    }
   }
   if (neverFitsSide(stored, after, to)) {
     return "The fallback literal violates a CHECK constraint.";
+  }
+  const path = fallbackPath(from, to, value);
+  if (path === undefined) {
+    return `The fallback literal is not a value of the source type ${typeLabel(from)}, in which the UPDATE writes it before the conversion; answer accept_failure.`;
+  }
+  if (path === "fill") {
+    return undefined;
   }
   const written = writtenInSource(from, to, value);
   return written !== undefined && neverFitsSide(written, before, from)

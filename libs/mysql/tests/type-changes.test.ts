@@ -487,22 +487,37 @@ test("mysql: fallbacks of dates, times, years, binary types and JSON", () => {
   }
   const target = /does not fit the target type/;
   const source = /not a value of the source type .*accept_failure/;
+  // Literals the source cannot hold, which the fill of the layout writes.
+  for (const [from, to, value] of [
+    ["TINYINT", "YEAR", 1999],
+    ["BINARY(9)", "BINARY(2)", "ab"],
+    ["JSON", "VARCHAR(5)", "a"],
+    ["ENUM(\u0027a\u0027, \u0027b\u0027)", "ENUM(\u0027a\u0027, \u0027c\u0027)", "c"],
+    ["VARCHAR(3)", "INT", 99999],
+    ["INT", "DECIMAL(20, 0)", 3000000000],
+    ["VARCHAR(20)", "FLOAT", 16777216],
+    ["CHAR(9)", "VARCHAR(3)", "a "],
+    // The CHECK of the table before the change does not constrain the fill.
+    ["INT, CHECK (c > 0)", "BIGINT UNSIGNED", 3000000000],
+  ] as const) {
+    assert.equal(reasonOf(from, to, value), undefined, `${from} → ${to}: ${value}`);
+  }
   for (const [from, to, value, reason] of [
+    // The fill would not store what the MODIFY stores.
+    ["DECIMAL(5, 2)", "INT UNSIGNED", 3000000000, source],
+    ["DECIMAL(5, 2)", "YEAR", 1999, source],
     ["VARCHAR(40)", "DATE", "2020-1-2", target],
     ["VARCHAR(40)", "DATE", "2019-02-29", target],
     ["VARCHAR(40)", "DATETIME", "2020-01-02", target],
     ["VARCHAR(40)", "TIME", "-00:00:00", target],
     ["VARCHAR(40)", "YEAR", "2020", target],
     ["INT", "YEAR", 5, target],
-    ["TINYINT", "YEAR", 1999, source],
     ["VARBINARY(9)", "BINARY(2)", "a", target],
-    ["BINARY(9)", "BINARY(2)", "ab", source],
     ["VARCHAR(9)", "VARBINARY(2)", "é", source],
     ["VARCHAR(40)", "JSON", '{"aa":2}', target],
     ["VARCHAR(40)", "JSON", '{"aa": 2, "b": 1}', target],
     ["VARCHAR(40)", "JSON", "1.0", target],
     ["VARCHAR(40)", "JSON", "{", target],
-    ["JSON", "VARCHAR(5)", "a", source],
   ] as const) {
     assert.match(reasonOf(from, to, value) ?? "", reason, `${from} → ${to}: ${value}`);
   }
@@ -510,7 +525,6 @@ test("mysql: fallbacks of dates, times, years, binary types and JSON", () => {
 
 test("mysql: a refused fallback says why", () => {
   const target = /does not fit the target type/;
-  const source = /not a value of the source type .*accept_failure/;
   const nullable = /requires a nullable column/;
   const check = /violates a CHECK constraint/;
   const sourceCheck = /CHECK constraint of the table before the change/;
@@ -523,11 +537,6 @@ test("mysql: a refused fallback says why", () => {
     ["INT", "INT UNSIGNED", -1, target],
     ["DECIMAL(5, 2)", "DECIMAL(5, 3)", 100, target],
     ["BIGINT", "FLOAT", 16777217, target],
-    ["INT", "DECIMAL(20, 0)", 3000000000, source],
-    ["DECIMAL(5, 2)", "INT", 1000, source],
-    ["INT UNSIGNED", "INT", -1, source],
-    ["FLOAT", "INT", 16777217, source],
-    ["DECIMAL(20, 0)", "BIGINT UNSIGNED", 1e19, source],
     ["BIGINT NOT NULL", "INT", null, nullable],
     ["BIGINT", "INT NOT NULL", null, nullable],
     ["BIGINT", "INT, CHECK (c > 0)", 0, check],
@@ -540,18 +549,8 @@ test("mysql: a refused fallback says why", () => {
     ["VARCHAR(9)", "CHAR(3)", "a ", target],
     ["VARCHAR(9)", "VARCHAR(3)", 1, target],
     ["VARCHAR(9)", "VARCHAR(3) CHARACTER SET latin1", "é", target],
-    ["CHAR(9)", "VARCHAR(3)", "a ", source],
-    ["INT", "VARCHAR(3)", "a", source],
-    ["INT", "VARCHAR(5)", "007", source],
-    ["TINYINT", "VARCHAR(5)", "128", source],
-    ["DECIMAL(5, 2)", "VARCHAR(9)", "1.5", source],
-    ["DECIMAL(5, 2)", "VARCHAR(9)", "-0.00", source],
-    ["FLOAT", "VARCHAR(20)", "16777217", source],
-    ["DOUBLE", "VARCHAR(20)", "1.50", source],
     ["VARCHAR(9)", "INT", "7", target],
-    ["VARCHAR(1)", "INT", 12, source],
     ["VARCHAR(9)", "DECIMAL(5, 2)", 1000, target],
-    ["VARCHAR(20)", "FLOAT", 16777216, source],
     ["VARCHAR(90)", "DOUBLE", 1e300, target],
     ["VARCHAR(9)", "VARCHAR(3) COLLATE utf8mb4_0900_bin, CHECK (c <> 'x')", "x", check],
     // The CHECK of the table before the change still holds when the UPDATE writes the literal.
@@ -838,11 +837,11 @@ test("mysql: a fallback of an ENUM or SET change is a label of both types", () =
     ["SET('a','x')", "SET('a')", ""],
     ["VARCHAR(9)", "ENUM('a')", "a"],
     ["ENUM('a','bcd')", "VARCHAR(2)", "a"],
+    ["ENUM('b')", "ENUM('a')", "a"],
   ] as const) {
     assert.equal(reasonOf(from, to, value), undefined, `${from} → ${to}: ${value}`);
   }
   const target = /does not fit the target type/;
-  const source = /not a value of the source type .*accept_failure/;
   for (const [from, to, value, reason] of [
     ["ENUM('a','b')", "ENUM('a')", "b", /violates a CHECK|does not fit/],
     ["ENUM('a','b')", "ENUM('a')", "A", target],
@@ -850,7 +849,6 @@ test("mysql: a fallback of an ENUM or SET change is a label of both types", () =
     ["ENUM('a','b')", "ENUM('a')", "1", target],
     ["SET('a','b','x')", "SET('a','b')", "b,a", target],
     ["SET('a','x')", "SET('a')", "x", target],
-    ["ENUM('b')", "ENUM('a')", "a", source],
     ["ENUM('a','b')", "ENUM('a')", 1, target],
   ] as const) {
     assert.match(reasonOf(from, to, value) ?? "", reason, `${from} → ${to}: ${value}`);
@@ -866,5 +864,113 @@ test("mysql: a number is not converted to or from an ENUM or SET", () => {
       refusalsOf(`CREATE TABLE t (c ${from})`, `CREATE TABLE t (c ${to})`)[0]!,
       new RegExp(`MySQL converts through the ${through} label, not its text`),
     );
+  }
+});
+
+const inInt = (column: string) =>
+  `CAST(CAST(${column} AS CHAR) AS BINARY) IN (\u0027a\u0027, \u0027c\u0027)`;
+const fill = (column: string, convertible: string, literal: string) =>
+  `CASE WHEN ${column} IS NULL THEN NULL WHEN ${convertible} THEN ${column} ELSE ${literal} END`;
+
+const labelled = (labels: string, extra = "") =>
+  `CREATE TABLE t (i INT PRIMARY KEY, c ENUM(${labels})${extra})`;
+const filled: Resolutions = { "t.c:failure": { fallback: { literal: "c" } } };
+const fillBefore = labelled("\u0027a\u0027, \u0027b\u0027");
+const fillAfter = labelled("\u0027a\u0027, \u0027c\u0027");
+
+test("mysql: a literal the source type cannot hold is written by a fill in the layout", () => {
+  const script = migrationScript(modelOf(fillBefore), modelOf(fillAfter), filled);
+  assert.doesNotMatch(script, /-- Fill/);
+  assert.match(script, /^-- Expand$/m);
+  assert.deepEqual(scriptStatements(script), [
+    "ALTER TABLE t RENAME COLUMN c TO __uncutsql_old_c",
+    "ALTER TABLE t ADD COLUMN c ENUM(\u0027a\u0027, \u0027c\u0027) AFTER i",
+    `UPDATE t SET c = ${fill("__uncutsql_old_c", inInt("__uncutsql_old_c"), "\u0027c\u0027")}`,
+    "ALTER TABLE t DROP COLUMN __uncutsql_old_c",
+  ]);
+  assert.ok(script.indexOf("UPDATE t") < script.indexOf("-- Contract"));
+});
+
+const losing = (type: string) =>
+  `CREATE TABLE t (i INT PRIMARY KEY, d ${type}, at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP)`;
+const losingAnswers: Resolutions = {
+  "t.d:failure": { fallback: { literal: 999999 } },
+  "t.d:loss": { action: "guard" },
+};
+
+test("mysql: the loss guard of a filled column precedes the fill on the temporary name", () => {
+  const statements = scriptStatements(
+    migrationScript(modelOf(losing("VARCHAR(5)")), modelOf(losing("INT")), losingAnswers),
+  );
+  assert.equal(statements.length, 5);
+  assert.match(
+    statements[2]!,
+    /^ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK \(\(CASE WHEN .*__uncutsql_old_d/,
+  );
+  assert.match(
+    statements[3]!,
+    /^UPDATE t SET d = CASE WHEN __uncutsql_old_d IS NULL THEN NULL .* ELSE \u0027999999\u0027 END, `at` = `at`$/,
+  );
+  assert.equal(statements[4], "ALTER TABLE t DROP COLUMN __uncutsql_old_d");
+});
+
+const besideBefore = "CREATE TABLE t (i INT PRIMARY KEY, n VARCHAR(3), o INT)";
+const besideAfter = "CREATE TABLE t (i INT PRIMARY KEY, m INT, p INT)";
+const besideAnswers: Resolutions = {
+  "t.n": { action: "rename", target: "m" },
+  "t.n:failure": { fallback: { literal: 99999 } },
+  "t.n:loss": { action: "accept_loss" },
+  "t.o": { action: "migrate" },
+};
+
+test("mysql: the fill of a renamed column precedes the fill comment of a migrated one", () => {
+  const script = migrationScript(modelOf(besideBefore), modelOf(besideAfter), besideAnswers);
+  const statements = scriptStatements(script);
+  assert.equal(statements[0], "ALTER TABLE t ADD COLUMN m INT AFTER i, ADD COLUMN p INT AFTER m");
+  assert.match(
+    statements[1]!,
+    /^UPDATE t SET m = CASE WHEN n IS NULL .* ELSE \u002799999\u0027 END$/,
+  );
+  assert.ok(script.indexOf("UPDATE t") < script.indexOf("-- Fill: "));
+  assert.match(script, /^-- t\.o still holds the old values\.$/m);
+  assert.doesNotMatch(script, /-- t\.n/);
+  assert.equal(statements[2], "ALTER TABLE t DROP COLUMN n, DROP COLUMN o");
+});
+
+test("mysql: a generated fill and its loss guard are plumbing, an edited fill is authored", () => {
+  const bool = (type: string) => `CREATE TABLE t (c ${type})`;
+  for (const [beforeSql, afterSql, resolutions] of [
+    [fillBefore, fillAfter, filled],
+    [losing("VARCHAR(5)"), losing("INT"), losingAnswers],
+    // A boolean and a year are written as texts in a text column.
+    [
+      bool("VARCHAR(3)"),
+      bool("BOOLEAN, d INT"),
+      { "t.c:failure": { fallback: { literal: true } }, "t.c:loss": { action: "accept_loss" } },
+    ],
+    [
+      bool("TINYINT"),
+      bool("YEAR"),
+      { "t.c:failure": { fallback: { literal: 1999 } }, "t.c:loss": { action: "accept_loss" } },
+    ],
+  ] as const) {
+    const answers = resolutions as Resolutions;
+    const script = migrationScript(modelOf(beforeSql), modelOf(afterSql), answers);
+    assert.deepEqual(
+      reviewed(beforeSql, afterSql, answers, script),
+      { authored: 0, refusals: [] },
+      script,
+    );
+  }
+  const script = migrationScript(modelOf(fillBefore), modelOf(fillAfter), filled);
+  for (const [from, to] of [
+    ["ELSE \u0027c\u0027 END", "ELSE \u0027a\u0027 END"],
+    ["WHEN __uncutsql_old_c IS NULL THEN NULL ", ""],
+    [" ELSE \u0027c\u0027 END", " ELSE \u0027c\u0027 END WHERE i = 1"],
+    ["ELSE \u0027c\u0027 END", "ELSE \u0027c\u0027 END, i = i + 1"],
+  ] as const) {
+    const edited = script.replace(from, to);
+    assert.notEqual(edited, script, from);
+    assert.equal(reviewed(fillBefore, fillAfter, filled, edited).authored, 1, `${from} → ${to}`);
   }
 });

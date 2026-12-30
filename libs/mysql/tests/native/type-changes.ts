@@ -8,7 +8,13 @@ import type { Connection, RowDataPacket } from "mysql2/promise";
 
 import type { TypeNameKey } from "../../src/codecs/type-name.ts";
 import { familyGrammar } from "../../src/grammar.ts";
-import { guardPredicates, typeChange, typeConversion } from "../../src/migration/type-change.ts";
+import {
+  fallbackPath,
+  guardPredicates,
+  typeChange,
+  typeConversion,
+} from "../../src/migration/type-change.ts";
+import { typeOf } from "../../src/model/data-flow-domains.ts";
 import { migrationScript, modelOf, scriptStatements } from "./migrations.ts";
 import type { NativeServer } from "./server.ts";
 
@@ -1973,13 +1979,8 @@ const contentOf = async (client: Connection, type: string): Promise<unknown> => 
   return { rows, table: table[0]!["Create Table"] };
 };
 
-const checkScripts = async (
-  client: Connection,
-  from: string,
-  targets: readonly string[],
-): Promise<void> => {
-  const failures: Failure[] = [];
-  const before = modelOf(tableOf(from));
+/** The values of `from` that the server stores, one per row of table `s`. */
+const seedSource = async (client: Connection, from: string): Promise<void> => {
   await client.query(tableOf(from).replace("TABLE t", "TABLE s"));
   let count = 0;
   for (const value of rowsOf(from)) {
@@ -1987,6 +1988,22 @@ const checkScripts = async (
       count += 1;
     }
   }
+};
+
+/** `to` with a charset where `from` declares one: a column that loses it is refused. */
+const declaredTarget = (from: string, to: string): string =>
+  from.includes("CHARACTER SET") && /^(CHAR|VARCHAR|\w*TEXT|ENUM|SET)\b/.test(to)
+    ? `${to.split(" CHARACTER SET")[0]} CHARACTER SET utf8mb4`
+    : to;
+
+const checkScripts = async (
+  client: Connection,
+  from: string,
+  targets: readonly string[],
+): Promise<void> => {
+  const failures: Failure[] = [];
+  const before = modelOf(tableOf(from));
+  await seedSource(client, from);
   const seed = async () => {
     await client.query("DROP TABLE IF EXISTS t");
     await client.query("CREATE TABLE t LIKE s");
@@ -1995,11 +2012,7 @@ const checkScripts = async (
   await seed();
   const source = await contentOf(client, from);
   for (const to of targets) {
-    // A column that loses its declared charset is refused, so the target declares one.
-    const target =
-      from.includes("CHARACTER SET") && /^(CHAR|VARCHAR|\w*TEXT|ENUM|SET)\b/.test(to)
-        ? `${to.split(" CHARACTER SET")[0]} CHARACTER SET utf8mb4`
-        : to;
+    const target = declaredTarget(from, to);
     const after = modelOf(tableOf(target));
     const change = {
       after: { column: after.tables[0]!.columns[1]!, schema: after, table: after.tables[0]! },
@@ -2040,7 +2053,9 @@ const checkScripts = async (
       continue;
     }
     const literal = literals.find(
-      (item) => typeChange.validateFallback(change, item) === undefined,
+      (item) =>
+        typeChange.validateFallback(change, item) === undefined &&
+        fallbackPath(typeOf(change.before.column), typeOf(change.after.column), item) === "update",
     );
     if (literal === undefined) {
       if (!noLiteral.has(label)) {
@@ -2086,15 +2101,191 @@ const checkScripts = async (
   assert.deepEqual(failures.slice(0, 40), [], `${failures.length} mismatches`);
 };
 
+/** Literals tried as fallbacks that the source type cannot hold. */
+const fillLiterals = [
+  ...literals,
+  7,
+  -1,
+  0.5,
+  100,
+  1000,
+  1999,
+  99999,
+  3000000000,
+  1e19,
+  "c",
+  "a,c",
+  "é",
+  "007",
+  "1.50",
+  "n/a",
+  "99999",
+  '"ab"',
+] as const;
+
+/**
+ * For each literal that the source type cannot hold, the generated fill into a column of the target
+ * type stores for each convertible value what the strict `MODIFY` stores, the literal elsewhere,
+ * and keeps `NULL`; then the whole script runs and leaves the same column.
+ */
+const checkFills = async (
+  client: Connection,
+  from: string,
+  targets: readonly string[],
+): Promise<void> => {
+  const failures: Failure[] = [];
+  const before = modelOf(tableOf(from));
+  await seedSource(client, from);
+  const copy = async (name: string) => {
+    await client.query(`DROP TABLE IF EXISTS ${name}`);
+    await client.query(`CREATE TABLE ${name} LIKE s`);
+    await client.query(`INSERT INTO ${name} SELECT * FROM s`);
+  };
+  const stored = async (to: string, table: string) => {
+    const [rows] = await client.query<RowDataPacket[]>(
+      `${exact(to).replace("SELECT ", "SELECT i, MD5(").replace(" AS v", ") AS v").replace("FROM t", `FROM ${table}`)} ORDER BY i`,
+    );
+    return rows.map(({ i, v }) => [Number(i), v === null ? null : String(v)] as const);
+  };
+  for (const to of targets) {
+    const target = declaredTarget(from, to);
+    const after = modelOf(tableOf(target));
+    const change = {
+      after: { column: after.tables[0]!.columns[1]!, schema: after, table: after.tables[0]! },
+      before: { column: before.tables[0]!.columns[1]!, schema: before, table: before.tables[0]! },
+    };
+    const conversion = typeConversion(change);
+    if (
+      typeChange.classify(change) === undefined ||
+      typeof conversion !== "object" ||
+      !conversion.convertible
+    ) {
+      continue;
+    }
+    const [fromType, toType] = [typeOf(change.before.column), typeOf(change.after.column)];
+    const filled = fillLiterals.filter(
+      (literal) =>
+        typeChange.validateFallback(change, literal) === undefined &&
+        fallbackPath(fromType, toType, literal) === "fill",
+    );
+    if (filled.length === 0) {
+      continue;
+    }
+    const label = `${from} → ${to}`;
+    const convertible = Effect.runSync(familyGrammar.expression.encode(conversion.convertible));
+    const [refused] = await client.query<RowDataPacket[]>(
+      `SELECT i FROM s WHERE NOT (${convertible}) ORDER BY i`,
+    );
+    const failing = new Set(refused.map(({ i }) => Number(i)));
+    await copy("m");
+    await client.query(`DELETE FROM m WHERE NOT (${convertible})`);
+    const modified = await errnoOf(client, `ALTER TABLE m MODIFY c ${target}`);
+    if (modified !== undefined) {
+      failures.push({ case: `${label}: MODIFY`, found: modified });
+      continue;
+    }
+    const expected = new Map(await stored(to, "m"));
+    let script: readonly string[] | undefined;
+    for (const literal of filled) {
+      const statements = scriptStatements(
+        migrationScript(before, after, {
+          "t.c:failure": { fallback: { literal } },
+          "t.c:loss": { action: "accept_loss" },
+        }),
+      );
+      script ??= statements;
+      await copy("t");
+      let failed: number | undefined;
+      for (const statement of statements) {
+        failed ??= await errnoOf(client, statement);
+      }
+      if (failed !== undefined) {
+        failures.push({ case: `${label}: fill ${literal}`, found: failed });
+        continue;
+      }
+      await client.query("DROP TABLE IF EXISTS r");
+      await client.query(`CREATE TABLE r (i INT, c ${target})`);
+      await client.query("INSERT INTO r VALUES (0, ?)", [literal]);
+      const [[, written]] = (await stored(to, "r")) as [readonly [number, string | null]];
+      const wrong = (await stored(to, "t")).filter(
+        ([i, value]) => value !== (failing.has(i) ? written : expected.get(i)),
+      );
+      if (wrong.length > 0) {
+        failures.push({ case: `${label}: fill ${literal}`, found: wrong.slice(0, 3) });
+      }
+    }
+  }
+  assert.deepEqual(failures.slice(0, 80), [], `${failures.length} mismatches`);
+};
+
 const registerScriptProbes = (
   native: (name: string, body: (client: Connection) => Promise<void>) => void,
 ): void => {
   const types = Object.values(modelledTypes).flat();
+  const fillTargets = [
+    ...types,
+    "ENUM('a', 'c')",
+    "ENUM('é') CHARACTER SET latin1",
+    "SET('a', 'c')",
+    "VARCHAR(3) CHARACTER SET latin1",
+  ];
   for (const from of types) {
     native(`MYF-07: the generated guards and fallbacks of changes from ${from}`, (client) =>
       checkScripts(client, from, types),
     );
+    native(`MYF-09: the generated fills of changes from ${from}`, (client) =>
+      checkFills(client, from, fillTargets),
+    );
   }
+  const latin = "VARCHAR(9) CHARACTER SET latin1";
+  native(`MYF-09: the generated fills of changes from ${latin}`, (client) =>
+    checkFills(client, latin, fillTargets),
+  );
+};
+
+const registerFillLayoutProbes = (
+  native: (name: string, body: (client: Connection) => Promise<void>) => void,
+): void => {
+  native(
+    "MYF-09: a loss guard fails before the fill, which keeps the ON UPDATE columns",
+    async (client) => {
+      const table = (type: string) =>
+        `CREATE TABLE t (i INT PRIMARY KEY, n ${type}, at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP)`;
+      const script = scriptStatements(
+        migrationScript(modelOf(table("VARCHAR(5)")), modelOf(table("INT")), {
+          "t.n:failure": { fallback: { literal: 999999 } },
+          "t.n:loss": { action: "guard" },
+        }),
+      );
+      const update = script.findIndex((statement) => statement.startsWith("UPDATE "));
+      const guard = script.findIndex((statement) => statement.includes("__uncutsql_guard_1"));
+      assert.ok(guard >= 0 && guard < update, script.join("\n"));
+      await client.query(table("VARCHAR(5)"));
+      await client.query("INSERT INTO t VALUES (1, '1.5', '2020-01-01'), (2, 'abc', '2020-01-01')");
+      for (const statement of script.slice(0, guard)) {
+        await client.query(statement);
+      }
+      assert.equal(await errnoOf(client, script[guard]!), 3819);
+      await client.query("UPDATE t SET __uncutsql_old_n = '2', at = at WHERE i = 1");
+      for (const statement of script.slice(guard)) {
+        await client.query(statement);
+      }
+      const [rows] = await client.query<RowDataPacket[]>(
+        "SELECT CAST(n AS CHAR) AS n, CAST(at AS CHAR) AS at FROM t ORDER BY i",
+      );
+      assert.deepEqual(
+        rows.map(({ at, n }) => [n, at]),
+        [
+          ["2", "2020-01-01 00:00:00"],
+          ["999999", "2020-01-01 00:00:00"],
+        ],
+      );
+      const [checks] = await client.query<RowDataPacket[]>(
+        "SELECT * FROM information_schema.check_constraints WHERE constraint_schema = DATABASE()",
+      );
+      assert.equal(checks.length, 0);
+    },
+  );
 };
 
 export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: string): void => {
@@ -2112,6 +2303,7 @@ export const registerTypeChangeProbes = (server: NativeServer, driverSqlMode: st
   registerNumberTextProbes(native);
   registerValueProbes(native);
   registerScriptProbes(native);
+  registerFillLayoutProbes(native);
 
   for (const from of numbers) {
     native(`MYF-07: guard predicates match MODIFY from ${from}`, async (client) => {

@@ -32,6 +32,8 @@ export interface MigrationPlan {
    */
   readonly phases?: {
     readonly contract: number;
+    /** The fill holds generated statements alone, so no fill comment is written. */
+    readonly generated?: boolean;
     /** The columns a down re-creates without values. */
     readonly recreated?: readonly string[];
     readonly subjects: readonly string[];

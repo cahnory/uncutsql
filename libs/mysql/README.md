@@ -178,9 +178,12 @@ spellings MySQL accepts, such as `20200102` or `2020/01/02`, count as values tha
 On a `TIMESTAMP` losing fractional digits, `accept_loss` lets the migration fail on a value within
 the last half second of the type's range.
 
-A change that can fail may be answered with a fallback: the script writes it, with an `UPDATE`,
-into the values that do not convert, before converting the column. The literal must be a value of
-both the old and the new type, written as MySQL writes it.
+A change that can fail may be answered with a fallback: the script writes it into the values that
+do not convert. The literal must be a value of the new type, written as MySQL writes it. When the old
+type holds it too, an `UPDATE` writes it before the column is converted; otherwise the script adds
+the new column, fills it and drops the old one (`-- Expand`, `-- Contract`), with nothing for you to
+write. A `DECIMAL` with decimals changed to an unsigned integer or `YEAR`, and a non-ASCII literal
+between a text and a binary type, require a literal that the old type holds.
 
 For a refused change, add a column of the new type, fill it with an `UPDATE` in a draft, then drop
 the old one.
