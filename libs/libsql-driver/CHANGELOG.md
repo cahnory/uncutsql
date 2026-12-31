@@ -1,5 +1,19 @@
 # @uncutsql/libsql-driver
 
+## 0.4.14
+
+### Patch Changes
+
+- 6bc2cde: Cloudflare D1 and libSQL take SQLite's virtual tables and check `ATTACH` and `DETACH`, which their drivers still refuse to run. Each README lists the modules the engine ships. The D1 driver applies, adopts, extracts and rolls back databases with FTS5 tables.
+- Updated dependencies [6bc2cde]
+- Updated dependencies [6bc2cde]
+- Updated dependencies [6bc2cde]
+- Updated dependencies [6bc2cde]
+  - @uncutsql/core@0.22.0
+  - @uncutsql/libsql@0.8.0
+  - @uncutsql/sqlite@0.15.0
+  - @uncutsql/sqlite-driver@0.7.0
+
 ## 0.4.13
 
 ### Patch Changes

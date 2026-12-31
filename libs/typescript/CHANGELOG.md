@@ -1,5 +1,18 @@
 # @uncutsql/typescript
 
+## 0.10.0
+
+### Minor Changes
+
+- 6bc2cde: **Breaking:** Application contract version 5 types virtual tables.
+
+  Breaking: version 5 replaces version 4. A relation's `kind` may be `virtualTable`, and a mapped table may carry `hiddenColumns` (`TypeScriptHiddenColumn`), which are in no row, insert or update type. Read-only modules are reported by the new `isReadOnlyRelation`.
+
+### Patch Changes
+
+- Updated dependencies [6bc2cde]
+  - @uncutsql/core@0.22.0
+
 ## 0.9.5
 
 ### Patch Changes

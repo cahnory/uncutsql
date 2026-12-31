@@ -1,5 +1,13 @@
 # @uncutsql/mysql
 
+## 0.10.2
+
+### Patch Changes
+
+- 6bc2cde: `fromDatabaseSchema`, lowering and canonical models refuse the core list `virtualTables` by name with `EncodeError`.
+- Updated dependencies [6bc2cde]
+  - @uncutsql/core@0.22.0
+
 ## 0.10.1
 
 ### Patch Changes

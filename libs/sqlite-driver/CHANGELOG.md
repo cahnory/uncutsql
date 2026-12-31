@@ -1,5 +1,20 @@
 # @uncutsql/sqlite-driver
 
+## 0.7.0
+
+### Minor Changes
+
+- 6bc2cde: **Breaking:** The driver applies, adopts, extracts and compacts databases with virtual tables, and leaves their shadow tables out of the model.
+
+  Breaking: a migration with `ATTACH` or `DETACH`, or with a virtual table module the connection lacks, is refused before any of its statements runs, with new messages: `statement <n>: UncutSQL checks the migration but does not run attached databases` and ``statement <n>: UncutSQL checks the migration but this connection has no module `<name>` ``.
+
+### Patch Changes
+
+- Updated dependencies [6bc2cde]
+- Updated dependencies [6bc2cde]
+  - @uncutsql/core@0.22.0
+  - @uncutsql/sqlite@0.15.0
+
 ## 0.6.8
 
 ### Patch Changes

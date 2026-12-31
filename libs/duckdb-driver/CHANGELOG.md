@@ -1,5 +1,14 @@
 # @uncutsql/duckdb-driver
 
+## 0.5.14
+
+### Patch Changes
+
+- Updated dependencies [6bc2cde]
+- Updated dependencies [6bc2cde]
+  - @uncutsql/core@0.22.0
+  - @uncutsql/duckdb@0.8.2
+
 ## 0.5.13
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @uncutsql/cli
 
+## 0.15.0
+
+### Minor Changes
+
+- 58fc062: New `uncutsql ci` command: runs `check`, `verify`, `drift` (schema changes without a migration), `codegen` and `rebase` checks and prints one report as text, markdown or JSON. With `--base <revision>` it lists the migrations the branch adds and their risks (removed tables and columns, type changes that may lose data or fail, data statements written by hand), classified with the decisions each migration recorded. `--fail-on` sets when it exits with 1. See [docs/ci.md](https://github.com/cahnory/uncutsql/blob/main/docs/ci.md).
+- 6bc2cde: `generate`, `rebase` and the other migration commands handle SQLite virtual tables: the data question of a dropped or recreated one may be answered `copy` or `rebuild` where the module allows it. `decisions.schema.json` accepts these files.
+
+### Patch Changes
+
+- Updated dependencies [6bc2cde]
+  - @uncutsql/core@0.22.0
+
 ## 0.14.3
 
 ### Patch Changes

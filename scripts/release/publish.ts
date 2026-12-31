@@ -1,6 +1,7 @@
 // pnpm release:publish (CI, on a merged release pull request): publishes the versions that are not on
 // npm yet, and the VS Code extension's version to the registries that do not have it (extension.ts),
-// pushes their tags and creates their GitHub releases.
+// pushes their tags and creates their GitHub releases. A new version of the GitHub action
+// (github-action.ts) gets its tags and its GitHub release.
 //
 // Everything is checked before anything is published, so a release never stops halfway: for each
 // package, npm must accept this workflow as its trusted publisher, and each registry the extension goes
@@ -21,6 +22,7 @@ import {
   publishingProblem,
   registryNames,
 } from "./extension.ts";
+import { githubAction, githubActionDir, githubActionTagMissing } from "./github-action.ts";
 import { root, workspacePackages } from "./workspace.ts";
 
 interface PlanEntry {
@@ -46,9 +48,11 @@ const extensionTagMissing =
     encoding: "utf8",
   }).trim();
 
-if (!releases.length && !extensionRegistries.length && !extensionTagMissing) {
+const actionTagMissing = githubActionTagMissing();
+
+if (!releases.length && !extensionRegistries.length && !extensionTagMissing && !actionTagMissing) {
   console.log(
-    "Nothing to publish: every public package's version is on npm, and the extension's is on its registries.",
+    "Nothing to publish: every public package's version is on npm, the extension's is on its registries, and the GitHub action's is tagged.",
   );
   process.exit(0);
 }
@@ -119,6 +123,23 @@ if (extensionRegistries.length || extensionTagMissing) {
       vsix,
     ]);
   }
+}
+
+if (actionTagMissing) {
+  // The major tag moves to this version: workflows using `@v<major>` get it.
+  run("git", ["tag", githubAction.tag]);
+  run("git", ["tag", "--force", githubAction.majorTag]);
+  run("git", ["push", "origin", `refs/tags/${githubAction.tag}`]);
+  run("git", ["push", "--force", "origin", `refs/tags/${githubAction.majorTag}`]);
+  run("gh", [
+    "release",
+    "create",
+    githubAction.tag,
+    "--title",
+    `GitHub action ${githubAction.tag}`,
+    "--notes",
+    changelogSection(githubActionDir, githubAction.version),
+  ]);
 }
 
 /** The entries of `version` in the package's CHANGELOG.md, written by changesets. */

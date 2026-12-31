@@ -1,5 +1,18 @@
 # @uncutsql/generator-effect
 
+## 0.6.0
+
+### Minor Changes
+
+- 6bc2cde: SQLite virtual tables of known modules are typed as tables, read-only modules as read-only ones; the generators take application contract version 5. A query may name a hidden column such as `rowid` or `rank`, which is in no whole row (`GraphColumn.hidden`). Output for schemas without virtual tables is unchanged.
+
+### Patch Changes
+
+- Updated dependencies [6bc2cde]
+- Updated dependencies [6bc2cde]
+  - @uncutsql/core@0.22.0
+  - @uncutsql/typescript@0.10.0
+
 ## 0.5.5
 
 ### Patch Changes
