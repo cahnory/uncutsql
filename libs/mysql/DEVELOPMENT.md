@@ -513,6 +513,13 @@ Baseline of the [MySQL foundations roadmap](../../docs/roadmaps/mysql-foundation
 
 Budget: at MYF-13, run `pnpm bench:dialects` with default parameters on the MYF-01 close commit and on the final commit, on the same machine, in the same session. Using the same MySQL synthetic input and iteration counts at both commits, the MySQL synthetic (25 tables) `parse` median and `toDatabaseSchema` median may each be at most 25% higher on the final commit (ratio at most 1.25). Record the baseline and final medians and ratios here, with the command, commits, Node version, OS and CPU. Above budget, MYF-13 does not close until the measurements are brought back within it. A later milestone that adds a MySQL benchmark row, such as `languageService.analyze`, amends this budget explicitly before using that row.
 
+**Result at MYF-13 (2026-12-31): within budget.** `pnpm bench:dialects` (default parameters), MYF-01 close `0aec3287a` against `5fd919ca` plus the change that computes the replay's managed case keys only when a statement needs them. Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores). Three rounds in one session, all used: a commit's value is the median of its three round medians. Synthetic input 13,239 bytes, 60 statements on both sides.
+
+| Operation          | `0aec3287a` median ms | Final median ms | Ratio |
+| ------------------ | --------------------: | --------------: | ----: |
+| `parse`            |                38.085 |          39.198 | 1.029 |
+| `toDatabaseSchema` |                 0.465 |           0.511 | 1.099 |
+
 ### Language-service analyze speed budget (MYF-01 amendment, MYF-02)
 
 `languageService.analyze` has a baseline and regression budget separate from parser/`toDatabaseSchema` above and from `complete` under ADR 0025 Decision 6. The analyzer baseline must identify the exact commit and working-tree state and verify that it measures the pushed bounded analyzer from `2a87b73d`, including any subsequently landed replay changes explicitly. No analyze row is valid until that baseline is recorded here and in `docs/dialects-baseline.md`.
@@ -562,6 +569,8 @@ The budget compares two commits on one machine, never two machines:
 | synthetic `synthesizeMysql(25)`              |            42.693 |            41.748 | 0.978 |
 
 The first pair of the same session (run 1) was over the limit on `equivalence/rename-table.a.sql` at 1.268 (0.232 ms against 0.183 ms); its repeat, the table above, is within the limit on every row.
+
+**Result at MYF-13 (2026-12-31): within budget.** Worst ratio 1.132, on `schema/valid/foreign-keys.sql`. [Full table](../../docs/dialects-baseline.md#mysql-foundations-close-myf-13).
 
 ## Language service (ADR 0065 Decision 10.1)
 

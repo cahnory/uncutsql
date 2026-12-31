@@ -500,12 +500,19 @@ const walkSchema = (
       },
     );
     // The live managed relations and views, keyed by the fail-closed reference part key,
-    // recomputed at each statement: references within a statement see the state before it, and a
-    // live managed relation or view matching a target on an exact or proven-ASCII key takes
-    // precedence over any external lookup. A non-ASCII alias does not take precedence — the
-    // dedicated alias check below refuses it instead of the suppressible base path. Purely
-    // managed diagnostics keep the managed `relationCase` registry.
-    let managedCaseKeys: ReadonlySet<string> = new Set();
+    // computed when a statement first needs them: a statement resolves its references before it
+    // changes `relations` or `views`, so they see the state before it, and a live managed
+    // relation or view matching a target on an exact or proven-ASCII key takes precedence over
+    // any external lookup. A non-ASCII alias does not take precedence — the dedicated alias check
+    // below refuses it instead of the suppressible base path. Purely managed diagnostics keep the
+    // managed `relationCase` registry.
+    let statementCaseKeys: ReadonlySet<string> | undefined;
+    const managedCaseKeys = (): ReadonlySet<string> =>
+      (statementCaseKeys ??= new Set(
+        [...relations.values(), ...views.values()].map((item) =>
+          externalReferencePartKey(item.identity),
+        ),
+      ));
     // The database spellings already reported as case-mismatched by an external declaration:
     // as with managed relations, the mismatch is reported once per written name.
     const externalCaseMismatch = new Set<string>();
@@ -735,7 +742,7 @@ const walkSchema = (
           target.schema !== undefined &&
           !relations.has(key) &&
           !views.has(key) &&
-          !managedCaseKeys.has(externalReferencePartKey(target))
+          !managedCaseKeys().has(externalReferencePartKey(target))
         ) {
           const resolution = resolutionExternals();
           const external = resolution.byKey.get(key);
@@ -1090,7 +1097,7 @@ const walkSchema = (
           target.schema !== undefined &&
           !relations.has(key) &&
           !views.has(key) &&
-          !managedCaseKeys.has(externalReferencePartKey(target))
+          !managedCaseKeys().has(externalReferencePartKey(target))
         ) {
           const resolution = resolutionExternals();
           const read = resolution.byKey.get(key);
@@ -1353,7 +1360,9 @@ const walkSchema = (
           ambiguousSeeds: ambiguousSeedMap(),
           events: declarationEvents,
           externals: resolutionExternals(),
-          managedCaseKeys,
+          get managedCaseKeys() {
+            return managedCaseKeys();
+          },
           position,
           recordUse: (table, columns) => recordUse(position, table, columns, true),
         },
@@ -1541,7 +1550,7 @@ const walkSchema = (
         identity.schema === undefined ||
         relations.has(key) ||
         views.has(key) ||
-        managedCaseKeys.has(externalReferencePartKey(identity))
+        managedCaseKeys().has(externalReferencePartKey(identity))
       ) {
         return undefined;
       }
@@ -1613,11 +1622,7 @@ const walkSchema = (
     for (const [index, statement] of statements.entries()) {
       const before = diagnostics.length;
       position = index;
-      managedCaseKeys = new Set(
-        [...relations.values(), ...views.values()].map((item) =>
-          externalReferencePartKey(item.identity),
-        ),
-      );
+      statementCaseKeys = undefined;
       const applied = listener?.(index, statement, structure);
       let resolved: ResolvedDataStatement | undefined;
       switch (statement._tag) {

@@ -56,7 +56,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                     |
 | MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | ✅ Done                     |
 | MYF-12 | Driver / CLI              | MYF-06, MYF-11                 | `adopt` and `compact`                                      | Medium          | ✅ Done                     |
-| MYF-13 | All                       | MYF-02, MYF-09, MYF-10, MYF-12 | Documentation, demo, speed check, release                  | Low             | 🟡 In progress              |
+| MYF-13 | All                       | MYF-02, MYF-09, MYF-10, MYF-12 | Documentation, demo, speed check, release                  | Low             | ✅ Done                     |
 
 ```mermaid
 flowchart TD
@@ -79,8 +79,8 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12 done
-    class F0,F13 active
+    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12,F13 done
+    class F0 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -506,7 +506,8 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 - [x] `libs/mysql/README.md`, `libs/mysql-driver/README.md` and the CLI guide: the new capabilities, the groups, the step-by-step contract and its consequence (ADR 0065 Consequences).
 - [x] Demo: a MySQL data migration with a `migrate` answer, end to end.
       No new demo: [`apps/demo/tests/mysql.test.ts`](../../apps/demo/tests/mysql.test.ts) already runs it through the CLI, up and down, on a native server.
-- [ ] `pnpm bench:dialects` within MYF-01's budget.
+- [x] `pnpm bench:dialects` within MYF-01's budget.
+      Within budget on 2026-12-31 ([result](../../libs/mysql/DEVELOPMENT.md#parser-speed-budget-myf-01)).
 - [x] Changesets for `@uncutsql/core`, `@uncutsql/cli`, `@uncutsql/mysql`, `@uncutsql/mysql-driver`, and the packages whose code moved. The packages whose code only moved to core (PostgreSQL, PostgreSQL driver, SQLite) have none.
       **Acceptance:** documentation, demo and changesets are in; the speed budget holds; MySQL stays experimental (ADR 0064 Decision 8).
       **Depends on:** MYF-02, MYF-09, MYF-10, MYF-12

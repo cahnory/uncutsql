@@ -342,6 +342,27 @@ Every site meets the three ADR 0025 Decision 6 limits (median ≤ 30 ms, p95 ≤
 
 All twelve ratios are at most 1.25. The first pair of the session (baseline and current, run 1) was not within the limit for `equivalence/rename-table.a.sql` (0.232 ms against 0.183 ms, ratio 1.268), and its other rows were within it; the second pair, shown above, is within the limit on every row.
 
+## MySQL foundations close (MYF-13)
+
+`pnpm bench:dialects` (default parameters): baseline `d912d9a7` against `5fd919ca` plus the change that computes the replay's managed case keys only when a statement needs them. Environment: Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-12-31. Three rounds in one session, all used: each median and p95 is the median of the three rounds. The limit on the ratio of medians is 1.25.
+
+| Document                                     | Baseline median ms | Baseline p95 ms | Final median ms | Final p95 ms | Ratio |
+| -------------------------------------------- | -----------------: | --------------: | --------------: | -----------: | ----: |
+| `schema/valid/foreign-keys.sql`              |              1.054 |           1.413 |           1.193 |        2.926 | 1.132 |
+| `schema/valid/qualified-names.sql`           |              0.743 |           1.163 |           0.836 |        1.550 | 1.125 |
+| `schema/valid/indexes.sql`                   |              1.492 |           1.999 |           1.668 |        2.417 | 1.118 |
+| `schema/valid/checks.sql`                    |              1.454 |           2.226 |           1.534 |        1.882 | 1.055 |
+| `schema/valid/defaults.sql`                  |              1.904 |           2.571 |           1.969 |        2.771 | 1.034 |
+| `schema/valid/generated.sql`                 |              1.481 |           1.917 |           1.579 |        2.010 | 1.066 |
+| `schema/valid/views.sql`                     |              4.565 |           7.803 |           4.900 |        9.290 | 1.073 |
+| `equivalence/column-actions.a.sql`           |              1.048 |           1.179 |           1.183 |        1.620 | 1.129 |
+| `equivalence/key-actions.a.sql`              |              2.262 |           2.803 |           2.456 |        3.744 | 1.086 |
+| `equivalence/rename-table.a.sql`             |              0.204 |           0.328 |           0.210 |        0.294 | 1.029 |
+| `schema/rejected/invalid/trailing-comma.sql` |              0.115 |           0.125 |           0.123 |        0.136 | 1.070 |
+| synthetic `synthesizeMysql(25)`              |             40.572 |          46.973 |          42.654 |       51.806 | 1.051 |
+
+Completion, 32 sites: worst median 6.015 ms (limit 30), worst p95 11.617 ms (limit 60), worst synthetic/alone median ratio 1.24 (limit 1.5).
+
 ## Observations
 
 - Parsing dominates. Encoding runs at about 0.7–1.6 MB/s, while parsing runs at about 150–350 KB/s since the [parser algorithm pass](#parser-algorithm-pass-2026-12-10), so parsing is still roughly 5× slower.
