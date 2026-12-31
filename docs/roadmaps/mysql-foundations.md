@@ -505,9 +505,9 @@ Done 2026-12-29 ([record](../../libs/mysql/DEVELOPMENT.md#data-statements-adr-00
 
 - [x] `libs/mysql/README.md`, `libs/mysql-driver/README.md` and the CLI guide: the new capabilities, the groups, the step-by-step contract and its consequence (ADR 0065 Consequences).
 - [x] Demo: a MySQL data migration with a `migrate` answer, end to end.
-      No new demo: [`apps/demo/tests/mysql.test.ts`](../../apps/demo/tests/mysql.test.ts) already runs it through the CLI, up and down, on a native server.
+      Covered by the existing [CLI test](../../apps/demo/tests/mysql.test.ts), up and down.
 - [x] `pnpm bench:dialects` within MYF-01's budget.
-      Within budget on 2026-12-31 ([result](../../libs/mysql/DEVELOPMENT.md#parser-speed-budget-myf-01)).
+      [Within budget](../../libs/mysql/DEVELOPMENT.md#parser-speed-budget-myf-01).
 - [x] Changesets for `@uncutsql/core`, `@uncutsql/cli`, `@uncutsql/mysql`, `@uncutsql/mysql-driver`, and the packages whose code moved. The packages whose code only moved to core (PostgreSQL, PostgreSQL driver, SQLite) have none.
       **Acceptance:** documentation, demo and changesets are in; the speed budget holds; MySQL stays experimental (ADR 0064 Decision 8).
       **Depends on:** MYF-02, MYF-09, MYF-10, MYF-12
