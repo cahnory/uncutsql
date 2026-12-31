@@ -43,7 +43,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 
 | ID     | Owner                     | Depends on                     | Deliverable                                                | Relative effort | Status                      |
 | ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | --------------------------- |
-| MYF-00 | All                       | —                              | Review fixes of 2026-12-21 and 2026-12-28                  | Medium–high     | 🟡 In progress              |
+| MYF-00 | All                       | —                              | Review fixes of 2026-12-21 and 2026-12-28                  | Medium–high     | ✅ Done                     |
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 decided) |
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | ✅ Done                     |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ✅ Done                     |
@@ -79,8 +79,7 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12,F13 done
-    class F0 active
+    class F0,F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12,F13 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
