@@ -133,7 +133,7 @@ connection database; that database is always managed, even when it is not listed
 Entries are schema or database names exactly as the database stores them: case-sensitive and
 without SQL quotes (`"App"` is the schema created by `CREATE SCHEMA "App"`). MySQL diagnostics
 call these entries `Database`. The MySQL dialect is experimental, so its configuration also
-needs `"experimentalDialect": "@uncutsql/mysql"`. There is no command-line option.
+needs `"experimentalDialect": "mysql"`. There is no command-line option.
 
 | Error                                                                                   | Fix                                            |
 | --------------------------------------------------------------------------------------- | ---------------------------------------------- |
