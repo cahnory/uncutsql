@@ -39,7 +39,7 @@ test("sqlite: rebase ignores a draft in the branch and leaves it untouched", (t)
   assert.equal(f.read("migrations", "draft.down.sql").length > 0, true);
 });
 
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${dialect}: rebase renumbers the branch migrations after the target`, (t) => {
     const f = project(t, dialect);
     f.generate("migrations", [a]);
@@ -170,7 +170,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
   });
 }
 
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${dialect}: a pending rebase decision stops rebase`, (t) => {
     const f = renamedColumn(t, dialect);
     f.branch();
@@ -201,7 +201,8 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.write("--write-decisions");
     assert.deepEqual(
       f.decisions().decisions.map((item: { code: string }) => item.code),
-      ["UndeclaredColumn"],
+      // MySQL reports a missing index key column as unknown.
+      [dialect === "mysql" ? "UnknownColumn" : "UndeclaredColumn"],
     );
   });
 
@@ -238,6 +239,56 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     f.rebased(f.interact("1\n"), "skipped");
   });
 
+  test(`${dialect}: a decision file must match the current failures`, (t) => {
+    const f = renamedColumn(t, dialect);
+    // The second branch migration drops the table that the first one could not rename.
+    f.branch(true);
+    f.writeSchema(f.renamed, c);
+    f.write("--write-decisions");
+    const migrations = () =>
+      f.decisions().decisions.map((item: { migration: string }) => item.migration);
+    assert.deepEqual(migrations(), ["000002.up.sql"]);
+    // Skipping the rename leaves the drop without its table: a failure that appears only then.
+    f.answer({ action: "skip" });
+    f.stops(/000003\.up\.sql statement \d+: no decision/, /--merge-decisions/);
+    f.write("--merge-decisions");
+    assert.deepEqual(migrations(), ["000002.up.sql", "000003.up.sql"]);
+    assert.deepEqual(f.resolutions(), [{ action: "skip" }, { action: "pending" }]);
+    f.answer({ action: "skip" }, { action: "skip" });
+    f.write("--merge-decisions");
+    // Both skipped, the table that the schema sources lack is left: the final check fails.
+    assert.deepEqual(f.resolutions(), [
+      { action: "skip" },
+      { action: "skip" },
+      { action: "pending" },
+    ]);
+    f.answer({ action: "retarget", target: "b" });
+    f.stops(/000003\.up\.sql statement \d+: the decision no longer applies/, /--merge-decisions/);
+    f.write("--merge-decisions");
+    assert.deepEqual(f.resolutions(), [{ action: "retarget", target: "b" }]);
+
+    const complete = f.decisions();
+    const save = (value: object) =>
+      writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(value));
+    save({ ...complete, decisions: [] });
+    f.stops(/000002\.up\.sql statement \d+: no decision/, /--merge-decisions/);
+    save({ ...complete, onto: "old" });
+    f.stops(/another tip of target/, /--merge-decisions/);
+    f.write("--rewrite-decisions");
+    assert.deepEqual(f.resolutions(), [{ action: "pending" }]);
+    assert.equal(f.rebase("--interactive", "--write-decisions").status, 2);
+
+    save(complete);
+    const result = f.apply();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      result.stdout,
+      /Edited 000002\.up\.sql as 000003\.up\.sql: retargeted statement \d+\nKept 000003\.up\.sql as 000004\.up\.sql/,
+    );
+  });
+}
+
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${dialect}: rebase regenerates a statement on a renamed column`, (t) => {
     const f = renamedColumn(t, dialect);
     // The branch adds a table and writes into x, then adds another table.
@@ -419,57 +470,9 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     assert.match(result.stdout, /Regenerated 000002\.up\.sql as 000003\.up\.sql/);
     assert.equal(f.run("verify").status, 0);
   });
-
-  test(`${dialect}: a decision file must match the current failures`, (t) => {
-    const f = renamedColumn(t, dialect);
-    // The second branch migration drops the table that the first one could not rename.
-    f.branch(true);
-    f.writeSchema(f.renamed, c);
-    f.write("--write-decisions");
-    const migrations = () =>
-      f.decisions().decisions.map((item: { migration: string }) => item.migration);
-    assert.deepEqual(migrations(), ["000002.up.sql"]);
-    // Skipping the rename leaves the drop without its table: a failure that appears only then.
-    f.answer({ action: "skip" });
-    f.stops(/000003\.up\.sql statement \d+: no decision/, /--merge-decisions/);
-    f.write("--merge-decisions");
-    assert.deepEqual(migrations(), ["000002.up.sql", "000003.up.sql"]);
-    assert.deepEqual(f.resolutions(), [{ action: "skip" }, { action: "pending" }]);
-    f.answer({ action: "skip" }, { action: "skip" });
-    f.write("--merge-decisions");
-    // Both skipped, the table that the schema sources lack is left: the final check fails.
-    assert.deepEqual(f.resolutions(), [
-      { action: "skip" },
-      { action: "skip" },
-      { action: "pending" },
-    ]);
-    f.answer({ action: "retarget", target: "b" });
-    f.stops(/000003\.up\.sql statement \d+: the decision no longer applies/, /--merge-decisions/);
-    f.write("--merge-decisions");
-    assert.deepEqual(f.resolutions(), [{ action: "retarget", target: "b" }]);
-
-    const complete = f.decisions();
-    const save = (value: object) =>
-      writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(value));
-    save({ ...complete, decisions: [] });
-    f.stops(/000002\.up\.sql statement \d+: no decision/, /--merge-decisions/);
-    save({ ...complete, onto: "old" });
-    f.stops(/another tip of target/, /--merge-decisions/);
-    f.write("--rewrite-decisions");
-    assert.deepEqual(f.resolutions(), [{ action: "pending" }]);
-    assert.equal(f.rebase("--interactive", "--write-decisions").status, 2);
-
-    save(complete);
-    const result = f.apply();
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(
-      result.stdout,
-      /Edited 000002\.up\.sql as 000003\.up\.sql: retargeted statement \d+\nKept 000003\.up\.sql as 000004\.up\.sql/,
-    );
-  });
 }
 
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   for (const [verb, resolution] of [["skipped", { action: "skip" }]] as const) {
     test(`${dialect}: a ${verb} rebase keeps the other migration's down file byte for byte`, (t) => {
       const f = renamedColumn(t, dialect);

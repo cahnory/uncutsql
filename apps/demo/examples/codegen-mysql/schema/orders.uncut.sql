@@ -3,6 +3,8 @@ CREATE TABLE orders (
   customer_id int UNSIGNED NOT NULL,
   reviewer_id int UNSIGNED,
   total decimal(12, 2) NOT NULL,
+  score double NOT NULL DEFAULT 0,
+  code varchar(0) NOT NULL DEFAULT '',
   placed_on date NOT NULL DEFAULT (CURRENT_DATE),
   note text,
   PRIMARY KEY (id),

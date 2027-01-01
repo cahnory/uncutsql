@@ -1139,6 +1139,9 @@ export const mysqlExpressionMembers = (
       Effect.gen(function* () {
         const first = yield* names.identifier.decode(cursor);
         const parts = [first.value];
+        // Source-map only: the reference keeps its Identifier children (one per name part);
+        // the value and encoded bytes are unchanged.
+        const nodes = [...first.nodes];
         let next = first.next;
         while (true) {
           const separator = yield* attempt(dot, next);
@@ -1154,6 +1157,7 @@ export const mysqlExpressionMembers = (
           }
           const part = yield* expect(names.memberIdentifier, separator.next);
           parts.push(part.value);
+          nodes.push(...part.nodes);
           next = part.next;
         }
         const [column, table, database] = parts.reverse() as [string, string?, string?];
@@ -1167,7 +1171,7 @@ export const mysqlExpressionMembers = (
           },
           cursor,
           next,
-          [],
+          nodes,
         );
       }),
     encode: (value) =>

@@ -294,7 +294,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         const diff = yield* diffDatabases(baseline.database, after);
         // Without a structural change, only a draft has something to write: data statements.
         const unchanged = !diff.changes.length;
-        if (unchanged && draft && dialect.experimental) {
+        if (unchanged && draft && !dialect.supportsDataStatements) {
           return yield* Effect.fail(
             new GenerationError({
               message: `data statements are not supported yet for ${dialect.name}: a draft without a structural change has nothing to hold.`,
@@ -315,7 +315,7 @@ export const generateMigration = <Ast, Plan, E extends Error, R, E2 = never, R2 
         // Also validates the supplied decisions, whatever the diff holds.
         const file = yield* renderMigrationFile(dialect, comparison, parent, decisions);
         const migrated = migratedChanges(file.procedures);
-        if (migrated.length && dialect.experimental === true) {
+        if (migrated.length && !dialect.supportsDataStatements) {
           return yield* Effect.fail(
             new GenerationError({
               message: `data statements are not supported yet for ${dialect.name}: answer the question another way`,

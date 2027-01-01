@@ -21,6 +21,7 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
+import { mapColumnReferences } from "../model/column-references.ts";
 import { expressionColumns, indexSyntax, tableConstraintSyntax } from "../model/constraints.ts";
 import {
   charsetOption,
@@ -132,6 +133,19 @@ const definitionOf = (
     attributes: definition.attributes.filter((attribute) => attribute._tag !== "Check"),
   }));
 
+/** The definition of an `AUTO_INCREMENT` column as `NOT NULL`, without the property. */
+export const notNullDefinition = (
+  rules: LoweringRules,
+  column: DatabaseColumn,
+): Effect.Effect<ColumnDefinition, EncodeError> =>
+  definitionOf(rules, {
+    ...column,
+    constraints: [
+      ...(findConstraint(column, "NotNull") ? [] : [{ kind: "NotNull", properties: {} }]),
+      ...column.constraints.filter((item) => item.kind !== "AutoIncrement"),
+    ],
+  });
+
 const hasAttribute = (definition: ColumnDefinition, tag: ColumnAttribute["_tag"]): boolean =>
   definition.attributes.some((attribute) => attribute._tag === tag);
 
@@ -151,7 +165,7 @@ const ranks: readonly (readonly string[])[] = [
  * Whether every value of `before` fits `after` unchanged: a larger integer, text or blob type of
  * the same sign, a longer string, a wider decimal, a finer time, or enum and set members
  * appended, in a charset that holds every character of the previous one. Anything else is a
- * `TypeConversion`.
+ * `TypeConversion` under a profile that warns.
  */
 const widens = (before: SchemaValue, after: SchemaValue): boolean => {
   if (schemaValueEqual(before, after)) {
@@ -262,24 +276,11 @@ export interface LiveConstraint {
 export const constraintName = (item: Constraint): string => String(item.properties["name"]);
 
 /** An expression with its column references renamed through `columns` (folded key → name). */
-const renameColumns = (value: SchemaValue, columns: ReadonlyMap<string, string>): SchemaValue => {
-  if (Array.isArray(value)) {
-    return value.map((item) => renameColumns(item, columns));
-  }
-  if (!isRecord(value)) {
-    return value;
-  }
-  const entries = Object.entries(value).map(([key, item]) => [
-    key,
-    renameColumns(item as SchemaValue, columns),
-  ]);
-  const result = Object.fromEntries(entries) as Properties;
-  return result["_tag"] === "ColumnReference" &&
-    typeof result["column"] === "string" &&
-    columns.has(foldKey(result["column"]))
-    ? { ...result, column: columns.get(foldKey(result["column"]))! }
-    : result;
-};
+const renameColumns = (value: SchemaValue, columns: ReadonlyMap<string, string>): SchemaValue =>
+  mapColumnReferences(value, (reference) => {
+    const column = columns.get(foldKey(reference.column));
+    return column === undefined ? reference : { ...reference, column };
+  });
 
 /**
  * The physical constraints of `before` as the server holds them after the migration's renames
@@ -740,7 +741,7 @@ export const alterActions = (
       if (!changed) {
         continue;
       }
-      if (!widens(source.dataType, column.dataType)) {
+      if (rules.typeChanges === "warned" && !widens(source.dataType, column.dataType)) {
         warn(
           "TypeConversion",
           column.name,

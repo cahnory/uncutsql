@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { commentObjects, enumObjects, virtualTableObjects } from "@uncutsql/core";
+import { commentObjects, enumObjects, SchemaDiffError, virtualTableObjects } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -17,6 +17,12 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
+import {
+  checkExternalDeclarationAliases,
+  checkExternalNamespaceCases,
+  checkExternalReferenceCases,
+  externalDeclarations,
+} from "../database.ts";
 import { inheritCharset } from "../model/charsets.ts";
 import type { CharsetPair, CharsetRules } from "../model/charsets.ts";
 import { constraintNames } from "../model/constraint-names.ts";
@@ -285,6 +291,9 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  * defaults, expression terms, named primary keys and views. A model with enum types, managed or
  * external, fails with an `EncodeError` (`UnsupportedEnum`), as does one with comments
  * (`UnsupportedComment`).
+ *
+ * External tables are validated as `fromDatabaseSchema` validates them, then omitted; a closed
+ * profile refuses them by name.
  */
 export const canonicalDatabaseSchema = (
   model: DatabaseSchema,
@@ -297,62 +306,94 @@ export const canonicalSchemaOf = (
   rules: LoweringRules,
   model: DatabaseSchema,
   defaults: CharsetDefaults,
-): Effect.Effect<DatabaseSchema, EncodeError> => {
-  const virtualTables = virtualTableObjects(model);
-  if (virtualTables.length) {
-    return Effect.fail(
-      new EncodeError({
-        message: virtualTablesUnsupported(virtualTables, rules.model.subsetName),
-      }),
+): Effect.Effect<DatabaseSchema, EncodeError> =>
+  Effect.gen(function* () {
+    const virtualTables = virtualTableObjects(model);
+    if (virtualTables.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: virtualTablesUnsupported(virtualTables, rules.model.subsetName),
+        }),
+      );
+    }
+    const enums = enumObjects(model);
+    if (enums.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: enums
+            .map(
+              (item) =>
+                `UnsupportedEnum: ${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    const comments = commentObjects([model]);
+    if (comments.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: comments
+            .map(
+              (item) =>
+                `UnsupportedComment: ${item.label}: comments are not supported in ${rules.model.subsetName} yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // The externals are validated before they are omitted. Core diagnostics arrive as
+    // `SchemaDiffError`; the canonical channel is `EncodeError`, so the message carries over.
+    const declarations = yield* externalDeclarations(rules.model, model).pipe(
+      Effect.mapError((error) =>
+        error instanceof SchemaDiffError ? new EncodeError({ message: error.message }) : error,
+      ),
     );
-  }
-  const enums = enumObjects(model);
-  if (enums.length) {
-    return Effect.fail(
-      new EncodeError({
-        message: enums
-          .map(
-            (item) =>
-              `UnsupportedEnum: ${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet`,
-          )
-          .join("; "),
-      }),
+    if (declarations.length && !rules.model.supportsExternalTables) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: declarations
+            .map(
+              ({ database, name }) =>
+                `External table ${database}.${name} cannot be written: the ${rules.model.subsetName} subset has no external objects yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // Omitting the externals would hide what `fromSchema`'s reparse walk reports, so it is
+    // checked here: the database spellings, the references and the declaration aliases. After
+    // the closed-profile refusal, so a closed profile keeps its capability message.
+    yield* checkExternalNamespaceCases(model).pipe(
+      Effect.mapError((error) => new EncodeError({ message: error.message })),
     );
-  }
-  const comments = commentObjects([model]);
-  if (comments.length) {
-    return Effect.fail(
-      new EncodeError({
-        message: comments
-          .map(
-            (item) =>
-              `UnsupportedComment: ${item.label}: comments are not supported in ${rules.model.subsetName} yet`,
-          )
-          .join("; "),
-      }),
+    yield* checkExternalReferenceCases(model).pipe(
+      Effect.mapError((error) => new EncodeError({ message: error.message })),
     );
-  }
-  const pairOf = (options: unknown) => pairUnder(rules.model.charsets, options);
-  const namespaces: DatabaseNamespace[] = (model.namespaces ?? [])
-    .map((namespace) => ({
-      ...namespace,
-      options: charsetOptions(pairOf(namespace.options) ?? defaults.server),
-    }))
-    .toSorted(byName);
-  const databases = new Map(
-    namespaces.map((namespace) => [namespace.name, pairOf(namespace.options)!]),
-  );
-  const tables = model.tables
-    .map((table) => {
-      const schema = table.identity.schema;
-      const pair =
-        pairOf(table.options) ??
-        (schema === undefined ? defaults.connection : (databases.get(schema) ?? defaults.server));
-      return canonicalTable(rules, table, pair);
-    })
-    .toSorted((left, right) => byIdentity(left.identity, right.identity));
-  const views = (model.views ?? [])
-    .map(canonicalView)
-    .toSorted((left, right) => byIdentity(left.identity, right.identity));
-  return Effect.succeed({ namespaces, tables, ...(views.length ? { views } : {}) });
-};
+    yield* checkExternalDeclarationAliases(model).pipe(
+      Effect.mapError((error) => new EncodeError({ message: error.message })),
+    );
+    const pairOf = (options: unknown) => pairUnder(rules.model.charsets, options);
+    const namespaces: DatabaseNamespace[] = (model.namespaces ?? [])
+      .map((namespace) => ({
+        ...namespace,
+        options: charsetOptions(pairOf(namespace.options) ?? defaults.server),
+      }))
+      .toSorted(byName);
+    const databases = new Map(
+      namespaces.map((namespace) => [namespace.name, pairOf(namespace.options)!]),
+    );
+    const tables = model.tables
+      .map((table) => {
+        const schema = table.identity.schema;
+        const pair =
+          pairOf(table.options) ??
+          (schema === undefined ? defaults.connection : (databases.get(schema) ?? defaults.server));
+        return canonicalTable(rules, table, pair);
+      })
+      .toSorted((left, right) => byIdentity(left.identity, right.identity));
+    const views = (model.views ?? [])
+      .map(canonicalView)
+      .toSorted((left, right) => byIdentity(left.identity, right.identity));
+    return { namespaces, tables, ...(views.length ? { views } : {}) };
+  });

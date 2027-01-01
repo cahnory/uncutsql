@@ -110,10 +110,10 @@ Differences in the tests' expected text, not in behavior:
 
 ## Open issues
 
-- **Messages naming MySQL.** Three executor messages still say MySQL under MariaDB: the
-  implicit-commit sentence of a stopped statement, the server-upgrade note of a fingerprint
-  difference ("The server changed from MySQL …") and "adopt is not available for MySQL". They need
-  neutral wording or a profile field in `libs/mysql-driver`.
+- **Messages naming MySQL.** Two executor messages still say MySQL under MariaDB: the
+  implicit-commit sentence of a stopped statement and the server-upgrade note of a fingerprint
+  difference ("The server changed from MySQL …"). They need neutral wording or a profile field in
+  `libs/mysql-driver`.
 
 - **Parenthesized constant defaults.** MariaDB stores `DEFAULT (1)` as `1` and `DEFAULT ('t')` as
   `'t'`, so they read back as literals while the desired model has an expression. No fixture

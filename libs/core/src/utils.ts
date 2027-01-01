@@ -12,3 +12,5 @@ export {
 } from "./values.ts";
 export { redactUrlMessage, redactUrlTarget } from "./redaction.ts";
 export type { UrlRedaction } from "./redaction.ts";
+export { urlWithDatabase } from "./url.ts";
+export { earlierFailure } from "./failure.ts";

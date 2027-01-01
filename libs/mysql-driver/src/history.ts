@@ -9,9 +9,10 @@ import { decodeDatabaseSchema } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 
 import type { CatalogFingerprint } from "./catalog.ts";
+import { foldConnectionName } from "./connection.ts";
 import type { MysqlConnection, MysqlSession } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
-import { mysqlIntrospection, query, quoteString } from "./inspect.ts";
+import { mysqlIntrospection, query, quoteString, text } from "./inspect.ts";
 import type { MysqlIntrospection } from "./inspect.ts";
 import type { MysqlLockRules } from "./profile.ts";
 
@@ -83,13 +84,6 @@ const progressColumns: Columns = [
 ];
 
 const textTypes = /^(char|varchar|text|longtext)\b/;
-
-const text = (value: unknown): string => {
-  if (value === null || value === undefined) {
-    return "";
-  }
-  return value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value);
-};
 
 const fail = (message: string) => Effect.fail(new MysqlExecutionError({ message }));
 
@@ -387,6 +381,12 @@ export const startProgress = (
       ${json(state.snapshot)}, ${json(state.fingerprint)}, NULL, UTC_TIMESTAMP(6))`,
   ]);
 
+const progressUpdate = (id: number, done: number, state: LiveState): string =>
+  `UPDATE \`${progressTable}\` SET statements_done = ${done},
+      database_json = ${json(state.snapshot)}, catalog_json = ${json(state.fingerprint)},
+      last_error = NULL, updated_at = UTC_TIMESTAMP(6)
+    WHERE id = ${id}`;
+
 /** Moves the progress row to `done` statements with the live state after them. */
 export const updateProgress = (
   session: MysqlSession,
@@ -394,12 +394,26 @@ export const updateProgress = (
   done: number,
   state: LiveState,
 ): Effect.Effect<void, MysqlExecutionError> =>
-  transaction(session, "Record migration progress", [
-    `UPDATE \`${progressTable}\` SET statements_done = ${done},
-      database_json = ${json(state.snapshot)}, catalog_json = ${json(state.fingerprint)},
-      last_error = NULL, updated_at = UTC_TIMESTAMP(6)
-    WHERE id = ${id}`,
-  ]);
+  transaction(session, "Record migration progress", [progressUpdate(id, done, state)]);
+
+/**
+ * The same update inside the open transaction of a statement group, which must change exactly the
+ * progress row.
+ */
+export const updateProgressInGroup = (
+  session: MysqlSession,
+  id: number,
+  done: number,
+  state: LiveState,
+): Effect.Effect<void, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const label = "Record migration progress";
+    yield* query(session, progressUpdate(id, done, state), label);
+    const [row] = yield* query(session, "SELECT ROW_COUNT() AS affected", label);
+    if (Number(row?.["affected"]) !== 1) {
+      return yield* fail(`${label}: expected to change one row, not ${String(row?.["affected"])}`);
+    }
+  });
 
 /** Records the error that stopped the migration in its progress row. */
 export const recordProgressError = (
@@ -429,6 +443,32 @@ export const deleteProgress = (
     ),
   );
 
+/** One history row to write. */
+export interface HistoryRow {
+  readonly migration: MigrationSource;
+  readonly serverVersion: string;
+  readonly state: LiveState;
+}
+
+const historyInsert = ({ migration, serverVersion, state }: HistoryRow, dialect: string): string =>
+  `INSERT INTO \`${historyTable}\` (id, sha256, dialect, format_version, database_json,
+      catalog_json, server_version, applied_at)
+    VALUES (${migration.id}, ${quoteString(migration.baselineCheckpoint ?? migration.sha256)},
+      ${quoteString(dialect)}, 1, ${json(state.snapshot)}, ${json(state.fingerprint)},
+      ${quoteString(serverVersion)}, UTC_TIMESTAMP(6))`;
+
+/** Inserts the history rows of an adopted prefix in one transaction. */
+export const recordHistory = (
+  session: MysqlSession,
+  rows: readonly HistoryRow[],
+  dialect: string,
+): Effect.Effect<void, MysqlExecutionError> =>
+  transaction(
+    session,
+    "Record adopted history",
+    rows.map((row) => historyInsert(row, dialect)),
+  );
+
 /**
  * Completes a migration in one transaction: inserts its history row (up) or deletes it (down), and
  * deletes the progress row.
@@ -446,11 +486,7 @@ export const finishMigration = (
     direction === "up" ? "Record applied migration" : "Record rolled back migration",
     [
       direction === "up"
-        ? `INSERT INTO \`${historyTable}\` (id, sha256, dialect, format_version, database_json,
-            catalog_json, server_version, applied_at)
-          VALUES (${migration.id}, ${quoteString(migration.baselineCheckpoint ?? migration.sha256)},
-            ${quoteString(dialect)}, 1, ${json(state.snapshot)}, ${json(state.fingerprint)},
-            ${quoteString(serverVersion)}, UTC_TIMESTAMP(6))`
+        ? historyInsert({ migration, serverVersion, state }, dialect)
         : `DELETE FROM \`${historyTable}\` WHERE id = ${migration.id}`,
       `DELETE FROM \`${progressTable}\` WHERE id = ${migration.id}`,
     ],
@@ -461,11 +497,12 @@ export const finishMigration = (
 
 /**
  * `uncutsql:` and the first 32 hex digits of the SHA-256 of the connection's database name,
- * lower-cased unless `lower_case_table_names = 0`.
+ * folded by the shared connection-name fold: lower-cased unless `lower_case_table_names = 0`.
+ * The bytes are unchanged from the fold this always used.
  */
 export const lockName = (database: string, lowerCaseTableNames: number): string =>
   `uncutsql:${createHash("sha256")
-    .update(lowerCaseTableNames === 0 ? database : database.toLowerCase(), "utf8")
+    .update(foldConnectionName(database, lowerCaseTableNames), "utf8")
     .digest("hex")
     .slice(0, 32)}`;
 
@@ -487,6 +524,14 @@ const getLock = (
     return Number(acquired) === 1;
   });
 
+/** Takes the session-level lock if it is free, without waiting. */
+export const tryAcquireLock = (
+  session: MysqlSession,
+  database: string,
+  name: string,
+): Effect.Effect<boolean, MysqlExecutionError> =>
+  getLock(session, database, `SELECT GET_LOCK(${quoteString(name)}, 0) AS acquired`);
+
 /**
  * Takes the session-level lock, waiting until it is released (ADR 0039). A held lock is reported
  * once, to `onLockWait` or on stderr. Interrupting the wait destroys the connection, which ending
@@ -501,7 +546,7 @@ export const acquireLock = (
 ): Effect.Effect<void, MysqlExecutionError> =>
   Effect.gen(function* () {
     const lock = quoteString(name);
-    if (yield* getLock(session, database, `SELECT GET_LOCK(${lock}, 0) AS acquired`)) {
+    if (yield* tryAcquireLock(session, database, name)) {
       return;
     }
     yield* onLockWait(lockWaitMessage(database));
@@ -511,6 +556,35 @@ export const acquireLock = (
     );
     // Only a positive timeout can pass: the wait is then issued again.
     while (!(yield* attempt)) {}
+  });
+
+/**
+ * Takes the lock as `adopt` does: waits at most the session's `lock_wait_timeout`, then fails.
+ * Interrupting the wait destroys the connection, as for {@link acquireLock}.
+ */
+export const acquireLockWithin = (
+  session: MysqlConnection,
+  database: string,
+  name: string,
+  rules: MysqlLockRules,
+): Effect.Effect<void, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const [row] = yield* query(
+      session,
+      "SELECT @@SESSION.lock_wait_timeout AS timeout",
+      "Read lock_wait_timeout",
+    );
+    const wait = rules.withoutTimeLimit(
+      `SELECT GET_LOCK(${quoteString(name)}, ${Number(row?.["timeout"])}) AS acquired`,
+    );
+    const acquired = yield* getLock(session, database, wait).pipe(
+      Effect.onInterrupt(() => Effect.sync(() => session.destroy())),
+    );
+    if (!acquired) {
+      return yield* fail(
+        `Another uncutsql run, or a statement of an interrupted run, holds the migration lock of database ${database}; retry when it has finished`,
+      );
+    }
   });
 
 /** Releases the lock; the end of the session would release it too. */

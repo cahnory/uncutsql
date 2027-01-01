@@ -18,6 +18,7 @@ import {
   toDatabaseSchema,
   trivia,
 } from "../src/index.ts";
+import { compareNameParts } from "../src/model/names.ts";
 
 const schemaDocument = document(schema, trivia);
 
@@ -242,4 +243,25 @@ test("derived names over 64 characters and database-wide collisions are detected
     { kind: "Check", name: "a_chk_1", table: { name: "a" } },
     { kind: "Check", name: "a_chk_2", table: { name: "a", schema: "d" } },
   ]);
+});
+
+test("a pair of name parts is distinct when its length or its ASCII positions prove it", () => {
+  for (const [left, right, relation] of [
+    ["café", "café", "exact"],
+    ["Orders", "orders", "case-variant"],
+    ["café", "orders", "distinct"],
+    ["bäse", "other", "distinct"],
+    ["İ", "i\u0307", "distinct"],
+    ["bäse", "bäsf", "distinct"],
+    ["a€", "a$", "distinct"],
+    ["a1", "aé", "distinct"],
+    ["😀", "é", "distinct"],
+    ["İ", "i", "unproven"],
+    ["Σ", "σ", "unproven"],
+    ["ΟΣ", "ος", "unproven"],
+    ["\u212A", "k", "unproven"],
+  ] as const) {
+    assert.equal(compareNameParts(left, right), relation, `${left} / ${right}`);
+    assert.equal(compareNameParts(right, left), relation, `${right} / ${left}`);
+  }
 });

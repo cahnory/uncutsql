@@ -146,11 +146,8 @@ export function createMapping(options: {
       return;
     }
     const loaded = await options.moduleFor(project);
-    if (!loaded) {
-      state.result = undefined;
-      return;
-    }
-    if ("dialectError" in loaded) {
+    // A dialectError is reported once and disables mapping, which requires the loaded dialect.
+    if (loaded && "dialectError" in loaded) {
       options.warnOnce(
         config.directory + "\0" + config.dialect.specifier + "\0dialect",
         loaded.dialectError.message,
@@ -158,6 +155,11 @@ export function createMapping(options: {
       state.result = undefined;
       return;
     }
+    if (!loaded || !("dialect" in loaded)) {
+      state.result = undefined;
+      return;
+    }
+    const dialect = loaded.dialect;
     const plugins: { mapper: DynamicMapperPlugin; name: string; options: unknown }[] = [];
     for (const [name, profile] of profiles) {
       const mapper = await mapperFor(project.installation, profile.plugin);
@@ -175,7 +177,6 @@ export function createMapping(options: {
       keep();
       return;
     }
-    const { dialect } = loaded;
     try {
       const { installation } = project;
       const run = installation.runPromise;

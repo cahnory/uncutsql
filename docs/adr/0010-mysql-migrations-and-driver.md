@@ -562,7 +562,7 @@ Comments, grants, `AUTO_INCREMENT` counters, `CREATE_OPTIONS` and view definers 
 
 - **`applied`.** `verifySchema(live, snapshot, "applied")`, then exact fingerprint equality, against the progress row's state when one exists and otherwise against the history tip. A fingerprint-only difference fails with "Database catalog differs from the last applied migration: <entries>", plus the server version change when there was one.
 - **`desired`.** `verifySchema(live, canonicalDatabaseSchema(desired, defaults), "desired")`. The defaults are read from `@@character_set_server`, `@@collation_server` and the connection database's `SCHEMATA` row.
-- **Empty database.** On a run with no history, the connection's database must contain no table or view, and no declared database may exist. Otherwise: "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for MySQL)".
+- **Empty database.** On a run with no history, the connection's database must contain no table or view, and no declared database may exist. Otherwise: "Refusing to apply to a nonempty database without migration history. Use adopt <database> <migration-number> to verify it and initialize its history, or apply to an empty database."
 
 ### Execution loop and executor operations
 
@@ -574,16 +574,16 @@ Comments, grants, `AUTO_INCREMENT` counters, `CREATE_OPTIONS` and view definers 
 
 Earlier files stay committed when a later one fails, and the error lists them.
 
-| Operation    | In scope     | Reason                                                                                                                                                                                                                                      |
-| ------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apply`      | Yes          | DIA-10 item 1                                                                                                                                                                                                                               |
-| `checkpoint` | Yes          | Read-only and lock-free. It reads only `__uncutsql_migrations`; a missing table is `{ id: 0, sha256: null }`                                                                                                                                |
-| `rollback`   | Yes          | Decision 5                                                                                                                                                                                                                                  |
-| `adopt`      | Not exported | Replaying a prefix needs a scratch database (`CREATE` privilege on a new database), and intermediate snapshots cannot be read back. The CLI reports "Driver does not support adoption" (`libs/cli/src/apply.ts:187-191`)                    |
-| `compact`    | Not exported | Needs a data dump and a restore check                                                                                                                                                                                                       |
-| `extract`    | Not exported | Deparsed text is outside the subset (introducers), and the canonical model has no expressions, so no schema file can be produced. The CLI reports "Driver does not support schema extraction" (`libs/cli/src/commands/database.ts:142-144`) |
+| Operation    | In scope | Reason                                                                                                       |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `apply`      | Yes      | DIA-10 item 1                                                                                                |
+| `checkpoint` | Yes      | Read-only and lock-free. It reads only `__uncutsql_migrations`; a missing table is `{ id: 0, sha256: null }` |
+| `rollback`   | Yes      | Decision 5                                                                                                   |
+| `adopt`      | Yes      | ADR 0065 Decision 12, which amends this row                                                                  |
+| `compact`    | Yes      | ADR 0065 Decision 12, which amends this row                                                                  |
+| `extract`    | Yes      | ADR 0065 Decision 11, which amends this row                                                                  |
 
-`executor: MigrationExecutor<MysqlExecutionError> = { apply, checkpoint, rollback, dialect: "mysql" }`.
+`executor: MigrationExecutor<MysqlExecutionError> = { apply, adopt, checkpoint, compact, extract, rollback, dialect: "mysql" }`.
 
 ### Harness reuse
 
@@ -661,7 +661,7 @@ The harness keeps resolving `mysql2` from `libs/mysql`, keeps one server per pro
   8. **Guard prefix.** With two guards where the second fails, the first guard's check is removed, nothing is recorded, and `checkpoint` is unchanged. A guarded drop that succeeds refuses a concurrent insert between the guard and the drop.
   9. **Interrupted statement holds the lock.** A second run waits on `GET_LOCK` while a session that holds it runs `DO SLEEP(2)`, and proceeds after it ends.
 
-**CLI end-to-end (`apps/demo/tests/mysql.test.ts`).** It runs the sequence of `apps/demo/tests/postgresql.test.ts`: `generate`, `apply`, an alteration, `apply`, drift then a failing `apply`, and `down`. Then a partial failure through the CLI: seeded duplicates make `apply` print the statement message, the data is fixed, and `apply` prints "Applied …". It also checks the "does not support" messages of `adopt`, `compact` and `extract`. `apps/demo/tests/coexistence.test.ts` gains MySQL.
+**CLI end-to-end (`apps/demo/tests/mysql.test.ts`).** It runs the sequence of `apps/demo/tests/postgresql.test.ts`: `generate`, `apply`, an alteration, `apply`, drift then a failing `apply`, and `down`. Then a partial failure through the CLI: seeded duplicates make `apply` print the statement message, the data is fixed, and `apply` prints "Applied …". ADR 0065 Decisions 11 and 12 add the `extract`, `adopt` and `compact` scenarios. `apps/demo/tests/coexistence.test.ts` gains MySQL.
 
 ## Decision 9 — Package boundaries
 

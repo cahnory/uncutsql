@@ -26,7 +26,17 @@ export interface ColumnRef {
 export type ValueExpression =
   | (ColumnRef & {
       readonly _tag: "Column";
-      /** The state of the column the statement reads (ADR 0048 Decision 4). */
+      /**
+       * Which state of the column the statement reads (ADR 0048 Decision 4, ADR 0065 Decision 3.5).
+       * Absent: the state before the statement, and the only spelling of it: a dialect never emits
+       * 0. `n`, at least 1: the value the column holds after the first `n` assignments to it in this
+       * flow, counted in `assignments` order, so `n` never exceeds the assignments to the column that
+       * precede the reading one, and that order is meaningful in a flow that has a version. It names
+       * a value of the same row of a single-table `UPDATE` only. Core reads a version that no
+       * preceding assignment backs as `Opaque`, never as the value before the statement.
+       * `Opaque.reads` and `OpaqueCondition.reads` have no version: they name columns before the
+       * statement, those an assigned value was computed from.
+       */
       readonly version?: number;
     })
   | {
@@ -101,10 +111,12 @@ export type CostItem =
       readonly table: TableIdentity;
     }
   | { readonly _tag: "IndexBuild"; readonly index: string; readonly table: TableIdentity }
-  /** A lock held until commit. */
+  /** A lock held until commit, or until its statement ends when `held` is `"statement"`. */
   | {
       readonly _tag: "Lock";
       readonly blocks: "reads and writes" | "writes";
+      /** `"statement"`: the lock ends with its statement. Absent: it is held until commit. */
+      readonly held?: "statement";
       /** The dialect's name for the lock mode. */
       readonly mode: string;
       /** Absent: the whole database. */
@@ -577,6 +589,140 @@ export const columnsRead = (value: ValueExpression): readonly ColumnRef[] =>
 export const valueReads = (value: ValueExpression): readonly ColumnRef[] =>
   readsOf(value, () => []);
 
+/** What a read of a column becomes; `undefined` when it is not known. */
+export type ColumnRead = (
+  ref: Extract<ValueExpression, { readonly _tag: "Column" }>,
+) => ValueExpression | undefined;
+
+/** Each column the values read, once. */
+export const readsIn = (values: readonly ValueExpression[]): readonly ColumnRef[] => {
+  const found = new Map<string, ColumnRef>();
+  for (const { column, table } of values.flatMap(columnsRead)) {
+    found.set(JSON.stringify([tableKey(table), column]), { column, table });
+  }
+  return [...found.values()];
+};
+
+const composeReads = (reads: readonly ColumnRef[], read: ColumnRead): readonly ColumnRef[] =>
+  readsIn(reads.map((ref) => read({ _tag: "Column", ...ref }) ?? { _tag: "Opaque", reads: [] }));
+
+/** `value` with each column it reads replaced by what `read` gives for it. */
+export const compose = (value: ValueExpression, read: ColumnRead): ValueExpression => {
+  switch (value._tag) {
+    case "Column": {
+      return read(value) ?? { _tag: "Opaque", reads: [] };
+    }
+    case "Opaque": {
+      return { _tag: "Opaque", reads: composeReads(value.reads, read) };
+    }
+    case "Convert": {
+      return { ...value, value: compose(value.value, read) };
+    }
+    case "Call": {
+      return { ...value, args: value.args.map((arg) => compose(arg, read)) };
+    }
+    case "Case": {
+      return {
+        _tag: "Case",
+        branches: value.branches.map((branch) => ({
+          // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+          then: compose(branch.then, read),
+          when: composeCondition(branch.when, read),
+        })),
+        else: compose(value.else, read),
+      };
+    }
+    default: {
+      return value;
+    }
+  }
+};
+
+export const composeCondition = (condition: Condition, read: ColumnRead): Condition => {
+  switch (condition._tag) {
+    case "IsNull": {
+      return { ...condition, value: compose(condition.value, read) };
+    }
+    case "Compare": {
+      return {
+        ...condition,
+        left: compose(condition.left, read),
+        right: compose(condition.right, read),
+      };
+    }
+    case "And":
+    case "Or": {
+      return {
+        ...condition,
+        conditions: condition.conditions.map((item) => composeCondition(item, read)),
+      };
+    }
+    case "Not": {
+      return { _tag: "Not", condition: composeCondition(condition.condition, read) };
+    }
+    case "OpaqueCondition": {
+      return { _tag: "OpaqueCondition", reads: composeReads(condition.reads, read) };
+    }
+  }
+};
+
+const isVersioned = (ref: ColumnRef) => "version" in ref && ref.version !== undefined;
+
+/**
+ * `flow` with each versioned read replaced by the value it names, so that every read is of the state
+ * before the statement. Composition, the checks and the comparison of flows read flows through it:
+ * nothing else interprets `version`.
+ */
+const withoutVersions = (flow: DataFlow): DataFlow => {
+  const { assignments, rows, target, write } = flow;
+  const { shape, sources } = rows;
+  const conditions = shape._tag === "Filtered" ? conditionValues(shape.condition) : [];
+  const values = [...assignments.map(({ value }) => value), ...conditions];
+  if (!values.some((value) => columnsRead(value).some(isVersioned))) {
+    return flow;
+  }
+  // A value of the statement is that of the same row only in a single-table update.
+  const ownRow =
+    write === "update" &&
+    target !== undefined &&
+    sources.length === 1 &&
+    sameTable(sources[0]!, target) &&
+    shape._tag !== "MayMultiply";
+  const assigned = new Map<string, ValueExpression[]>();
+  const read: ColumnRead = (ref) => {
+    const { column, table, version } = ref;
+    if (version === undefined) {
+      return ref;
+    }
+    const found =
+      ownRow && sameTable(table, target) ? assigned.get(column)?.[version - 1] : undefined;
+    return found ?? { _tag: "Opaque", reads: [{ column, table }] };
+  };
+  return {
+    ...flow,
+    assignments: assignments.map(({ column, value }) => {
+      const resolved = compose(value, read);
+      assigned.set(column, [...(assigned.get(column) ?? []), resolved]);
+      return { column, value: resolved };
+    }),
+    // A condition reads before any assignment, so no version of one is backed.
+    rows:
+      shape._tag === "Filtered"
+        ? {
+            ...rows,
+            shape: {
+              _tag: "Filtered",
+              condition: composeCondition(shape.condition, (ref) =>
+                ref.version === undefined
+                  ? ref
+                  : { _tag: "Opaque", reads: [{ column: ref.column, table: ref.table }] },
+              ),
+            },
+          }
+        : rows,
+  };
+};
+
 const conditionHasOpaque = (condition: Condition): boolean =>
   conditionValues(condition).some(hasOpaque);
 
@@ -624,6 +770,39 @@ const isLiteral = (value: ValueExpression, literal: SchemaValue) =>
     ? value._tag === "Null"
     : value._tag === "Literal" && schemaValueEqual(value.value, literal);
 
+/** A number as a text of it spells it. */
+const numberSpelling = /^-?\d+(\.\d+)?(e-?\d+)?$/;
+
+/**
+ * Whether `value` writes the fallback `literal` in the source type of an implicit conversion, which
+ * may spell it as text (`'7'` for 7, `'1.50'` for 1.5) or as a number (`1` for `true`).
+ */
+const writesFallback = (value: ValueExpression, literal: SchemaValue) => {
+  if (isLiteral(value, literal)) {
+    return true;
+  }
+  if (value._tag !== "Literal" || typeof value.value === "object") {
+    return false;
+  }
+  if (literal === null || typeof literal === "object") {
+    return false;
+  }
+  const number = typeof literal === "boolean" ? Number(literal) : literal;
+  return (
+    String(value.value) === String(number) ||
+    (typeof number === "number" &&
+      typeof value.value === "string" &&
+      numberSpelling.test(value.value) &&
+      Number(value.value) === number)
+  );
+};
+
+/** Whether `condition` reads no column but `source`. */
+const testsOnly = (condition: Condition, source: ColumnRef) =>
+  conditionValues(condition)
+    .flatMap(columnsRead)
+    .every((read) => read.column === source.column && sameTable(read.table, source.table));
+
 /**
  * ADR 0042's fallback form: `NULL` kept, one branch converting the column under a test of that
  * column alone, and the answered literal otherwise. The test itself is not modeled.
@@ -654,11 +833,96 @@ const isFallback = (
     isLiteral(otherwise, literal) &&
     converting.length === 1 &&
     isConversion(branch!.then, source, types, kind) &&
-    conditionValues(branch!.when)
-      .flatMap(columnsRead)
-      .every((read) => read.column === source.column && sameTable(read.table, source.table))
+    testsOnly(branch!.when, source)
   );
 };
+
+/**
+ * The fallback of an implicit conversion, written before it: the conversion of the column where a
+ * test of that column alone gave it the answered literal.
+ */
+const isFilledConversion = (
+  value: ValueExpression,
+  source: ColumnRef,
+  types: { source: string; target: string },
+  literal: SchemaValue,
+) => {
+  if (
+    value._tag !== "Convert" ||
+    value.kind !== "implicit" ||
+    value.from !== types.source ||
+    value.to !== types.target ||
+    value.value._tag !== "Case"
+  ) {
+    return false;
+  }
+  const { branches, else: otherwise } = value.value;
+  const [branch, ...others] = branches;
+  return (
+    branch !== undefined &&
+    others.length === 0 &&
+    isColumn(otherwise, source) &&
+    writesFallback(branch.then, literal) &&
+    testsOnly(branch.when, source)
+  );
+};
+
+/**
+ * Whether `value` is `source` as the fallback `UPDATE`s of its table leave a column that each of
+ * them assigns to itself: the column in every branch, under a test of a column whose implicit
+ * conversion was answered with a fallback.
+ */
+const isKeptByFallbacks = (
+  input: ClassifyFlowsInput,
+  change: TypeChange,
+  value: ValueExpression,
+  source: ColumnRef,
+): boolean => {
+  if (value._tag !== "Case") {
+    return isColumn(value, source);
+  }
+  const [branch, ...others] = value.branches;
+  if (!branch || others.length > 0) {
+    return false;
+  }
+  const { after, before } = change;
+  const reads = conditionValues(branch.when).flatMap(columnsRead);
+  return (
+    reads.length > 0 &&
+    reads.every((read) => {
+      const column = after.table.columns.find(
+        (item) =>
+          sourceColumn(input, before.table, after.table, item)?.key === read.column &&
+          sameTable(read.table, before.table.identity),
+      );
+      const previous = column && findColumn(before.table, read.column);
+      if (!column || !previous) {
+        return false;
+      }
+      const tested = {
+        after: { ...after, column },
+        before: { ...before, column: previous },
+      };
+      return (
+        input.typeChange?.classify(tested) !== undefined &&
+        input.typeChange.conversionKind(tested) === "implicit" &&
+        typeAnswersOf(input, tested).some(({ resolution }) => "fallback" in resolution)
+      );
+    }) &&
+    isKeptByFallbacks(input, change, branch.then, source) &&
+    isKeptByFallbacks(input, change, value.else, source)
+  );
+};
+
+/** The type-change answers for the column pair of `change`. */
+const typeAnswersOf = (input: ClassifyFlowsInput, { after, before }: TypeChange) =>
+  input.decisions.filter(
+    (decision): decision is TypeChangeDecision =>
+      "kind" in decision &&
+      decision.column === before.column.key &&
+      (sameTable(decision.table, before.table.identity) ||
+        sameTable(decision.table, after.table.identity)),
+  );
 
 /** Whether `value` is what the diff expects when `source` fills the column of `change.after`. */
 export const isExpected = (
@@ -668,13 +932,7 @@ export const isExpected = (
   source: ColumnRef,
 ): boolean => {
   const { after, before } = change;
-  const answers = input.decisions.filter(
-    (decision): decision is TypeChangeDecision =>
-      "kind" in decision &&
-      decision.column === before.column.key &&
-      (sameTable(decision.table, before.table.identity) ||
-        sameTable(decision.table, after.table.identity)),
-  );
+  const answers = typeAnswersOf(input, change);
   if (answers.some((answer) => answer.resolution.action === "migrate")) {
     return false;
   }
@@ -687,7 +945,7 @@ export const isExpected = (
     (classification === undefined &&
       (input.typeChange !== undefined ||
         schemaValueEqual(before.column.dataType, after.column.dataType)));
-  if (keeps && isColumn(value, source)) {
+  if (keeps && isKeptByFallbacks(input, change, value, source)) {
     return true;
   }
   if (classification === undefined) {
@@ -700,7 +958,9 @@ export const isExpected = (
     answers.some(
       ({ resolution }) =>
         "fallback" in resolution &&
-        isFallback(value, source, types, kind, resolution.fallback.literal),
+        (isFallback(value, source, types, kind, resolution.fallback.literal) ||
+          (kind === "implicit" &&
+            isFilledConversion(value, source, types, resolution.fallback.literal))),
     )
   );
 };
@@ -796,13 +1056,85 @@ const isPlumbingAssignment = (
   );
 };
 
+/**
+ * The `UPDATE` that gives the values an implicit conversion refuses the answered fallback: one
+ * column takes the literal under a test of that column alone, every other keeps its value, and
+ * `next` is the column's type-change guard.
+ */
+const isFallbackUpdate = (
+  input: ClassifyFlowsInput,
+  flow: DataFlow,
+  earlier: readonly StructureStep[],
+  later: readonly StructureStep[],
+  next: StatementFlow | undefined,
+): boolean => {
+  const { assignments, reads, rows, sideWrites, target, write } = flow;
+  if (
+    write !== "update" ||
+    !target ||
+    rows.shape._tag !== "Filtered" ||
+    rows.sources.length !== 1 ||
+    !sameTable(rows.sources[0]!, target) ||
+    reads === "every table" ||
+    sideWrites === "every table" ||
+    sideWrites.length > 0
+  ) {
+    return false;
+  }
+  const [filled, ...others] = assignments.filter(
+    ({ column, value }) => !isColumn(value, { column, table: target }),
+  );
+  if (!filled || others.length > 0) {
+    return false;
+  }
+  const written = { column: filled.column, table: target };
+  if (
+    next?._tag !== "DataFlow" ||
+    next.document !== flow.document ||
+    next.guard?.kind !== "type_change" ||
+    next.guard.column !== written.column ||
+    !next.guard.table ||
+    !sameTable(next.guard.table, target) ||
+    !testsOnly(rows.shape.condition, written)
+  ) {
+    return false;
+  }
+  const survivor = traceForward(later, written);
+  const after = survivor && findTable(input.after, survivor.table);
+  const column = after && findColumn(after, survivor!.column);
+  const source = after && sourceTable(input, after);
+  const origin = tableBack(earlier, target);
+  const traced = traceBack(earlier, written);
+  if (!column || !source || !origin || !sameTable(origin, source.identity) || "content" in traced) {
+    return false;
+  }
+  const previous = sourceColumn(input, source, after, column);
+  if (!previous || findColumn(source, traced.column) !== previous) {
+    return false;
+  }
+  const change = {
+    after: { column, schema: input.after, table: after },
+    before: { column: previous, schema: input.before, table: source },
+  };
+  return (
+    !isVirtualRelation(source) &&
+    input.typeChange?.classify(change) !== undefined &&
+    input.typeChange.conversionKind(change) === "implicit" &&
+    typeAnswersOf(input, change).some(
+      ({ resolution }) =>
+        "fallback" in resolution && writesFallback(filled.value, resolution.fallback.literal),
+    )
+  );
+};
+
 const isPlumbingFlow = (
   input: ClassifyFlowsInput,
   flow: DataFlow,
   earlier: readonly StructureStep[],
   later: readonly StructureStep[],
+  next: StatementFlow | undefined,
 ): boolean => {
-  if (flow.guard) {
+  if (flow.guard || isFallbackUpdate(input, flow, earlier, later, next)) {
     return true;
   }
   const { assignments, reads, rows, sideWrites, target, write } = flow;
@@ -856,14 +1188,15 @@ const unpredictable = (flow: DataFlow): DataFlow => ({
 
 /**
  * The flows of each statement, in order, as composition and the checks read them (ADR 0054
- * Decision 2): writes of one statement that may meet on a row are unpredictable. Applying it again
- * changes nothing.
+ * Decision 2): no read has a version, and writes of one statement that may meet on a row are
+ * unpredictable. Applying it again changes nothing.
  */
 export const statementGroups = (
   flows: readonly StatementFlow[],
 ): readonly (readonly StatementFlow[])[] => {
   const groups: StatementFlow[][] = [];
-  for (const flow of flows) {
+  for (const item of flows) {
+    const flow = item._tag === "DataFlow" ? withoutVersions(item) : item;
     const group = groups.at(-1);
     if (group?.[0]!.statement === flow.statement && group[0].document === flow.document) {
       group.push(flow);
@@ -877,6 +1210,24 @@ export const statementGroups = (
       group.some((other, at) => at !== index && writesRows(other) && mayCollide(flow, other))
         ? unpredictable(flow)
         : flow,
+    ),
+  );
+};
+
+/** The fallback `UPDATE`s of answered type changes among `flows`. */
+export const fallbackUpdates = (input: ClassifyFlowsInput): ReadonlySet<StatementFlow> => {
+  const flows = statementGroups(input.flows).flat();
+  return new Set(
+    flows.filter(
+      (flow, index) =>
+        flow._tag === "DataFlow" &&
+        isFallbackUpdate(
+          input,
+          flow,
+          structureSteps(flows.slice(0, index)),
+          structureSteps(flows.slice(index + 1)),
+          flows[index + 1],
+        ),
     ),
   );
 };
@@ -897,7 +1248,7 @@ export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =
         statement: flow.statement,
       });
       if (flow._tag === "DataFlow") {
-        return [entry(isPlumbingFlow(input, flow, earlier, later))];
+        return [entry(isPlumbingFlow(input, flow, earlier, later, flows[index + 1]))];
       }
       return flow.steps.flatMap((step, at) =>
         step._tag === "ColumnConverted"
@@ -916,6 +1267,12 @@ export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =
           : [],
       );
     });
+
+/** Anything not modeled: reads the listed columns and may produce any value. */
+export const opaque = (reads: readonly ColumnRef[] = []): ValueExpression => ({
+  _tag: "Opaque",
+  reads,
+});
 
 /** The identity the engine gives a new row: a rowid, an identity or a sequence value. */
 export const identityCall: ValueExpression = {
@@ -1034,12 +1391,20 @@ const comparable = ({
   });
 
 /**
- * Structural equality of two data flows, whatever their location and assignment order. False
- * whenever either flow holds an unmodeled part, even when they are the same object: an
- * equivalence that cannot be proven is a difference (ADR 0048, Decision 6).
+ * Structural equality of two data flows, whatever their location and assignment order; the order a
+ * version depends on is resolved first. False whenever either flow holds an unmodeled part, even
+ * when they are the same object: an equivalence that cannot be proven is a difference (ADR 0048,
+ * Decision 6).
  */
-export const superficiallyEqual = (a: DataFlow, b: DataFlow): boolean =>
-  !hasUnmodeled(a) && !hasUnmodeled(b) && schemaValueEqual(comparable(a), comparable(b));
+export const superficiallyEqual = (a: DataFlow, b: DataFlow): boolean => {
+  const first = withoutVersions(a);
+  const second = withoutVersions(b);
+  return (
+    !hasUnmodeled(first) &&
+    !hasUnmodeled(second) &&
+    schemaValueEqual(comparable(first), comparable(second))
+  );
+};
 
 const writesEveryTable = (flow: DataFlow) =>
   flow.sideWrites === "every table" || (flow.write !== "none" && !flow.target);

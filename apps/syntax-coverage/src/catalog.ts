@@ -2,12 +2,29 @@
 // accepts. A form is covered when the dialect parses all of its probes, partial when it parses
 // some, and missing when it parses none.
 
+/** Files a MySQL native probe needs in its fresh {{secureFilePriv}} workspace. */
+export interface NativeFiles {
+  /** Flat relative fixture names and their UTF-8 contents, written before setup. */
+  readonly inputs?: Readonly<Record<string, string>>;
+  /** Flat relative files that must exist and be non-empty after a positive probe. */
+  readonly outputs?: readonly string[];
+}
+
 /** One syntax form: a statement, a clause, an option or one alternative of a rule. */
 export interface Item {
-  /** PostgreSQL: SQL run on the admin database after each probe, for cluster-wide objects. */
+  /** PostgreSQL and MySQL: SQL run on the admin connection after each probe, for server-wide objects. */
   readonly cleanup?: string;
+  /**
+   * MySQL only: `cleanup` as individual statements, without trailing semicolons. mysql-native.ts
+   * runs them one by one, waiting after each — and once before — until no undo tablespace is
+   * still truncating (waitForUndoTruncation). catalogProblems checks that they join back to
+   * `cleanup` with ";\n", so every consumer of `cleanup` still sees the same SQL.
+   */
+  readonly cleanupStatements?: readonly string[];
   /** What the form is, as the engine documentation names it (`CREATE TABLE … STRICT`). */
   readonly form: string;
+  /** MySQL only: fixtures and expected outputs in the fresh {{secureFilePriv}} workspace. */
+  readonly nativeFiles?: NativeFiles;
   readonly note?: string;
   /**
    * The setup leaves session state the probe uses on the engine: an open transaction or savepoint,
@@ -16,6 +33,10 @@ export interface Item {
    * Decision 6.6, ADR 0077 Decision 5.3, ADR 0055 Decision 2.2). Checked on the engine where it can be.
    */
   readonly oneDocument?: true;
+  /** MySQL only: why every probe needs a disposable server of its own. */
+  readonly ownServer?: string;
+  /** MySQL only: additional mysqld arguments for each disposable ownServer probe. */
+  readonly ownServerArgs?: readonly string[];
   /**
    * Example SQL, one per variant the engine grammar distinguishes (each optional keyword, each
    * alternative). Each probe is valid on the engine after `setup`. Only probes are parsed.
@@ -31,6 +52,13 @@ export interface Item {
   readonly rejects?: readonly string[];
   /** SQL run on the engine before each probe, never parsed: the objects the probe needs. */
   readonly setup?: string;
+  /**
+   * MySQL only: `setup` as individual statements, without trailing semicolons, run one by one
+   * with the undo-truncation barrier after each (see cleanupStatements). catalogProblems checks
+   * that they join back to `setup` with ";\n", so the analyzer, which replays `setup`, always
+   * sees the same SQL.
+   */
+  readonly setupStatements?: readonly string[];
   /** Why the native check cannot run these probes (a missing file, extension or privilege). */
   readonly skipNative?: string;
 }
@@ -41,11 +69,34 @@ export interface Section {
 }
 
 export interface Catalog {
-  readonly dialect: "postgresql" | "sqlite";
+  readonly dialect: "mysql" | "postgresql" | "sqlite";
   /** The engine and version the catalog describes. */
   readonly engine: string;
   readonly sections: readonly Section[];
 }
+
+/** Portable file identity: case and canonical-Unicode aliases collide even on filesystems that
+ * normalize or fold case, so catalogs and the native runtime must reject them before writing. */
+export const nativeFileIdentity = (name: string): string =>
+  name.normalize("NFC").toLowerCase().normalize("NFC");
+
+const invalidNativeFile = (name: string): boolean =>
+  name.length === 0 ||
+  name === "." ||
+  name === ".." ||
+  name.includes("/") ||
+  name.includes("\\") ||
+  name.includes("\0") ||
+  /^[A-Za-z]:/.test(name);
+
+const itemSqlTexts = (item: Item): readonly string[] => [
+  ...(item.cleanup === undefined ? [] : [item.cleanup]),
+  ...(item.cleanupStatements ?? []),
+  ...item.probes,
+  ...(item.rejects ?? []),
+  ...(item.setup === undefined ? [] : [item.setup]),
+  ...(item.setupStatements ?? []),
+];
 
 /**
  * `sections` as `count` contiguous parts of whole sections, in order, with about as many probes
@@ -103,6 +154,69 @@ export const catalogProblems = (catalog: Catalog): string[] => {
       }
       if (item.oneDocument && item.setup === undefined) {
         problems.push(`oneDocument without setup in ${where}`);
+      }
+      if (item.ownServer !== undefined && item.skipNative !== undefined) {
+        problems.push(`ownServer with skipNative in ${where}`);
+      }
+      if (item.ownServer !== undefined && catalog.dialect !== "mysql") {
+        problems.push(`ownServer outside the MySQL catalog in ${where}`);
+      }
+      if (item.ownServerArgs !== undefined) {
+        if (catalog.dialect !== "mysql") {
+          problems.push(`ownServerArgs outside the MySQL catalog in ${where}`);
+        }
+        if (item.ownServer === undefined) {
+          problems.push(`ownServerArgs without ownServer in ${where}`);
+        }
+        if (item.ownServerArgs.some((arg) => arg.length === 0)) {
+          problems.push(`empty ownServerArgs in ${where}`);
+        }
+      }
+      if (item.nativeFiles !== undefined) {
+        if (catalog.dialect !== "mysql") {
+          problems.push(`nativeFiles outside the MySQL catalog in ${where}`);
+        }
+        const paths = new Map<string, { readonly kind: string; readonly name: string }>();
+        for (const [kind, names] of [
+          ["input", Object.keys(item.nativeFiles.inputs ?? {})],
+          ["output", item.nativeFiles.outputs ?? []],
+        ] as const) {
+          for (const name of names) {
+            if (invalidNativeFile(name)) {
+              problems.push(`invalid native ${kind} path ${JSON.stringify(name)} in ${where}`);
+            }
+            const key = nativeFileIdentity(name);
+            const other = paths.get(key);
+            if (other !== undefined) {
+              problems.push(
+                `native ${kind} path ${JSON.stringify(name)} duplicates ${other.kind} ${JSON.stringify(other.name)} in ${where}`,
+              );
+            } else {
+              paths.set(key, { kind, name });
+            }
+          }
+        }
+      }
+      for (const token of ["{{cloneDirectory}}", "{{probeDataDirectory}}"]) {
+        if (item.ownServer === undefined && itemSqlTexts(item).some((sql) => sql.includes(token))) {
+          problems.push(`${token} without ownServer in ${where}`);
+        }
+      }
+      for (const [statements, text, label] of [
+        [item.cleanupStatements, item.cleanup, "cleanup"],
+        [item.setupStatements, item.setup, "setup"],
+      ] as const) {
+        if (statements === undefined) {
+          continue;
+        }
+        if (catalog.dialect !== "mysql") {
+          problems.push(`${label}Statements outside the MySQL catalog in ${where}`);
+        }
+        if (text === undefined) {
+          problems.push(`${label}Statements without ${label} in ${where}`);
+        } else if (text !== statements.join(";\n")) {
+          problems.push(`${label} does not match ${label}Statements in ${where}`);
+        }
       }
       const texts = [
         ...item.probes.map((sql) => ({ kind: "probe", sql })),

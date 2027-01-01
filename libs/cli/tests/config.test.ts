@@ -8,8 +8,10 @@ import type { TestContext } from "node:test";
 import { Effect, Result } from "effect";
 
 import { defineConfig, resolveConfig } from "../src/api.ts";
-import { ConfigurationError, discoverInitConfigs } from "../src/config.ts";
+import { discoverInitConfigs } from "../src/config.ts";
 import { configUpdate } from "../src/init-config.ts";
+import { loadConfiguredDialect } from "../src/schema-input.ts";
+import { ConfigurationError, validateManagedSchemas } from "../src/shared-config.ts";
 
 const fixture = (t: TestContext) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-config-"));
@@ -212,4 +214,86 @@ test("JSONC configs allow comments and trailing commas, and init keeps them", as
   );
   assert.ok(Result.isFailure(broken));
   assert.match(broken.failure.message, /Configuration: comma expected at line 1, column 26/);
+});
+
+test("resolveConfig loads no dialect, with or without a managedSchemas list", async (t) => {
+  const { cwd, put } = fixture(t);
+  // No dialect, and a dialect module that does not exist: loading either would fail.
+  for (const dialect of [undefined, "./missing.mjs"]) {
+    put("uncutsql.config.json", JSON.stringify({ dialect, managedSchemas: ["public"] }));
+    const settings = await Effect.runPromise(resolveConfig({}, cwd));
+    assert.deepEqual(settings.config.managedSchemas, ["public"]);
+  }
+});
+
+test("a dialect rule of managedSchemas fails where the dialect is loaded", async (t) => {
+  const { cwd, put } = fixture(t);
+  // A fake dialect with PostgreSQL's managed-schema rules. Its methods are only checked to be
+  // functions while loading; validation reads the record's fields.
+  put(
+    "dialect.mjs",
+    `export const dialect = {
+      name: "fixture",
+      managedSchemaRules: { noun: "Schema", predefined: ["public"] },
+      parse: () => null,
+      format: () => null,
+      toDatabaseSchema: () => null,
+      lowerMigration: () => null,
+      encodeMigration: () => null,
+    };`,
+  );
+  const config = (managedSchemas: unknown) =>
+    put("uncutsql.config.json", JSON.stringify({ dialect: "./dialect.mjs", managedSchemas }));
+  for (const [managedSchemas, message] of [
+    [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
+    [
+      ["app"],
+      'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
+    ],
+    [
+      ["Public"],
+      'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
+    ],
+  ] as const) {
+    config(managedSchemas);
+    const settings = await Effect.runPromise(resolveConfig({}, cwd));
+    const loaded = await Effect.runPromise(Effect.result(loadConfiguredDialect(settings)));
+    assert.ok(Result.isFailure(loaded));
+    assert.ok(loaded.failure instanceof ConfigurationError);
+    assert.equal(loaded.failure.message, message);
+  }
+});
+
+test("a malformed managedSchemas list fails in resolveConfig", async (t) => {
+  const { cwd, put } = fixture(t);
+  for (const [managedSchemas, message] of [
+    ["public", "Configuration: managedSchemas must be a list of nonempty schema names"],
+    [["public", ""], "Configuration: managedSchemas must be a list of nonempty schema names"],
+    [["public", "app", "app"], 'Configuration: managedSchemas lists "app" more than once'],
+  ] as const) {
+    put("uncutsql.config.json", JSON.stringify({ managedSchemas }));
+    const result = await Effect.runPromise(Effect.result(resolveConfig({}, cwd)));
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof ConfigurationError);
+    assert.equal(result.failure.message, message);
+  }
+});
+
+test("validateManagedSchemas accepts [] structurally and refuses malformed lists", async () => {
+  // [] passes the structural check: whether an explicit list may be empty is the loaded
+  // dialect's decision in checkManagedSchemas (plugins.ts), not the structure's.
+  for (const value of [[], ["public"], ["public", "app"]]) {
+    assert.ok(
+      Result.isSuccess(await Effect.runPromise(Effect.result(validateManagedSchemas(value)))),
+      JSON.stringify(value),
+    );
+  }
+  for (const value of ["public", [""], ["public", ""], [1], { length: 0 }]) {
+    const result = await Effect.runPromise(Effect.result(validateManagedSchemas(value)));
+    assert.ok(Result.isFailure(result), JSON.stringify(value));
+    assert.equal(
+      result.failure.message,
+      "Configuration: managedSchemas must be a list of nonempty schema names",
+    );
+  }
 });

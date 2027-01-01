@@ -57,7 +57,7 @@ test("the test hook is a development export only", async () => {
   assert.equal(manifest.publishConfig.exports["./testing"], undefined);
   assert.deepEqual(manifest.files, ["dist"]);
   const testing = await import("@uncutsql/mysql-driver/testing");
-  assert.deepEqual(Object.keys(testing), ["StatementHook"]);
+  assert.deepEqual(Object.keys(testing).toSorted(), ["StatementHook"]);
 });
 
 test("the entry point exports the executor, the error, the checks and the script protocol", async () => {
@@ -86,12 +86,14 @@ test("the entry point exports the executor, the error, the checks and the script
     "sessionStatements",
     "splitScript",
   ]);
-  // No adopt, compact or extract (ADR 0010, "Execution loop and executor operations").
   assert.deepEqual(Object.keys(driver.executor).toSorted(), [
+    "adopt",
     "apply",
     "checkpoint",
+    "compact",
     "dialect",
     "experimental",
+    "extract",
     "name",
     "rollback",
   ]);

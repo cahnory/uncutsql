@@ -41,13 +41,14 @@ import {
   checkNameCase,
   openConnection,
   parseTarget,
-  readLowerCaseTableNames,
+  readConnectionIdentity,
   sessionSqlMode,
   setUpSession,
   verifyServerVersion,
 } from "../src/connection.ts";
 import type { MysqlConnection, MysqlSession } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
+import { externalMismatches } from "../src/externals.ts";
 import { lockName } from "../src/history.ts";
 import { StatementHook } from "../src/hook.ts";
 import type { StatementEvent } from "../src/hook.ts";
@@ -60,6 +61,7 @@ import {
 } from "../src/index.ts";
 import type { MysqlDriverProfile } from "../src/index.ts";
 import { inspectDatabase } from "../src/inspect.ts";
+import { externalCheckOptions } from "../src/profile.ts";
 
 const server = nativeServer();
 
@@ -121,11 +123,14 @@ native(
       "SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',ANSI_QUOTES,NO_BACKSLASH_ESCAPES')",
       () =>
         withConnection(async (connection) => {
-          const [before] = await connection.query("SELECT @@SESSION.sql_mode AS mode");
+          const [before] = await connection.query(
+            "SELECT @@SESSION.sql_mode AS mode, CAST(@@SESSION.restrict_fk_on_non_standard_key AS CHAR) AS restrictFk",
+          );
           assert.match(String(before?.["mode"]), /ANSI_QUOTES/);
+          assert.equal(before?.["restrictFk"], "1");
           await Effect.runPromise(setUpSession(connection));
           const [row] = await connection.query(
-            String.raw`SELECT @@SESSION.sql_mode AS mode, @@SESSION.lock_wait_timeout AS lockWait, @@SESSION.foreign_key_checks AS fk, @@SESSION.collation_connection AS coll, 'a\'b' AS esc, CHARSET('x') AS cs`,
+            String.raw`SELECT @@SESSION.sql_mode AS mode, @@SESSION.lock_wait_timeout AS lockWait, @@SESSION.foreign_key_checks AS fk, @@SESSION.collation_connection AS coll, CAST(@@SESSION.restrict_fk_on_non_standard_key AS CHAR) AS restrictFk, 'a\'b' AS esc, CHARSET('x') AS cs`,
           );
           assert.deepEqual(
             { ...row },
@@ -136,6 +141,7 @@ native(
               fk: 1,
               lockWait: 5,
               mode: sessionSqlMode,
+              restrictFk: "1",
             },
           );
         }),
@@ -155,7 +161,9 @@ native("a lock_wait_timeout configured on the server is kept", async () => {
 
 native("lower_case_table_names is read and applied to declared names", async () => {
   await withConnection(async (connection) => {
-    const setting = await Effect.runPromise(readLowerCaseTableNames(connection));
+    const { lowerCaseTableNames: setting } = await Effect.runPromise(
+      readConnectionIdentity(connection),
+    );
     const [row] = await connection.query("SELECT @@lower_case_table_names AS value");
     assert.equal(setting, Number(row?.["value"]));
     assert.ok([0, 1, 2].includes(setting));
@@ -576,18 +584,24 @@ test("apply refuses reserved desired names and invalid files before connecting",
   const target = "mysql://nobody@localhost:1/none";
   const error = await applyFailure(target, [], reserved);
   assert.match(error.message, /reserves names starting with __uncutsql_/);
+  // A temporary name is for migration files only.
+  const temporary = modelOf("CREATE TABLE __uncutsql_old_t (a INT)");
+  assert.match((await applyFailure(target, [], temporary)).message, /reserves names starting with/);
   const { files, models } = migrationFiles(steps.slice(0, 1));
   const tampered = [{ ...files[0]!, sql: `${files[0]!.sql}\n` }];
   const invalid = await applyFailure(target, tampered, models[1]!);
   assert.equal(invalid.message, "Invalid migration IDs, SQL or checksums");
 });
 
-test("the executor has apply, checkpoint, rollback and the dialect only", () => {
+test("the executor has adopt, apply, checkpoint, compact, extract, rollback and the dialect only", () => {
   assert.deepEqual(Object.keys(executor).toSorted(), [
+    "adopt",
     "apply",
     "checkpoint",
+    "compact",
     "dialect",
     "experimental",
+    "extract",
     "name",
     "rollback",
   ]);
@@ -1129,6 +1143,54 @@ native(
   },
 );
 
+native(
+  "type-change guard: a failed guard removes the earlier guards and records nothing",
+  async () => {
+    const first = source(1, "CREATE TABLE a (x INT);\nCREATE TABLE b (k INT, note VARCHAR(10))");
+    const firstModel = modelOf("CREATE TABLE a (x INT); CREATE TABLE b (k INT, note VARCHAR(10))");
+    const second = source(
+      2,
+      [
+        "ALTER TABLE `a` ADD CONSTRAINT `__uncutsql_guard_1` CHECK (`x` IS NULL OR `x` >= 0)",
+        "ALTER TABLE `b` ADD CONSTRAINT `__uncutsql_guard_2` CHECK (`note` <> 'bad')",
+        "ALTER TABLE `b` DROP CHECK `__uncutsql_guard_2`, MODIFY `note` INT",
+        "ALTER TABLE `a` DROP CHECK `__uncutsql_guard_1`, MODIFY `x` BIGINT",
+      ].join(";\n"),
+    );
+    const desired = modelOf("CREATE TABLE a (x BIGINT); CREATE TABLE b (k INT, note INT)");
+    const checks = (client: Connection) =>
+      rowsOf(
+        client,
+        "SELECT CONSTRAINT_NAME AS name FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('a', 'b') AND CONSTRAINT_TYPE = 'CHECK'",
+      );
+    await withTarget(async (client, target) => {
+      await apply(target, [first], firstModel);
+      await client.query("INSERT INTO a VALUES (1)");
+      await client.query("INSERT INTO b VALUES (1, 'bad')");
+      const error = await applyFailure(target, [first, second], desired);
+      assert.equal(
+        error.message,
+        "type change: `b` has values that the conversion refuses or would alter (ALTER TABLE `b` ADD CONSTRAINT `__uncutsql_guard_2` CHECK (`note` <> 'bad')). Nothing was applied",
+      );
+      assert.deepEqual(await checks(client), []);
+      assert.equal(await progressRow(client), undefined);
+      assert.deepEqual(await checkpointOf(target), { id: 1, sha256: first.sha256 });
+      assert.deepEqual(
+        (await rowsOf(client, "SELECT note FROM b")).map((row) => row["note"]),
+        ["bad"],
+      );
+
+      // Once the row is fixed, the same file applies.
+      await client.query("UPDATE b SET note = '5'");
+      assert.deepEqual(await apply(target, [first, second], desired), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.deepEqual(await checks(client), []);
+    });
+  },
+);
+
 native("guard: the profile's error number and drop form handle a failed guard", async () => {
   const first = source(1, "CREATE TABLE a (x INT);\nCREATE TABLE b (k INT, note INT)");
   const firstModel = modelOf("CREATE TABLE a (x INT); CREATE TABLE b (k INT, note INT)");
@@ -1298,7 +1360,7 @@ native(
 native("an untracked nonempty database is refused", async () => {
   const { files, models } = migrationFiles(steps.slice(0, 2));
   const refusal =
-    "Refusing to apply to a nonempty database without migration history; apply to an empty database (adopt is not available for MySQL)";
+    "Refusing to apply to a nonempty database without migration history. Use adopt <database> <migration-number> to verify it and initialize its history, or apply to an empty database.";
   for (const setup of ["CREATE TABLE x (a INT)", "CREATE VIEW x AS SELECT 1 AS one"]) {
     await withTarget(async (client, target) => {
       await client.query(setup);
@@ -1679,6 +1741,333 @@ native(
         blocked(client, target, 8),
       );
       assert.deepEqual((await apply(target, [first, second], desired)).appliedIds, [2]);
+    });
+  },
+);
+
+// MYF-03 (ADR 0065 Decision 10.4, Option A): the live external-table checker against the proven
+// catalog facts of libs/mysql/tests/native/externals.ts, including the "Comparer si déclarée"
+// charset-pair rule. This definition ships with the pure checker slice and has not been executed
+// yet; the parent runs it in the serial native validation. The setup is raw SQL on purpose, as
+// the proofs are: the document declares no database, so ext_words stays outside the managed
+// scope.
+native(
+  "MYF-03 externals: the live checker compares declarations with INFORMATION_SCHEMA",
+  async () => {
+    await withSchema(
+      `CREATE DATABASE ext_words;
+      CREATE TABLE ext_words.p (a INT NOT NULL, b INT NOT NULL, c INT NOT NULL,
+        PRIMARY KEY (a, b), UNIQUE KEY u_ba (b, a), UNIQUE KEY u_desc (c DESC));
+      CREATE TABLE ext_words.p_invisible (id INT PRIMARY KEY, a INT NOT NULL,
+        UNIQUE KEY u_a (a) INVISIBLE);
+      CREATE TABLE ext_words.p_pair (v VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
+      CREATE TABLE ext_words.p_pair_latin1 (v VARCHAR(10) CHARACTER SET latin1
+        COLLATE latin1_swedish_ci);
+      CREATE TABLE ext_words.p_functional (a INT NOT NULL, UNIQUE KEY u_func ((a + 1)));
+      CREATE TABLE ext_words.p_mixed (a INT NOT NULL, b INT NOT NULL,
+        UNIQUE KEY u_mixed (a, (b + 1)));
+      CREATE TABLE ext_words.p_nonunique (a INT NOT NULL, KEY k_a (a));
+      CREATE TABLE ext_words.p_prefix (a VARCHAR(20) NOT NULL, UNIQUE KEY u_a (a(5)));
+      CREATE TABLE ext_words.p_myisam (a INT NOT NULL, UNIQUE KEY u_a (a)) ENGINE=MyISAM;
+      CREATE TABLE ext_words.p_part (a INT NOT NULL, UNIQUE KEY u_a (a))
+        PARTITION BY HASH (a) PARTITIONS 2;
+      CREATE TABLE ext_words.p_base (a INT NOT NULL PRIMARY KEY);
+      CREATE VIEW ext_words.p_view AS SELECT a FROM ext_words.p_base`,
+      async (session) => {
+        // The checker requires the actual connection identity; the definition reads it from the
+        // session, exactly as the executor's apply wiring does.
+        const identity = await Effect.runPromise(readConnectionIdentity(session));
+        const checkOptions = externalCheckOptions(mysqlProfile, identity)!;
+        const model = modelOf(`
+          DECLARE EXTERNAL TABLE ext_words.p (a INT NOT NULL, b INT NOT NULL, c INT NOT NULL,
+            PRIMARY KEY (a, b), UNIQUE (b, a), UNIQUE (c));
+          DECLARE EXTERNAL TABLE ext_words.p_invisible (id INT NOT NULL, a INT NOT NULL,
+            PRIMARY KEY (id), UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_pair (v VARCHAR(10)
+            CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
+          DECLARE EXTERNAL TABLE ext_words.p_pair_latin1 (v VARCHAR(10)
+            CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
+          DECLARE EXTERNAL TABLE ext_words.p_functional (a INT NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_mixed (a INT NOT NULL, b INT NOT NULL,
+            UNIQUE (a, b));
+          DECLARE EXTERNAL TABLE ext_words.p_nonunique (a INT NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_missing (a INT NOT NULL);
+          DECLARE EXTERNAL TABLE ext_words.p_myisam (a INT NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_part (a INT NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_prefix (a VARCHAR(20) NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_view (a INT NOT NULL, UNIQUE (a));
+        `);
+        // Key order. Compatible: p (exact ordered keys, non-lexical live order, DESC part),
+        // p_invisible (secondary invisible unique key) and p_pair (declared pair equals live).
+        const found = await Effect.runPromise(
+          externalMismatches(session, model.externals, checkOptions),
+        );
+        assert.deepEqual(
+          found.map(({ message }) => message),
+          [
+            "table ext_words.p_functional has no unique key on (a)",
+            "table ext_words.p_missing is missing",
+            "table ext_words.p_mixed has no unique key on (a, b)",
+            "table ext_words.p_myisam is a MyISAM table, not InnoDB",
+            "table ext_words.p_nonunique has no unique key on (a)",
+            "table ext_words.p_pair_latin1 column v is latin1/latin1_swedish_ci, declared utf8mb4/utf8mb4_bin",
+            "table ext_words.p_part is a partitioned table",
+            "table ext_words.p_prefix has no unique key on (a)",
+            "table ext_words.p_view is a view, not a base table",
+          ],
+        );
+        // The compatible declarations — exact ordered keys, a non-lexical live order, a DESC
+        // part, a secondary invisible unique key and an exactly matching declared charset pair —
+        // pass the whole check.
+        const compatible = modelOf(`
+          DECLARE EXTERNAL TABLE ext_words.p (a INT NOT NULL, b INT NOT NULL, c INT NOT NULL,
+            PRIMARY KEY (a, b), UNIQUE (b, a), UNIQUE (c));
+          DECLARE EXTERNAL TABLE ext_words.p_invisible (id INT NOT NULL, a INT NOT NULL,
+            PRIMARY KEY (id), UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_pair (v VARCHAR(10)
+            CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
+        `);
+        assert.deepEqual(
+          await Effect.runPromise(externalMismatches(session, compatible.externals, checkOptions)),
+          [],
+        );
+      },
+    );
+  },
+);
+
+native("a data statement outside the subset is refused before any write", async () => {
+  await withTarget(async (client, target) => {
+    const files = [
+      migrationSource({
+        down: { reason: "Fixture has no rollback SQL." },
+        id: 1,
+        up: "CREATE TABLE t (a INT);\nINSERT IGNORE INTO t VALUES (1)",
+      }),
+    ];
+    assert.equal(
+      (await applyFailure(target, files, modelOf("CREATE TABLE t (a INT)"))).message,
+      "Invalid migration script: statement 2 is not allowed in a migration: INSERT IGNORE INTO t VALUES (1)",
+    );
+    for (const table of ["t", "__uncutsql_migrations", "__uncutsql_progress"]) {
+      assert.equal(await tableExists(client, table), false, table);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Statement groups (ADR 0065 Decision 4).
+
+const valuesOf = async (client: Connection) =>
+  (await rowsOf(client, "SELECT x FROM t ORDER BY x")).map((row) => row["x"]);
+
+/** Kills the driver's session, the only other one on the harness client's database. */
+const killDriver = async (client: Connection) => {
+  const [session] = await rowsOf(
+    client,
+    "SELECT ID AS id FROM information_schema.processlist WHERE DB = DATABASE() AND ID <> CONNECTION_ID()",
+  );
+  await client.query(`KILL ${Number(session!["id"])}`);
+};
+
+native("groups: a file mixing DDL and data statements applies and rolls back", async () => {
+  const up = [
+    "CREATE TABLE t (x INT, y INT)",
+    "INSERT INTO t (x) VALUES (0), (1), (2)",
+    "UPDATE t SET x = x + 1",
+    "DELETE FROM t WHERE x = 1",
+    "ALTER TABLE t ADD COLUMN z INT",
+    "UPDATE t AS a SET a.z = a.x",
+  ];
+  const file = migrationSource({
+    down: "UPDATE t SET x = x - 1;\nTRUNCATE TABLE t;\nDROP TABLE t",
+    id: 1,
+    up: up.join(";\n"),
+  });
+  const desired = modelOf("CREATE TABLE t (x INT, y INT, z INT)");
+  await withTarget(async (client, target) => {
+    assert.deepEqual(await apply(target, [file], desired), { appliedIds: [1], lastAppliedId: 1 });
+    assert.deepEqual(await valuesOf(client), [2, 3]);
+    assert.deepEqual(await rowsOf(client, "SELECT z FROM t ORDER BY z"), [{ z: 2 }, { z: 3 }]);
+    assert.equal(await progressRow(client), undefined);
+    assert.deepEqual(await Effect.runPromise(rollback(target, file, { tables: [] })), {
+      appliedIds: [],
+      lastAppliedId: 0,
+      rolledBackId: 1,
+    });
+    assert.equal(await tableExists(client, "t"), false);
+  });
+});
+
+const groupFirst = source(
+  1,
+  "CREATE TABLE t (x INT);\nCREATE TABLE p (k INT PRIMARY KEY);\nINSERT INTO t VALUES (0)",
+);
+const groupModel = modelOf("CREATE TABLE t (x INT); CREATE TABLE p (k INT PRIMARY KEY)");
+
+native("groups: a failing statement rolls its group back and applies once on rerun", async () => {
+  const second = source(2, "UPDATE t SET x = x + 1;\nINSERT INTO p VALUES (1)");
+  await withTarget(async (client, target) => {
+    await apply(target, [groupFirst], groupModel);
+    await client.query("INSERT INTO p VALUES (1)");
+    const error = await applyFailure(target, [groupFirst, second], groupModel);
+    assert.equal(
+      error.message,
+      "Migration 2 stopped at statement 2 of 2 (INSERT INTO p VALUES (1)): Duplicate entry '1' for key 'p.PRIMARY'. Statements 1–2 were rolled back with their group; no statement is committed. Fix the cause, then run apply again to resume at statement 1.",
+    );
+    assert.deepEqual(await valuesOf(client), [0]);
+    const row = await progressRow(client);
+    assert.deepEqual([row!["statements_done"], row!["last_error"]], [0, error.message]);
+    await client.query("DELETE FROM p");
+    await apply(target, [groupFirst, second], groupModel);
+    assert.deepEqual(await valuesOf(client), [1]);
+  });
+});
+
+for (const [name, statement, point, done] of [
+  ["inside a group", 1, "after", 0],
+  ["between a group's COMMIT and the next step", 3, "before", 2],
+] as const) {
+  native(`groups: a connection killed ${name} resumes and applies once`, async () => {
+    const second = source(
+      2,
+      "UPDATE t SET x = x + 1;\nINSERT INTO p VALUES (1);\nCREATE TABLE u (a INT)",
+    );
+    const desired = modelOf(
+      "CREATE TABLE t (x INT); CREATE TABLE p (k INT PRIMARY KEY); CREATE TABLE u (a INT)",
+    );
+    await withTarget(async (client, target) => {
+      await apply(target, [groupFirst], groupModel);
+      await Effect.runPromise(
+        Effect.flip(
+          applyHooked(target, [groupFirst, second], desired, async (event) => {
+            if (event.statement === statement && event.point === point) {
+              await killDriver(client);
+            }
+            return false;
+          }),
+        ),
+      );
+      assert.equal((await progressRow(client))!["statements_done"], done);
+      assert.deepEqual(await valuesOf(client), [done === 0 ? 0 : 1]);
+      assert.equal((await rowsOf(client, "SELECT * FROM p")).length, done === 0 ? 0 : 1);
+      await apply(target, [groupFirst, second], desired);
+      assert.deepEqual(await valuesOf(client), [1]);
+      assert.equal((await rowsOf(client, "SELECT * FROM p")).length, 1);
+    });
+  });
+}
+
+native(
+  "a fallback migration killed after its UPDATE commits resumes to the same rows",
+  async () => {
+    const beforeSql = "CREATE TABLE t (i INT NOT NULL, x BIGINT, PRIMARY KEY (i))";
+    const before = modelOf(beforeSql);
+    const after = modelOf("CREATE TABLE t (i INT NOT NULL, x INT, PRIMARY KEY (i))");
+    const migration = Effect.runSync(
+      Effect.gen(function* () {
+        const pending = yield* prepareMigrationDecisions(before, after, dialect.typeChange);
+        const supplied = {
+          ...pending,
+          decisions: pending.decisions.map((decision) => ({
+            ...decision,
+            resolution: { fallback: { literal: 7 } },
+          })),
+        };
+        const { diff } = yield* resolveMigrationDecisions(
+          before,
+          after,
+          supplied,
+          dialect.typeChange,
+        );
+        return planDatabaseMigration(diff);
+      }),
+    );
+    const first = source(
+      1,
+      `${beforeSql};\nINSERT INTO t VALUES (1, 5), (2, 3000000000), (3, NULL)`,
+    );
+    const second = source(2, encode(migration, before, after));
+    const rows = async (client: Connection) =>
+      (await rowsOf(client, "SELECT x FROM t ORDER BY i")).map((row) => row["x"]);
+    await withTarget(async (client, target) => {
+      await apply(target, [first], before);
+      await Effect.runPromise(
+        Effect.flip(
+          applyHooked(target, [first, second], after, async (event) => {
+            if (event.statement === 2 && event.point === "before") {
+              await killDriver(client);
+            }
+            return false;
+          }),
+        ),
+      );
+      assert.equal((await progressRow(client))!["statements_done"], 1);
+      assert.deepEqual(await rows(client), [5, 7, null]);
+      await apply(target, [first, second], after);
+      assert.deepEqual(await rows(client), [5, 7, null]);
+      assert.equal(await progressRow(client), undefined);
+    });
+  },
+);
+
+native("groups: a write to a view is refused before the transaction", async () => {
+  const file = source(
+    1,
+    "CREATE TABLE t (x INT);\nCREATE VIEW v AS SELECT x FROM t;\nINSERT INTO v VALUES (1)",
+  );
+  await withTarget(async (client, target) => {
+    const error = await applyFailure(target, [file], modelOf("CREATE TABLE t (x INT)"));
+    assert.match(
+      error.message,
+      /^Migration 1 stopped before statement 3 of 3: v is not an InnoDB table\. No statement of its group ran; statements 1–2 are committed\./,
+    );
+    assert.deepEqual(await valuesOf(client), []);
+  });
+});
+
+// Temporary names of expand, fill and contract (ADR 0065 Decision 4.7).
+native(
+  "expand, fill and contract: temporary names apply and a failed contract resumes",
+  async () => {
+    const beforeSql =
+      "CREATE TABLE t (id INT PRIMARY KEY, c INT, KEY k (c)); CREATE TABLE u (a INT)";
+    const first = source(1, `${beforeSql};\nINSERT INTO t VALUES (1, 5), (2, NULL)`);
+    const statements = [
+      "ALTER TABLE t RENAME COLUMN c TO __uncutsql_old_c",
+      "ALTER TABLE t ADD COLUMN c BIGINT AFTER id",
+      "RENAME TABLE u TO __uncutsql_old_u",
+      "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (__uncutsql_old_c < 100)",
+      "UPDATE t SET c = __uncutsql_old_c",
+      "DELETE FROM __uncutsql_old_u",
+      "DROP TABLE __uncutsql_old_u",
+      "ALTER TABLE t DROP COLUMN __uncutsql_old_c, MODIFY c BIGINT NOT NULL, ADD KEY k (c)",
+    ];
+    const second = source(2, statements.join(";\n"));
+    const desired = modelOf("CREATE TABLE t (id INT PRIMARY KEY, c BIGINT NOT NULL, KEY k (c))");
+    await withTarget(async (client, target) => {
+      await apply(target, [first], modelOf(beforeSql));
+      const error = await applyFailure(target, [first, second], desired);
+      assert.match(
+        error.message,
+        /^Migration 2 stopped at statement 8 of 8 \(ALTER TABLE t DROP COLUMN __uncutsql_old_c, /,
+      );
+      assert.equal((await progressRow(client))!["statements_done"], 7);
+      // The old column and its key are still there, and the fill is committed.
+      assert.deepEqual(
+        await rowsOf(client, "SELECT c, __uncutsql_old_c AS old FROM t ORDER BY id"),
+        [
+          { c: 5, old: 5 },
+          { c: null, old: null },
+        ],
+      );
+      await client.query("UPDATE t SET c = 0 WHERE id = 2");
+      assert.deepEqual(await apply(target, [first, second], desired), {
+        appliedIds: [2],
+        lastAppliedId: 2,
+      });
+      assert.deepEqual(await rowsOf(client, "SELECT c FROM t ORDER BY id"), [{ c: 5 }, { c: 0 }]);
+      assert.equal(await progressRow(client), undefined);
     });
   },
 );

@@ -1,0 +1,4 @@
+{
+  "t.a:failure": { "action": "accept_failure" },
+  "t.b:failure": { "action": "accept_failure" }
+}

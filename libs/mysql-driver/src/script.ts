@@ -3,6 +3,7 @@
 // arbitrary SQL.
 import { Effect, Result } from "effect";
 
+import { temporaryName } from "@uncutsql/core";
 import { copyTrivia, mysqlTrivia, triviaSkipper } from "@uncutsql/mysql/tokens";
 import type { MysqlTrivia } from "@uncutsql/mysql/tokens";
 
@@ -36,20 +37,37 @@ interface Statement {
   readonly tokens: readonly Token[];
 }
 
-/** A drop guard of Decision 4, as the SQL text of its table and constraint names. */
+/** A guard of the script protocol, as the SQL text of its table and constraint names. */
 export interface ScriptGuard {
   /** The constraint name as written, for `ALTER TABLE <table> DROP CHECK <constraint>`. */
   readonly constraint: string;
+  /**
+   * `drop` for the exact forms of Decision 4; `type_change` for any other predicate, a type-change
+   * guard of ADR 0065 Decision 6.3.
+   */
+  readonly kind: "drop" | "type_change";
   /** The table name as written, possibly qualified. */
+  readonly table: string;
+}
+
+/** The table a data statement writes, as the server reads its names. */
+export interface ScriptWrite {
+  /** Absent for a table of the connection's database. */
+  readonly database?: string;
   readonly table: string;
 }
 
 /** One statement of a migration script, numbered from 1 over the whole script. */
 export interface ScriptStatement {
-  /** Present when the statement is one of Decision 4's guard forms. */
+  /** Present when the statement is a guard (Decision 4, or a type-change guard). */
   readonly guard?: ScriptGuard;
   readonly number: number;
   readonly sql: string;
+  /**
+   * Present for `INSERT`, `UPDATE` and `DELETE`, which do not commit implicitly: they run in a
+   * transaction group (ADR 0065 Decision 4).
+   */
+  readonly write?: ScriptWrite;
 }
 
 /** A script that fails the protocol: "Invalid migration script: <reason>". */
@@ -179,6 +197,8 @@ const split = (
 
 const reservedTables = new Set(["__uncutsql_migrations", "__uncutsql_progress"]);
 const reservedPrefix = "__uncutsql_";
+/** The names that expand, fill and contract give what contract drops (ADR 0047 Decision 3). */
+const temporaryPrefix = temporaryName("");
 const guardName = /^__uncutsql_guard_[1-9][0-9]*$/;
 
 const wordAt = (tokens: readonly Token[], index: number): string | undefined => {
@@ -194,19 +214,25 @@ const symbolAt = (tokens: readonly Token[], index: number): string | undefined =
 const isName = (token: Token | undefined): token is Extract<Token, { kind: "quoted" | "word" }> =>
   token?.kind === "word" || token?.kind === "quoted";
 
-/** Whether the name at `index` is a plain name, not reserved by uncutsql. */
+/** Whether an identifier, folded to lower case, is one that only uncutsql may use. */
+const isReserved = (name: string): boolean =>
+  name.startsWith(reservedPrefix) && !name.startsWith(temporaryPrefix);
+
+/** Whether the name at `index` is a table or column name: not reserved, or temporary. */
 const isPlainName = (tokens: readonly Token[], index: number): boolean => {
   const token = tokens[index];
-  return isName(token) && !token.value.toLowerCase().startsWith(reservedPrefix);
+  return isName(token) && !isReserved(token.value.toLowerCase());
 };
 
 /**
- * The guard when the statement is exactly one of Decision 4's forms, and the index of its
- * constraint name: `ALTER TABLE [db.]t ADD CONSTRAINT __uncutsql_guard_<n> CHECK (FALSE)` or
- * `… CHECK (column IS NULL)`, with optionally backtick-quoted names.
+ * The guard when the statement is one guard `ALTER TABLE [db.]t ADD CONSTRAINT __uncutsql_guard_<n>
+ * CHECK (…)` alone, and the index of its constraint name, with optionally backtick-quoted names.
+ * The predicate is a `drop` guard when it is one of Decision 4's forms, `FALSE` or `column IS
+ * NULL`. Any other predicate is a `type_change` guard, recognized only with `typeChanges`.
  */
 const guardOf = (
   statement: Statement,
+  typeChanges: boolean,
 ): { readonly guard: ScriptGuard; readonly index: number } | undefined => {
   const { sql, tokens } = statement;
   if (wordAt(tokens, 0) !== "alter" || wordAt(tokens, 1) !== "table" || !isPlainName(tokens, 2)) {
@@ -227,14 +253,20 @@ const guardOf = (
   ) {
     return undefined;
   }
-  const rest = tokens.slice(next + 5);
+  const open = next + 4;
+  if (groupEnd(tokens, open) !== tokens.length) {
+    return undefined;
+  }
+  // The tokens after the opening parenthesis, the closing one included.
+  const rest = tokens.slice(open + 1);
   const tableCheck = rest.length === 2 && wordAt(rest, 0) === "false";
   const columnCheck =
     rest.length === 4 &&
     isPlainName(rest, 0) &&
     wordAt(rest, 1) === "is" &&
     wordAt(rest, 2) === "null";
-  if ((!tableCheck && !columnCheck) || symbolAt(rest, rest.length - 1) !== ")") {
+  const kind = tableCheck || columnCheck ? "drop" : typeChanges ? "type_change" : undefined;
+  if (kind === undefined) {
     return undefined;
   }
   const base = statement.tokens[0]!.start;
@@ -242,10 +274,39 @@ const guardOf = (
   return {
     guard: {
       constraint: slice(constraint),
+      kind,
       table: sql.slice(tokens[2]!.start - base, tokens[next - 1]!.end - base),
     },
     index: next + 2,
   };
+};
+
+/**
+ * The indices of the guard names that an `ALTER TABLE` drops with `DROP CHECK` at depth 0, as in
+ * `ALTER TABLE t DROP CHECK __uncutsql_guard_1, MODIFY c SMALLINT` (ADR 0065 Decision 6.3).
+ */
+const droppedGuardsOf = (tokens: readonly Token[]): readonly number[] => {
+  if (wordAt(tokens, 0) !== "alter" || wordAt(tokens, 1) !== "table") {
+    return [];
+  }
+  const indexes: number[] = [];
+  let depth = 0;
+  tokens.forEach((token, index) => {
+    if (token.kind === "symbol") {
+      depth += token.value === "(" ? 1 : token.value === ")" ? -1 : 0;
+    } else if (
+      depth === 0 &&
+      token.kind === "word" &&
+      token.value === "drop" &&
+      wordAt(tokens, index + 1) === "check"
+    ) {
+      const name = tokens[index + 2];
+      if (isName(name) && guardName.test(name.value.toLowerCase())) {
+        indexes.push(index + 2);
+      }
+    }
+  });
+  return indexes;
 };
 
 /** Words that make `CREATE TABLE` copy another table or a query when they appear at depth 0. */
@@ -302,6 +363,128 @@ const allowed = (tokens: readonly Token[]): boolean => {
   }
 };
 
+/** `[database.]table` at `index`, and the index after it. */
+const tableAt = (
+  { sql, tokens }: Statement,
+  index: number,
+): { readonly next: number; readonly write: ScriptWrite } | undefined => {
+  const base = tokens[0]!.start;
+  const text = (token: Extract<Token, { kind: "quoted" | "word" }>) =>
+    token.kind === "quoted" ? token.value : sql.slice(token.start - base, token.end - base);
+  const first = tokens[index];
+  if (!isName(first)) {
+    return undefined;
+  }
+  const second = tokens[index + 2];
+  return symbolAt(tokens, index + 1) === "." && isName(second)
+    ? { next: index + 3, write: { database: text(first), table: text(second) } }
+    : { next: index + 1, write: { table: text(first) } };
+};
+
+/** The index after the parenthesized group that opens at `index`. */
+const groupEnd = (tokens: readonly Token[], index: number): number | undefined => {
+  if (symbolAt(tokens, index) !== "(") {
+    return undefined;
+  }
+  let depth = 0;
+  for (let next = index; next < tokens.length; next++) {
+    const symbol = symbolAt(tokens, next);
+    depth += symbol === "(" ? 1 : symbol === ")" ? -1 : 0;
+    if (depth === 0) {
+      return next + 1;
+    }
+  }
+  return undefined;
+};
+
+/**
+ * The clauses of `UPDATE` and `DELETE` that are not allowed (none of them is inside parentheses).
+ * Both words are reserved, so unquoted they are a column name only after a dot. `returning` is
+ * absent: it is a valid column name, and the server refuses the clause itself.
+ */
+const refusedClauses = new Set(["limit", "order"]);
+
+/** Whether a refused clause word appears at depth 0 from `index`, not as a qualified name. */
+const hasRefusedClause = (tokens: readonly Token[], index: number): boolean => {
+  let depth = 0;
+  return tokens.slice(index).some((token, offset) => {
+    if (token.kind === "symbol") {
+      depth += token.value === "(" ? 1 : token.value === ")" ? -1 : 0;
+    }
+    return (
+      depth === 0 &&
+      token.kind === "word" &&
+      refusedClauses.has(token.value) &&
+      symbolAt(tokens, index + offset - 1) !== "."
+    );
+  });
+};
+
+/** Whether the tokens from `index` are `[(column, …)] VALUES (…)[, (…)]…` and nothing else. */
+const insertsRows = (tokens: readonly Token[], index: number): boolean => {
+  let next = index;
+  if (symbolAt(tokens, next) === "(") {
+    // A column list, not a parenthesized query.
+    if (["select", "table", "values", "with"].includes(wordAt(tokens, next + 1) ?? "")) {
+      return false;
+    }
+    next = groupEnd(tokens, next) ?? tokens.length;
+  }
+  if (wordAt(tokens, next) !== "values") {
+    return false;
+  }
+  let end = groupEnd(tokens, next + 1);
+  while (end !== undefined && symbolAt(tokens, end) === ",") {
+    end = groupEnd(tokens, end + 1);
+  }
+  return end === tokens.length;
+};
+
+/**
+ * The written table of the single-table `INSERT INTO … VALUES`, `UPDATE … SET` and `DELETE FROM`
+ * forms (ADR 0065 Decision 3.1), with no modifier or other clause.
+ */
+const writeOf = (statement: Statement): ScriptWrite | undefined => {
+  const { tokens } = statement;
+  switch (wordAt(tokens, 0)) {
+    case "insert": {
+      const target = wordAt(tokens, 1) === "into" ? tableAt(statement, 2) : undefined;
+      return target !== undefined && insertsRows(tokens, target.next) ? target.write : undefined;
+    }
+    case "update": {
+      const target = tableAt(statement, 1);
+      if (target === undefined) {
+        return undefined;
+      }
+      const set = wordAt(tokens, target.next) === "as" ? target.next + 2 : target.next;
+      return wordAt(tokens, set) === "set" && !hasRefusedClause(tokens, set + 1)
+        ? target.write
+        : undefined;
+    }
+    case "delete": {
+      const target = wordAt(tokens, 1) === "from" ? tableAt(statement, 2) : undefined;
+      if (target === undefined) {
+        return undefined;
+      }
+      return target.next === tokens.length ||
+        (wordAt(tokens, target.next) === "where" && !hasRefusedClause(tokens, target.next + 1))
+        ? target.write
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** Whether the statement is `TRUNCATE [TABLE] [database.]table`. */
+const truncates = (statement: Statement): boolean => {
+  const { tokens } = statement;
+  return (
+    wordAt(tokens, 0) === "truncate" &&
+    tableAt(statement, wordAt(tokens, 1) === "table" ? 2 : 1)?.next === tokens.length
+  );
+};
+
 /** One line of at most 80 characters of a statement, for error messages. */
 export const excerpt = (sql: string): string => {
   const line = sql.replace(/\s+/g, " ");
@@ -310,9 +493,12 @@ export const excerpt = (sql: string): string => {
 
 const checkStatement = (
   statement: Statement,
+  dataStatements: boolean,
 ): Effect.Effect<ScriptStatement, MysqlExecutionError> => {
   const { tokens } = statement;
-  const recognized = guardOf(statement);
+  const recognized = guardOf(statement, dataStatements);
+  // The guard names that a type change drops are reserved too, except in that one position.
+  const dropped = dataStatements ? droppedGuardsOf(tokens) : [];
   for (const [index, token] of tokens.entries()) {
     if (!isName(token)) {
       continue;
@@ -325,7 +511,13 @@ const checkStatement = (
         ),
       );
     }
-    if (name.startsWith(reservedPrefix) && index !== recognized?.index) {
+    // Temporary names go with the data statements that fill what replaces them (ADR 0065
+    // Decision 4.7).
+    if (
+      (dataStatements ? isReserved(name) : name.startsWith(reservedPrefix)) &&
+      index !== recognized?.index &&
+      !dropped.includes(index)
+    ) {
       return Effect.fail(
         invalid(
           `statement ${statement.number} uses the reserved identifier ${JSON.stringify(token.value)}: ${excerpt(statement.sql)}`,
@@ -333,7 +525,13 @@ const checkStatement = (
       );
     }
   }
-  if (recognized === undefined && !allowed(tokens)) {
+  const write = dataStatements ? writeOf(statement) : undefined;
+  if (
+    recognized === undefined &&
+    write === undefined &&
+    !allowed(tokens) &&
+    !(dataStatements && truncates(statement))
+  ) {
     return Effect.fail(
       invalid(
         `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
@@ -344,6 +542,7 @@ const checkStatement = (
     ...(recognized === undefined ? {} : { guard: recognized.guard }),
     number: statement.number,
     sql: statement.sql,
+    ...(write === undefined ? {} : { write }),
   });
 };
 
@@ -434,15 +633,17 @@ export interface ScriptProtocol {
 
 /**
  * The script protocol of a trivia record (the grammar's): `#`, `-- ` and non-nesting block
- * comments are skipped, and each rejected opening fails with its message and offset.
+ * comments are skipped, and each rejected opening fails with its message and offset. The data
+ * statements are allowed only with `dataStatements`.
  */
-export const scriptProtocol = (trivia: MysqlTrivia): ScriptProtocol => {
+export const scriptProtocol = (trivia: MysqlTrivia, dataStatements: boolean): ScriptProtocol => {
   const scanner = scannerOf(trivia);
   return {
     checkScript: (source) =>
       Effect.flatMap(
         Effect.suspend(() => Effect.fromResult(split(source, scanner))),
-        (statements) => Effect.forEach(statements, checkStatement),
+        (statements) =>
+          Effect.forEach(statements, (statement) => checkStatement(statement, dataStatements)),
       ),
     splitScript: (source) =>
       Effect.suspend(() =>
@@ -456,7 +657,7 @@ export const scriptProtocol = (trivia: MysqlTrivia): ScriptProtocol => {
   };
 };
 
-const mysqlProtocol = scriptProtocol(mysqlTrivia);
+const mysqlProtocol = scriptProtocol(mysqlTrivia, true);
 
 /**
  * Splits a script into its statements with a scanner built on MySQL's trivia (`#`, `-- ` and

@@ -53,7 +53,7 @@ const fixture = (t: TestContext) => {
     import { Effect } from ${effect};
     export const dialect = {
       name: ${JSON.stringify(name)},
-      ${supported ? "supportsManagedSchemas: true," : ""}
+      ${supported ? 'managedSchemaRules: { noun: "Schema", predefined: ["public"] },' : ""}
       parse: Effect.succeed, format: Effect.succeed, toDatabaseSchema: Effect.succeed,
       lowerMigration: Effect.succeed, encodeMigration: Effect.succeed
     };`;

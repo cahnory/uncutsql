@@ -4,6 +4,7 @@ import type {
   DatabaseColumn,
   DatabaseIndex,
   DatabaseTable,
+  MissingObject,
   SchemaValue,
 } from "@uncutsql/core";
 
@@ -12,6 +13,15 @@ import type { ForeignKeyElement } from "../codecs/create-table/types.ts";
 import { constraintNames } from "./constraint-names.ts";
 import type { NamedConstraint } from "./constraint-names.ts";
 import { keyPartColumns } from "./constraints.ts";
+import {
+  caseVariantExternal,
+  checkExternalReference,
+  externalReferencePartKey,
+  forwardExternalDeclaration,
+  nonAsciiAliasCandidate,
+  nonAsciiAliasReason,
+} from "./externals.ts";
+import type { ReferenceContext } from "./externals.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
 import { checkIndexName, coveringTerms, covers, supportIndexes, surviving } from "./indexes.ts";
 import type { LiveKey } from "./indexes.ts";
@@ -29,7 +39,13 @@ import type { Report } from "./tables.ts";
  * a key makes it an ordinary index.
  */
 
-type Fail = (action: AlterTableAction, code: string, message: string, column?: string) => void;
+type Fail = (
+  action: AlterTableAction,
+  code: string,
+  message: string,
+  column?: string,
+  missing?: MissingObject,
+) => void;
 
 const columnsOf = (item: Constraint, key: "columns" | "referencedColumns"): readonly string[] =>
   item.properties[key] as readonly string[];
@@ -125,6 +141,8 @@ export const dropKeys = (
   const primary = table.constraints.find((item) => item.kind === "PrimaryKey");
   const dropPrimary = (action: AlterTableAction) => {
     if (primary === undefined || removed.has(primary)) {
+      // `DROP PRIMARY KEY` names no constraint, so the diagnostic carries no name identity and a
+      // retarget refuses rather than guessing one from the owner table.
       refuse(action, "UndeclaredConstraint", `${label} has no primary key`);
     } else {
       removed.add(primary);
@@ -133,7 +151,12 @@ export const dropKeys = (
   const index = (action: AlterTableAction, name: string): string | undefined => {
     const key = foldKey(name);
     if (!indexes.has(key) || dropped.has(key) || renamed.has(key)) {
-      refuse(action, "UndeclaredIndex", `${name} is not an index of ${label}`);
+      // The folded name travels in `missing` so a retarget compares identity and refuses a
+      // statement that names a different index, instead of rewriting whatever name it holds.
+      refuse(action, "UndeclaredIndex", `${name} is not an index of ${label}`, undefined, {
+        index: key,
+        table: table.identity,
+      });
       return undefined;
     }
     return key;
@@ -144,8 +167,17 @@ export const dropKeys = (
     const found = named(kind, name);
     const what = kind === "Check" ? "CHECK" : "foreign key";
     if (found === undefined || removed.has(found.constraint)) {
-      refuse(action, "UndeclaredConstraint", `${name} is not a ${what} of ${label}`);
+      // The folded name and the kind travel in `missing` so a retarget compares the full
+      // identity: a missing foreign key never retargets a DROP CHECK of the same name, and the
+      // inverse, instead of rewriting whatever constraint the statement holds.
+      refuse(action, "UndeclaredConstraint", `${name} is not a ${what} of ${label}`, undefined, {
+        constraint: foldKey(name),
+        constraintKind: kind === "Check" ? "check" : "foreignKey",
+        table: table.identity,
+      });
     } else if (found.column !== undefined && rules.columnChecks === "attribute") {
+      // The constraint exists and is only undroppable this way: no name is missing, so the
+      // diagnostic carries none and a retarget refuses rather than renaming a present constraint.
       refuse(
         action,
         "UndeclaredConstraint",
@@ -173,6 +205,8 @@ export const dropKeys = (
             indexes.has(foldKey(action.name)) ||
             (primary !== undefined && foldKey(action.name) === "primary"));
         if (other) {
+          // The name may denote a key or foreign key that exists: no single missing constraint
+          // identity is proven, so the diagnostic carries none and a retarget refuses.
           refuse(
             action,
             "UndeclaredConstraint",
@@ -473,12 +507,23 @@ export const checkNeededKeys = (
   }
 };
 
-/** Reports why a new foreign key's parent table, columns or key are missing. */
+/**
+ * Reports why a new foreign key's parent table, columns or key are missing. `tables` are the
+ * managed tables the statement can reference, `table` included. `context` holds what lies beyond
+ * them: the reached external declarations, which resolve as parents under the Option
+ * A key rules (`checkExternalReference`); the live managed relations and views, case-folded, which
+ * take precedence over any external lookup so the base managed diagnostic is preserved; and the
+ * dated declaration events, for forward references. A reached or later external whose database or
+ * name spelling differs only by case is a CaseMismatch, not a resolution and not a missing object.
+ * A target in none of these — a later external declaration with an exact key included — is
+ * undeclared.
+ */
 export const checkReference = (
   constraint: Constraint,
   table: DatabaseTable,
   tables: readonly DatabaseTable[],
   report: Report,
+  context: ReferenceContext,
 ): void => {
   const target = relationIdentity(
     constraint.properties["database"] as string | undefined,
@@ -491,13 +536,65 @@ export const checkReference = (
       : tables.find((item) => tableKey(item.identity) === key);
   const label = relationLabel(target);
   if (parent === undefined) {
-    report("UndeclaredTable", `table ${label} is not declared by an earlier statement`);
+    if (!context.managedCaseKeys.has(externalReferencePartKey(target))) {
+      const external = context.externals.byKey.get(key);
+      if (external !== undefined) {
+        // A seed whose database may alias a managed namespace is ambiguous: refused before any
+        // validation or use recording, as in the CREATE TABLE and view paths.
+        const ambiguous =
+          target.schema === undefined ? undefined : context.ambiguousSeeds?.get(key);
+        if (ambiguous !== undefined) {
+          report(
+            "UnprovenCaseAlias",
+            `table ${label} whose database ${target.schema} may alias the managed database ${ambiguous}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`,
+          );
+          return;
+        }
+        checkExternalReference(constraint, external, report);
+        // The use is recorded at the reference statement, whether or not the reference itself
+        // is clean: a failing replay never reports (ADR 0038 Decision 1).
+        context.recordUse?.(external, columnsOf(constraint, "referencedColumns"));
+        return;
+      }
+      const variant = caseVariantExternal(context.externals, target);
+      if (variant !== undefined) {
+        report(
+          "CaseMismatch",
+          `table ${label} is declared as ${relationLabel(variant.identity)}: the spellings differ only by case`,
+        );
+        return;
+      }
+      const forward = forwardExternalDeclaration(context.events, context.position, target);
+      if (forward !== undefined && !forward.exact) {
+        report(
+          "CaseMismatch",
+          `table ${label} is declared as ${relationLabel(forward.event.identity)}: the spellings differ only by case`,
+        );
+        return;
+      }
+      // As in the CREATE TABLE and view paths, a possible non-ASCII alias gets its own
+      // diagnostic, never an absence that script diagnostics could suppress. Only without a
+      // later case-matching declaration: an exact forward one is reported below as undeclared.
+      if (forward === undefined) {
+        const alias = nonAsciiAliasCandidate(context.externals, context.events, target);
+        if (alias !== undefined) {
+          report("UnprovenCaseAlias", `table ${label} ${nonAsciiAliasReason(alias, target)}`);
+          return;
+        }
+      }
+    }
+    report("UndeclaredTable", `table ${label} is not declared by an earlier statement`, undefined, {
+      table: target,
+    });
     return;
   }
   const referenced = columnsOf(constraint, "referencedColumns");
   const absent = referenced.find((name) => !parent.columns.some((column) => column.key === name));
   if (absent !== undefined) {
-    report("UndeclaredColumn", `${absent} is not a column of ${label}`, absent);
+    report("UndeclaredColumn", `${absent} is not a column of ${label}`, absent, {
+      column: absent,
+      table: target,
+    });
   } else if (referenced.length !== columnsOf(constraint, "columns").length) {
     report("IncompatibleChange", "the foreign key and its reference differ in column count");
   } else if (!hasReferencedKey(parent, referenced)) {

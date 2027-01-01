@@ -10,11 +10,13 @@ import type { CreateIndex } from "./create-index.ts";
 import type { CreateTable } from "./create-table/types.ts";
 import { createViewKeywords, createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
+import type { DataStatement, Delete, Insert, Truncate, Update } from "./data-statements.ts";
 import type { AlterDatabase, DropDatabase } from "./database-changes.ts";
+import type { DeclareExternalTable } from "./declare-external.ts";
 import type { DropTable, DropView, RenameTable } from "./table-changes.ts";
 import { notSupportedYet } from "./unsupported.ts";
 
-/** A schema statement. */
+/** A statement of a schema or migration document. */
 export type Statement =
   | AlterDatabase
   | AlterTable
@@ -22,6 +24,8 @@ export type Statement =
   | CreateIndex
   | CreateTable
   | CreateView
+  | DataStatement
+  | DeclareExternalTable
   | DropDatabase
   | DropTable
   | DropView
@@ -31,14 +35,25 @@ export type Statement =
 export interface StatementMember<A extends { readonly _tag: string }> {
   /** Reads from the verb and writes the whole statement, without terminator. */
   readonly codec: Codec<A>;
-  /** The words after the verb (and its modifiers) that select this member, in lower case. */
+  /**
+   * The words after the verb (and its modifiers) that select this member, in lower case; none
+   * when the verb alone selects it.
+   */
   readonly keywords: readonly string[];
   /** Words accepted between the verb and the keyword, for dispatch only; the codec judges them. */
   readonly modifiers: readonly string[];
   /** One entry per tag the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
   /** The first word of the statement, in lower case; `create` when absent. */
-  readonly verb?: "alter" | "drop" | "rename";
+  readonly verb?:
+    | "alter"
+    | "declare"
+    | "delete"
+    | "drop"
+    | "insert"
+    | "rename"
+    | "truncate"
+    | "update";
 }
 
 /** The MySQL statement kinds. */
@@ -46,12 +61,17 @@ export interface MysqlStatementMembers {
   readonly ALTER_DATABASE: StatementMember<AlterDatabase>;
   readonly ALTER_TABLE: StatementMember<AlterTable>;
   readonly DATABASE: StatementMember<CreateDatabase>;
+  readonly DECLARE_EXTERNAL_TABLE: StatementMember<DeclareExternalTable>;
+  readonly DELETE: StatementMember<Delete>;
   readonly DROP_DATABASE: StatementMember<DropDatabase>;
   readonly DROP_TABLE: StatementMember<DropTable>;
   readonly DROP_VIEW: StatementMember<DropView>;
   readonly INDEX: StatementMember<CreateIndex>;
+  readonly INSERT: StatementMember<Insert>;
   readonly RENAME_TABLE: StatementMember<RenameTable>;
   readonly TABLE: StatementMember<CreateTable>;
+  readonly TRUNCATE: StatementMember<Truncate>;
+  readonly UPDATE: StatementMember<Update>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
@@ -63,10 +83,15 @@ export const mysqlStatementMembers = (codecs: {
   readonly createIndex: Codec<CreateIndex>;
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
+  readonly declareExternalTable: Codec<DeclareExternalTable>;
+  readonly delete: Codec<Delete>;
   readonly dropDatabase: Codec<DropDatabase>;
   readonly dropTable: Codec<DropTable>;
   readonly dropView: Codec<DropView>;
+  readonly insert: Codec<Insert>;
   readonly renameTable: Codec<RenameTable>;
+  readonly truncate: Codec<Truncate>;
+  readonly update: Codec<Update>;
 }): MysqlStatementMembers => ({
   ALTER_DATABASE: {
     codec: codecs.alterDatabase,
@@ -87,6 +112,20 @@ export const mysqlStatementMembers = (codecs: {
     keywords: ["database", "schema"],
     modifiers: [],
     tags: { CreateDatabase: true },
+  },
+  DECLARE_EXTERNAL_TABLE: {
+    codec: codecs.declareExternalTable,
+    keywords: ["table"],
+    modifiers: ["external"],
+    tags: { DeclareExternalTable: true },
+    verb: "declare",
+  },
+  DELETE: {
+    codec: codecs.delete,
+    keywords: [],
+    modifiers: [],
+    tags: { Delete: true },
+    verb: "delete",
   },
   DROP_DATABASE: {
     codec: codecs.dropDatabase,
@@ -117,6 +156,13 @@ export const mysqlStatementMembers = (codecs: {
     modifiers: ["fulltext", "spatial", "unique"],
     tags: { CreateIndex: true },
   },
+  INSERT: {
+    codec: codecs.insert,
+    keywords: [],
+    modifiers: [],
+    tags: { Insert: true },
+    verb: "insert",
+  },
   RENAME_TABLE: {
     codec: codecs.renameTable,
     keywords: ["table"],
@@ -130,6 +176,20 @@ export const mysqlStatementMembers = (codecs: {
     // Rejected by the CREATE TABLE codec with a message naming it.
     modifiers: ["temporary"],
     tags: { CreateTable: true },
+  },
+  TRUNCATE: {
+    codec: codecs.truncate,
+    keywords: [],
+    modifiers: [],
+    tags: { Truncate: true },
+    verb: "truncate",
+  },
+  UPDATE: {
+    codec: codecs.update,
+    keywords: [],
+    modifiers: [],
+    tags: { Update: true },
+    verb: "update",
   },
   VIEW: {
     codec: codecs.createView,
@@ -169,7 +229,8 @@ const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } 
 /**
  * Builds one statement, without terminator, from a member record: it reads a verb, the
  * modifiers of the verb's members and a keyword, then runs that keyword's member from the verb,
- * so errors keep their positions. An unknown keyword after `CREATE`, and any other verb or
+ * so errors keep their positions; a member without keywords is selected by its verb alone. An
+ * unknown keyword after `CREATE`, and any other verb or
  * object, are committed errors, and a value whose `_tag` no member claims fails to encode. A tag,
  * or a keyword of one verb, claimed twice throws a `TypeError`.
  */
@@ -183,8 +244,16 @@ export const statementRule = (
     string,
     { readonly modifiers: Set<string>; readonly readers: Map<string, AnyStatementMember["codec"]> }
   >();
+  const alone = new Map<string, AnyStatementMember["codec"]>();
   for (const member of Object.values(record)) {
     const verb = member.verb ?? "create";
+    if (member.keywords.length === 0) {
+      if (alone.has(verb)) {
+        // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared verb is a bug in our grammar
+        throw new TypeError(`statementRule found ${verb} in two statement members`);
+      }
+      alone.set(verb, member.codec);
+    }
     const entry = verbs.get(verb) ?? { modifiers: new Set(), readers: new Map() };
     verbs.set(verb, entry);
     for (const modifier of member.modifiers) {
@@ -215,10 +284,16 @@ export const statementRule = (
         if (first === undefined) {
           return yield* Effect.fail(parseError(start, "CREATE"));
         }
+        const single = alone.get(first.word);
+        if (single !== undefined) {
+          return (yield* single.decode(start)) as Read<Statement>;
+        }
         const verb = verbs.get(first.word);
         let next = (yield* trivia.decode(first.next)).next;
         let found = word(next);
+        const modifiers: string[] = [];
         while (found !== undefined && verb?.modifiers.has(found.word)) {
+          modifiers.push(found.word);
           next = (yield* trivia.decode(found.next)).next;
           found = word(next);
         }
@@ -227,7 +302,7 @@ export const statementRule = (
           if (first.word === "create") {
             return yield* Effect.fail(parseError(next, expected, true));
           }
-          const subject = [first.word, ...(found === undefined ? [] : [found.word])]
+          const subject = [first.word, ...modifiers, ...(found === undefined ? [] : [found.word])]
             .join(" ")
             .toUpperCase();
           return yield* Effect.fail(notSupportedYet(start, `The ${subject} statement`));
@@ -246,17 +321,19 @@ export const statementRule = (
 
 /**
  * Builds a schema document: statements separated by `;`, with an optional final `;` and empty
- * statements. Each statement is written followed by `;`, one per line.
+ * statements. Each statement is written followed by `;`, one per line. Generic over the tagged
+ * statement type, so an internal wider statement codec reuses the document loop; the runtime body
+ * is unchanged.
  */
-export const schemaRule = (
-  statement: Codec<Statement>,
+export const schemaRule = <A extends { readonly _tag: string }>(
+  statement: Codec<A>,
   trivia: Codec<void>,
-): Codec<readonly Statement[]> =>
-  make<readonly Statement[]>({
+): Codec<readonly A[]> =>
+  make<readonly A[]>({
     decode: (cursor) =>
       Effect.gen(function* () {
         let next = (yield* trivia.decode(cursor)).next;
-        const statements: Statement[] = [];
+        const statements: A[] = [];
         const nodes: SourceNode[] = [];
         while (next.offset < next.source.length) {
           if (next.source[next.offset] === ";") {
@@ -284,7 +361,7 @@ export const schemaRule = (
           return yield* Effect.fail(new EncodeError({ message: "A schema is a statement list" }));
         }
         const parts: string[] = [];
-        for (const value of statements as readonly Statement[]) {
+        for (const value of statements as readonly A[]) {
           parts.push(`${yield* statement.encode(value)};`);
         }
         return parts.join("\n");

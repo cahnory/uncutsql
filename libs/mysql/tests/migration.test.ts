@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
-import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
+import type { DatabaseMigration, DatabaseSchema, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import {
   encodeMigration,
@@ -16,6 +16,7 @@ import {
   grammar,
   lowerMigration,
   MigrationPlanError,
+  mysqlLowering,
   trivia,
 } from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
@@ -80,6 +81,7 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "IncompatibleForeignKey",
   "ReservedName",
   "RetainedForeignKey",
+  "UnprovenCaseAlias",
   "UnresolvedCharset",
   "UnsupportedAccessMethod",
   "UnsupportedCast",
@@ -168,12 +170,69 @@ test("fromDatabaseSchema refuses extensions by name", () => {
   );
 });
 
-test("fromDatabaseSchema refuses externals by name", () => {
-  const model = caseModel(new URL("unsupported-external/", unsupported), "after");
-  assert.throws(
-    () => Effect.runSync(fromDatabaseSchema(model)),
-    /External table auth\.users cannot be written: the MySQL subset has no external objects yet/,
-  );
+// ---------------------------------------------------------------------------
+// MYF-03 G1: valid external tables under the open profile lower with the managed procedures.
+// External foreign keys are type-checked statically at generate — the user decision is static
+// control, not deferral to the server — by the same rules as managed targets; the incompatible
+// cases, their managed parity and the target-precedence controls are covered below and in
+// external-references.test.ts. The rule follows the server behavior proven natively on the
+// pinned MySQL 8.4 (user decision 2026-12-24): the permanent definitions are the
+// `externalTypeCases` of tests/native/externals.ts, run by tests/native.test.ts — UNRUN in this
+// repo state, the parent runs them serially before public enablement.
+
+test("valid external tables lower up and down with two managed databases (MYF-03 G1)", () => {
+  const before = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE app.t (id INT PRIMARY KEY);`);
+  const after = modelOf(`CREATE DATABASE app;
+    CREATE DATABASE other;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE app.t (id INT PRIMARY KEY);
+    CREATE TABLE other.c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const up = migrationScript(before, after);
+  // Only managed procedures and qualified references are lowered: no DECLARE EXTERNAL and no
+  // statement creates, alters or drops the external table (ADR 0065 Decision 10.4).
+  assert.ok(!up.includes("DECLARE EXTERNAL"), up);
+  assert.deepEqual(scriptStatements(up), [
+    "CREATE DATABASE other",
+    "CREATE TABLE other.c (x INT, INDEX x (x), CONSTRAINT c_ibfk_1 FOREIGN KEY (x) REFERENCES auth.users (id))",
+  ]);
+  const down = downScript(before, after);
+  assert.ok(down !== undefined, "the down migration lowers");
+  assert.ok(!down.includes("DECLARE EXTERNAL"), down);
+  assert.deepEqual(scriptStatements(down), [
+    "ALTER TABLE other.c ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)",
+    "DROP TABLE other.c",
+    "DROP DATABASE other",
+  ]);
+});
+
+test("an external foreign key parent creates no managed ordering edge (MYF-03 G1)", () => {
+  const before = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);`);
+  // Model order puts b first; the foreign keys order a before b, and the external parent
+  // auth.users creates no edge: no statement creates, alters or drops it.
+  const after = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE app.b (y INT, FOREIGN KEY (y) REFERENCES app.a (x));
+    CREATE TABLE app.a (x INT PRIMARY KEY, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const up = migrationScript(before, after);
+  assert.ok(!up.includes("DECLARE EXTERNAL"), up);
+  assert.deepEqual(scriptStatements(up), [
+    "CREATE TABLE app.a (x INT NOT NULL, PRIMARY KEY (x), CONSTRAINT a_ibfk_1 FOREIGN KEY (x) REFERENCES auth.users (id))",
+    "CREATE TABLE app.b (y INT, INDEX y (y), CONSTRAINT b_ibfk_1 FOREIGN KEY (y) REFERENCES app.a (x))",
+  ]);
+});
+
+test("a managed view reading an external table lowers (MYF-03 G1)", () => {
+  const before = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);`);
+  const after = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE VIEW app.v AS SELECT id FROM auth.users;`);
+  const up = migrationScript(before, after);
+  assert.ok(!up.includes("DECLARE EXTERNAL"), up);
+  assert.deepEqual(scriptStatements(up), ["CREATE VIEW app.v AS SELECT id FROM auth.users"]);
 });
 
 test("values the subset cannot write fail as fromDatabaseSchema refuses them", () => {
@@ -330,9 +389,10 @@ test("each table gets one statement per phase", () => {
 // ---------------------------------------------------------------------------
 // Script format (Decision 3).
 
-test("an empty plan encodes to an empty script", () => {
-  assert.equal(Effect.runSync(encodeMigration({ statements: [], warnings: [] })), "");
-  assert.equal(sqlOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT)"), "");
+test("an empty plan encodes to the first line alone", () => {
+  const empty = Effect.runSync(encodeMigration({ statements: [], warnings: [] }));
+  assert.equal(empty, header);
+  assert.equal(sqlOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT)"), empty);
 });
 
 test("a script is the fixed first line, the warnings, then one statement per line", () => {
@@ -530,7 +590,10 @@ for (const name of pairCases) {
     const reverse = new URL("reverse.sql", directory);
     if (existsSync(reverse)) {
       assert.equal(down, undefined);
-      assert.equal(`${migrationScript(after, before)}\n`, readFileSync(reverse, "utf8"));
+      assert.equal(
+        `${migrationScript(after, before, caseResolutions(directory, "reverse-decisions.json"))}\n`,
+        readFileSync(reverse, "utf8"),
+      );
     }
   });
 }
@@ -653,7 +716,20 @@ test("alterations warn of data loss, conversions, NOT NULL and AUTO_INCREMENT", 
     }),
     ["-- WARNING: Dropping column b of t removes its data."],
   );
-  assert.deepEqual(warningsOf("CREATE TABLE t (a BIGINT)", "CREATE TABLE t (a INT)"), [
+  // A conversion asks its questions instead of warning; a profile without them warns.
+  const warned = (from: string, to: string) => {
+    const lowering = mysqlLowering({ typeChanges: "warned" });
+    const before = modelOf(`CREATE TABLE t (a ${from})`);
+    const after = modelOf(`CREATE TABLE t (a ${to})`);
+    const script = Effect.runSync(
+      Effect.flatMap(
+        lowering.lowerMigration(upMigration(before, after), before, after),
+        lowering.encodeMigration,
+      ),
+    );
+    return script.split("\n").filter((line) => line.startsWith("-- WARNING:"));
+  };
+  assert.deepEqual(warned("BIGINT", "INT"), [
     "-- WARNING: Changing the type of column a of t converts its values; the statement fails if a value does not fit.",
   ]);
   assert.deepEqual(warningsOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT NOT NULL)"), [
@@ -671,8 +747,8 @@ test("alterations warn of data loss, conversions, NOT NULL and AUTO_INCREMENT", 
   // Widening needs no warning, nor does a new NOT NULL column without a default.
   assert.deepEqual(
     warningsOf(
-      "CREATE TABLE t (a TINYINT, b VARCHAR(5), c DECIMAL(5, 2), d ENUM('x'), e TEXT, f DATETIME)",
-      "CREATE TABLE t (a BIGINT, b VARCHAR(9), c DECIMAL(8, 3), d ENUM('x', 'y'), e LONGTEXT, f DATETIME(3), g INT NOT NULL)",
+      "CREATE TABLE t (a TINYINT, b VARCHAR(5), c DECIMAL(5, 2), e TEXT, f DATETIME)",
+      "CREATE TABLE t (a BIGINT, b VARCHAR(9), c DECIMAL(8, 3), e LONGTEXT, f DATETIME(3), g INT NOT NULL)",
     ),
     [],
   );
@@ -680,14 +756,9 @@ test("alterations warn of data loss, conversions, NOT NULL and AUTO_INCREMENT", 
     ["INT", "INT UNSIGNED"],
     ["VARCHAR(5)", "TEXT"],
     ["DECIMAL(5, 2)", "DECIMAL(5, 3)"],
-    ["ENUM('x', 'y')", "ENUM('y', 'x')"],
     ["DOUBLE", "FLOAT"],
   ] as const) {
-    assert.equal(
-      warningsOf(`CREATE TABLE t (a ${from})`, `CREATE TABLE t (a ${to})`).length,
-      1,
-      `${from} → ${to}`,
-    );
+    assert.equal(warned(from, to).length, 1, `${from} → ${to}`);
   }
 });
 
@@ -806,26 +877,19 @@ test("charset changes write both names explicitly and never CONVERT TO", () => {
     scriptStatements(
       sqlOf(
         "CREATE TABLE t (a VARCHAR(5) CHARACTER SET latin1, b INT)",
-        "CREATE TABLE t (a VARCHAR(5) CHARACTER SET ascii, b INT)",
+        "CREATE TABLE t (a VARCHAR(5) CHARACTER SET utf8mb4, b INT)",
       ),
     ),
-    ["ALTER TABLE t MODIFY COLUMN a VARCHAR(5) CHARACTER SET ascii COLLATE ascii_general_ci"],
+    ["ALTER TABLE t MODIFY COLUMN a VARCHAR(5) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"],
   );
   const table = sqlOf(
-    "CREATE TABLE t (a INT, b TEXT) CHARACTER SET latin1",
-    "CREATE TABLE t (a INT, b TEXT) CHARACTER SET ascii",
+    "CREATE TABLE t (a INT, b LONGTEXT) CHARACTER SET latin1",
+    "CREATE TABLE t (a INT, b LONGTEXT) CHARACTER SET utf8mb4",
   );
   assert.deepEqual(scriptStatements(table), [
-    "ALTER TABLE t MODIFY COLUMN b TEXT CHARACTER SET ascii COLLATE ascii_general_ci, DEFAULT CHARACTER SET = ascii COLLATE = ascii_general_ci",
+    "ALTER TABLE t MODIFY COLUMN b LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci, DEFAULT CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci",
   ]);
   assert.ok(!/CONVERT TO/i.test(table), table);
-  // latin1 does not fit ascii.
-  assert.deepEqual(
-    table.split("\n").filter((line) => line.startsWith("-- WARNING:")),
-    [
-      "-- WARNING: Changing the type of column b of t converts its values; the statement fails if a value does not fit.",
-    ],
-  );
   // A table gaining a pair it had not resolved before only sets its default.
   assert.deepEqual(
     scriptStatements(sqlOf("CREATE TABLE t (a INT)", "CREATE TABLE t (a INT) COLLATE latin1_bin")),
@@ -923,19 +987,38 @@ test("foreign keys on retyped columns or referencing a dropped key go through ph
   ]);
 });
 
-test("IncompatibleForeignKey compares integer and decimal size and sign, and string charsets", () => {
+test("IncompatibleForeignKey follows the proven server type alignment (MYF-03 native alignment)", () => {
   const pair = (parent: string, child: string) =>
     `CREATE TABLE p (id ${parent} PRIMARY KEY); CREATE TABLE c (p_id ${child}, FOREIGN KEY (p_id) REFERENCES p (id))`;
+  // Refused, as the pinned server refuses them with errno 3780: integer size and signedness,
+  // numeric families, and declared string charset or collation pairs.
   for (const [parent, child] of [
     ["INT", "INT UNSIGNED"],
+    ["INT UNSIGNED", "INT"],
     ["INT", "BIGINT"],
-    ["DECIMAL(5, 2)", "DECIMAL(6, 2)"],
+    ["INT", "DECIMAL(10, 2)"],
+    ["DECIMAL(10, 2)", "INT"],
+    ["INT", "VARCHAR(10)"],
+    ["VARCHAR(10)", "INT"],
     ["VARCHAR(5) CHARACTER SET latin1", "VARCHAR(5) CHARACTER SET ascii"],
     ["VARCHAR(5) COLLATE utf8mb4_bin", "VARCHAR(5) COLLATE utf8mb4_0900_ai_ci"],
   ] as const) {
     assert.deepEqual(codesOf(pair("INT", "INT"), pair(parent, child)), ["IncompatibleForeignKey"]);
   }
-  // String lengths may differ.
+  // Compatible, as the pinned server accepts them: DECIMAL precision and scale differences and
+  // string lengths alone never refuse the join — the migration retypes the child and recreates
+  // the foreign key instead of refusing it.
+  for (const [parent, child] of [
+    ["DECIMAL(5, 2)", "DECIMAL(6, 2)"],
+    ["DECIMAL(10, 3)", "DECIMAL(10, 2)"],
+    ["VARCHAR(5)", "VARCHAR(9)"],
+  ] as const) {
+    const script = migrationScript(modelOf(pair(parent, parent)), modelOf(pair(parent, child)), {
+      "c.p_id:loss": { action: "guard" },
+    });
+    assert.ok(script.includes("FOREIGN KEY"), `${parent} / ${child}:\n${script}`);
+  }
+  // String lengths may differ, with the exact retyped-child statements.
   assert.deepEqual(
     scriptStatements(sqlOf(pair("VARCHAR(5)", "VARCHAR(5)"), pair("VARCHAR(5)", "VARCHAR(9)"))),
     [
@@ -943,5 +1026,803 @@ test("IncompatibleForeignKey compares integer and decimal size and sign, and str
       "ALTER TABLE c DROP INDEX p_id, MODIFY COLUMN p_id VARCHAR(9), ADD INDEX p_id (p_id)",
       "ALTER TABLE c ADD CONSTRAINT c_ibfk_1 FOREIGN KEY (p_id) REFERENCES p (id)",
     ],
+  );
+});
+
+/** An external `auth.users (id <type> PRIMARY KEY)` table for the static-control tests. */
+const externalUsers = (dataType: SchemaValue): DatabaseTable => ({
+  columns: [{ constraints: [], dataType, key: "id", name: "id" }],
+  constraints: [{ kind: "PrimaryKey", properties: { columns: ["id"] } }],
+  identity: { name: "users", schema: "auth" },
+  name: "users",
+  options: {},
+});
+
+test("generate refuses type-incompatible external foreign keys statically (MYF-03 G1 static control)", () => {
+  const cases: readonly [string, string][] = [
+    [
+      "integer size",
+      `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+       CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "signedness",
+      `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+       CREATE TABLE c (x INT UNSIGNED, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "numeric family",
+      `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+       CREATE TABLE c (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "numeric family, reverse",
+      `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,2) PRIMARY KEY);
+       CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "numeric vs string",
+      `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+       CREATE TABLE c (x VARCHAR(10), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "string vs numeric",
+      `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(10) PRIMARY KEY);
+       CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "charset pair",
+      `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(10) CHARACTER SET utf8mb4 PRIMARY KEY);
+       CREATE TABLE c (x VARCHAR(10) CHARACTER SET latin1, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+  ];
+  for (const [what, sql] of cases) {
+    const model = modelOf(sql);
+    const result = lower({ procedures: [] }, model, model);
+    assert.ok(Result.isFailure(result), what);
+    assert.ok(
+      result.failure instanceof MigrationPlanError,
+      `${what}: ${result.failure.constructor.name}`,
+    );
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code, column, table }) => ({ code, column, table })),
+      [{ code: "IncompatibleForeignKey", column: "x", table: { name: "c" } }],
+      what,
+    );
+    assert.match(
+      result.failure.diagnostics[0]!.message,
+      /joins column x to auth\.users\.id, whose type differs in size, sign, charset or collation/,
+      what,
+    );
+  }
+});
+
+test("the external-target diagnostic is exactly the managed-target one (MYF-03 G1 static control)", () => {
+  const diagnosticsOf = (model: DatabaseSchema) => {
+    const result = lower({ procedures: [] }, model, model);
+    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+    return result.failure.diagnostics;
+  };
+  // The same identities, columns and foreign key, the parent external then managed: the
+  // diagnostics are byte-identical, the static control applying the managed rules unchanged.
+  const external = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const managed = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  assert.deepEqual(diagnosticsOf(external), diagnosticsOf(managed));
+});
+
+test("compatible external foreign keys still lower (MYF-03 G1 static control)", () => {
+  for (const sql of [
+    `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+     CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    // String lengths alone are not compared: only a declared charset pair is.
+    `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(20) PRIMARY KEY);
+     CREATE TABLE c (x VARCHAR(10), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(10) CHARACTER SET utf8mb4 PRIMARY KEY);
+     CREATE TABLE c (x VARCHAR(10) CHARACTER SET utf8mb4, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    // DECIMAL precision and scale differences are compatible, as the pinned server accepts them.
+    `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,2) PRIMARY KEY);
+     CREATE TABLE c (x DECIMAL(12,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,3) PRIMARY KEY);
+     CREATE TABLE c (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+  ]) {
+    const model = modelOf(sql);
+    const result = lower({ procedures: [] }, model, model);
+    assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : sql);
+  }
+});
+
+test("the type rule ignores display width and decimal signedness on JSON-restored shapes (MYF-03 native alignment)", () => {
+  // INT(n) display width and UNSIGNED on DECIMAL are refused by the grammar ("integer display
+  // widths are deprecated", "UNSIGNED is deprecated on DECIMAL"), so their native acceptance is
+  // proven native-only — the `externalTypeCases` of tests/native/externals.ts, which the parent
+  // runs serially. The rule itself is covered here through direct model dataType shapes: on the
+  // same integer name display-width precision is ignored while signedness is still compared, and
+  // the same DECIMAL name ignores unsigned in both directions. The writer refuses the
+  // non-canonical shapes afterwards in its own channel — never as an IncompatibleForeignKey plan
+  // diagnostic, which would mean the rule itself refused the join.
+  const swapColumns = (table: DatabaseTable, dataType: SchemaValue): DatabaseTable => ({
+    ...table,
+    columns: table.columns.map((column) => ({ ...column, dataType })),
+  });
+  const managed = modelOf(`CREATE TABLE p (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES p (id));`);
+  const external = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const managedWith = (parent: SchemaValue, child: SchemaValue): DatabaseSchema => ({
+    ...managed,
+    tables: managed.tables.map((table) => swapColumns(table, table.name === "c" ? child : parent)),
+  });
+  const externalWith = (parent: SchemaValue, child: SchemaValue): DatabaseSchema => ({
+    ...external,
+    externals: {
+      tables: (external.externals?.tables ?? []).map((table) => swapColumns(table, parent)),
+    },
+    tables: external.tables.map((table) => swapColumns(table, child)),
+  });
+  const lower0 = (model: DatabaseSchema) => lower({ procedures: [] }, model, model);
+  // Display width on the same integer name is ignored, for a managed and an external target
+  // alike: no IncompatibleForeignKey fires; the writer refuses the shape in its own channel.
+  for (const [label, model] of [
+    ["managed", managedWith({ name: "int", precision: 5 }, { name: "int", precision: 10 })],
+    ["external", externalWith({ name: "int", precision: 5 }, { name: "int", precision: 10 })],
+  ] as const) {
+    const result = lower0(model);
+    assert.ok(Result.isFailure(result), `${label}: accepted`);
+    assert.ok(
+      result.failure instanceof EncodeError,
+      `${label}: ${result.failure.constructor.name}`,
+    );
+    assert.match(result.failure.message, /unsupported column data type/, label);
+  }
+  // Signedness is still compared on the same shape family, before the writer runs.
+  const signedness = lower0(
+    managedWith({ name: "int", precision: 5 }, { name: "int", precision: 10, unsigned: true }),
+  );
+  assert.ok(Result.isFailure(signedness) && signedness.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    signedness.failure.diagnostics.map(({ code }) => code),
+    ["IncompatibleForeignKey"],
+  );
+  // The same DECIMAL name ignores unsigned in both directions.
+  for (const [label, parent, child] of [
+    [
+      "signed parent",
+      { name: "decimal", precision: 10, scale: 2 },
+      { name: "decimal", precision: 10, scale: 2, unsigned: true },
+    ],
+    [
+      "unsigned parent",
+      { name: "decimal", precision: 10, scale: 2, unsigned: true },
+      { name: "decimal", precision: 10, scale: 2 },
+    ],
+  ] as const) {
+    const result = lower0(managedWith(parent, child));
+    assert.ok(Result.isFailure(result), `${label}: accepted`);
+    assert.ok(
+      result.failure instanceof EncodeError,
+      `${label}: ${result.failure.constructor.name}`,
+    );
+    assert.match(result.failure.message, /unsupported column data type/, label);
+  }
+  // A writer-valid DECIMAL precision difference on JSON shapes lowers cleanly.
+  const precision = lower0(
+    managedWith(
+      { name: "decimal", precision: 10, scale: 2 },
+      { name: "decimal", precision: 12, scale: 2 },
+    ),
+  );
+  assert.ok(
+    Result.isSuccess(precision),
+    Result.isFailure(precision) ? precision.failure.message : "",
+  );
+});
+
+test("a target that is both managed and external type-checks once, against the managed table (MYF-03 G1 static control)", () => {
+  // Managed auth.users INT and external auth.users BIGINT share the exact key; the child's
+  // BIGINT column is incompatible with the managed INT and compatible with the external BIGINT.
+  // The managed target wins, so exactly one diagnostic fires — no duplicate from the external.
+  const model = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const both: DatabaseSchema = {
+    ...model,
+    externals: { tables: [externalUsers({ name: "bigint" })] },
+  };
+  const result = lower({ procedures: [] }, both, both);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, column }) => ({ code, column })),
+    [{ code: "IncompatibleForeignKey", column: "x" }],
+  );
+  // The reverse assignment — managed compatible, external incompatible — produces no type
+  // diagnostic at all: the external target is never consulted on a shared key.
+  const reversed = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.users (id BIGINT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const reversedBoth: DatabaseSchema = {
+    ...reversed,
+    externals: { tables: [externalUsers({ name: "int" })] },
+  };
+  const reversedResult = lower({ procedures: [] }, reversedBoth, reversedBoth);
+  assert.ok(Result.isFailure(reversedResult));
+  assert.ok(
+    !(reversedResult.failure instanceof MigrationPlanError),
+    "the external target produced a plan diagnostic",
+  );
+  assert.doesNotMatch(reversedResult.failure.message, /type differs/);
+});
+
+test("an ambiguous case-folded target produces no external type diagnostic (MYF-03 G1 static control)", () => {
+  // Managed auth.Users case-matches the reference auth.users, so the reference stays on the
+  // managed path and the external auth.users is never a target: no type diagnostic fires.
+  const model = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.Users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.Users (id));`);
+  const ambiguous: DatabaseSchema = {
+    ...model,
+    externals: { tables: [externalUsers({ name: "bigint" })] },
+    tables: model.tables.map((table) =>
+      table.name === "c"
+        ? {
+            ...table,
+            constraints: table.constraints.map((item) =>
+              item.kind === "ForeignKey"
+                ? { ...item, properties: { ...item.properties, table: "users" } }
+                : item,
+            ),
+          }
+        : table,
+    ),
+  };
+  const result = lower({ procedures: [] }, ambiguous, ambiguous);
+  assert.ok(Result.isFailure(result));
+  assert.ok(
+    !(result.failure instanceof MigrationPlanError),
+    "the ambiguous target produced a plan diagnostic",
+  );
+  assert.doesNotMatch(result.failure.message, /type differs/);
+});
+
+// ---------------------------------------------------------------------------
+// MYF-03 G1 review: caller-supplied procedures and drop guards never target an external table or
+// namespace. The public lowering accepts them, so it refuses them upfront — after the shape and
+// identity gates, before any other diagnostic or phase — with a typed UnsupportedExternal
+// diagnostic: no external SQL is emitted and no requested external operation returns an empty
+// plan. The diff-generated controls are the external-table up/down, ordering and view tests
+// above, which are unchanged.
+
+const procedureModel = () =>
+  modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+
+test("caller-supplied procedures targeting an external table or namespace are refused (MYF-03 G1 review)", () => {
+  const model = procedureModel();
+  const users = model.externals!.tables![0]!;
+  const people: DatabaseTable = {
+    ...users,
+    identity: { name: "people", schema: "auth" },
+    name: "people",
+  };
+  const usersCaseVariant: DatabaseTable = {
+    ...users,
+    identity: { name: "Users", schema: "auth" },
+    name: "Users",
+  };
+  const view = modelOf(`CREATE DATABASE app;
+    CREATE VIEW app.v AS SELECT 1 AS id;`).views![0]!;
+  const externalView = { ...view, identity: { name: "users", schema: "auth" }, name: "users" };
+  const externalViewPeople = {
+    ...view,
+    identity: { name: "people", schema: "auth" },
+    name: "people",
+  };
+  const authNamespace = { identity: { name: "auth" }, name: "auth", options: {} };
+  const cases: readonly [string, DatabaseMigration][] = [
+    [
+      "RenameTable",
+      { procedures: [{ _tag: "RenameTable", after: people, before: users, changes: [] }] },
+    ],
+    [
+      "RenameTable case variant",
+      {
+        procedures: [{ _tag: "RenameTable", after: people, before: usersCaseVariant, changes: [] }],
+      },
+    ],
+    ["DropTable", { procedures: [{ _tag: "DropTable", table: users }] }],
+    ["CreateTable", { procedures: [{ _tag: "CreateTable", table: users }] }],
+    [
+      "AlterTable",
+      { procedures: [{ _tag: "AlterTable", after: users, before: users, changes: [] }] },
+    ],
+    ["CreateView", { procedures: [{ _tag: "CreateView", view: externalView }] }],
+    ["DropView", { procedures: [{ _tag: "DropView", view: externalView }] }],
+    [
+      "ReplaceView",
+      { procedures: [{ _tag: "ReplaceView", after: externalViewPeople, before: externalView }] },
+    ],
+    ["CreateNamespace", { procedures: [{ _tag: "CreateNamespace", namespace: authNamespace }] }],
+    ["DropNamespace", { procedures: [{ _tag: "DropNamespace", namespace: authNamespace }] }],
+    [
+      "AlterNamespace",
+      { procedures: [{ _tag: "AlterNamespace", after: authNamespace, before: authNamespace }] },
+    ],
+    ["dropGuard", { dropGuards: [{ table: { name: "users", schema: "auth" } }], procedures: [] }],
+  ];
+  for (const [what, migration] of cases) {
+    const result = lower(migration, model, model);
+    assert.ok(Result.isFailure(result), `${what} lowers`);
+    assert.ok(
+      result.failure instanceof MigrationPlanError,
+      `${what}: ${result.failure.constructor.name}`,
+    );
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnsupportedExternal"],
+      what,
+    );
+    assert.match(
+      result.failure.diagnostics[0]!.message,
+      /cannot be lowered: no procedure targets an external (table|database) in the MySQL subset; remove the procedure/,
+      what,
+    );
+  }
+});
+
+test("the procedure refusal reads the externals of both models, and managed procedures are unchanged (MYF-03 G1 review)", () => {
+  const withExternal = procedureModel();
+  const without = modelOf("CREATE TABLE c (x INT);");
+  const users = withExternal.externals!.tables![0]!;
+  // External in the before model only: a drop of it is still refused.
+  const beforeOnly = lower(
+    { procedures: [{ _tag: "DropTable", table: users }] },
+    withExternal,
+    without,
+  );
+  assert.ok(Result.isFailure(beforeOnly) && beforeOnly.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    beforeOnly.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
+  );
+  // External in the after model only: a create of it is still refused, not an empty plan.
+  const afterOnly = lower(
+    { procedures: [{ _tag: "CreateTable", table: users }] },
+    without,
+    withExternal,
+  );
+  assert.ok(Result.isFailure(afterOnly) && afterOnly.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    afterOnly.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
+  );
+  // Managed-procedure control: a drop of the managed child lowers exactly as before.
+  const managed = lower(
+    { procedures: [{ _tag: "DropTable", table: withExternal.tables[0]! }] },
+    withExternal,
+    withExternal,
+  );
+  assert.ok(Result.isSuccess(managed), Result.isFailure(managed) ? managed.failure.message : "");
+  assert.deepEqual(managed.success.statements, [{ _tag: "DropTables", tables: [{ name: "c" }] }]);
+});
+
+test("doubly-invalid models keep the early-plan and first-declaration order (MYF-03 G1 review)", () => {
+  // An invalid external declaration (VARCHAR 65536) together with an incompatible foreign key:
+  // the early plan diagnostics fire before fromDatabaseSchema validation, so the type diagnostic
+  // wins and the invalid declaration is never reached.
+  const invalid = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const badDeclaration: DatabaseSchema = {
+    ...invalid,
+    externals: { tables: [externalUsers({ length: 65536, name: "varchar" })] },
+  };
+  const badResult = lower({ procedures: [] }, badDeclaration, badDeclaration);
+  assert.ok(Result.isFailure(badResult) && badResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    badResult.failure.diagnostics.map(({ code }) => code),
+    ["IncompatibleForeignKey"],
+  );
+  // Duplicate external declarations, hand-restored: the external target lookup is
+  // first-declaration-wins, as the walk's registry is, and the early plan diagnostics still
+  // precede the validation that refuses the duplicates. First INT, then BIGINT, child BIGINT:
+  // the first declaration is incompatible, so the type diagnostic fires.
+  const duplicated = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const firstInt: DatabaseSchema = {
+    ...duplicated,
+    externals: { tables: [externalUsers({ name: "int" }), externalUsers({ name: "bigint" })] },
+  };
+  const firstResult = lower({ procedures: [] }, firstInt, firstInt);
+  assert.ok(Result.isFailure(firstResult) && firstResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    firstResult.failure.diagnostics.map(({ code }) => code),
+    ["IncompatibleForeignKey"],
+  );
+  // Reversed declarations: the first (BIGINT) is compatible with the child, so no plan
+  // diagnostic fires and the validation that refuses the duplicates runs instead.
+  const firstBigint: DatabaseSchema = {
+    ...duplicated,
+    externals: { tables: [externalUsers({ name: "bigint" }), externalUsers({ name: "int" })] },
+  };
+  const reversedResult = lower({ procedures: [] }, firstBigint, firstBigint);
+  assert.ok(Result.isFailure(reversedResult));
+  assert.ok(
+    !(reversedResult.failure instanceof MigrationPlanError),
+    "the second declaration produced a plan diagnostic",
+  );
+  assert.doesNotMatch(reversedResult.failure.message, /type differs/);
+});
+
+test("procedure endpoints resolve in the model where their phase operates (MYF-03 G1 review)", () => {
+  // Registries are per model: an opposite-model managed decoy neither suppresses nor causes a
+  // refusal. Before endpoints and drop guards resolve against before; after endpoints against
+  // after; both sides of ALTER/RENAME/REPLACE independently.
+  const externalBefore = procedureModel();
+  const externalAfter = procedureModel();
+  const managedBoth = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE auth.people (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const managedUsers = managedBoth.tables.find((table) => table.name === "users")!;
+  const managedPeople = managedBoth.tables.find((table) => table.name === "people")!;
+  const users = externalBefore.externals!.tables![0]!;
+  const externalPeopleAfter = modelOf(`DECLARE EXTERNAL TABLE auth.people (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const extPeople = externalPeopleAfter.externals!.tables![0]!;
+  const authNamespace = { identity: { name: "auth" }, name: "auth", options: {} };
+  const refuse = (migration: DatabaseMigration, before: DatabaseSchema, after: DatabaseSchema) => {
+    const result = lower(migration, before, after);
+    assert.ok(Result.isFailure(result), "the external endpoint lowers");
+    assert.ok(result.failure instanceof MigrationPlanError, result.failure.constructor.name);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnsupportedExternal"],
+    );
+  };
+  const allow = (migration: DatabaseMigration, before: DatabaseSchema, after: DatabaseSchema) => {
+    const result = lower(migration, before, after);
+    assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : "");
+  };
+  // DropTable: the dropped table exists in before. External before + managed after decoy refuses;
+  // managed before + external after decoy is a legitimate managed drop.
+  refuse({ procedures: [{ _tag: "DropTable", table: users }] }, externalBefore, managedBoth);
+  allow({ procedures: [{ _tag: "DropTable", table: managedUsers }] }, managedBoth, externalAfter);
+  // CreateTable: the created table exists in after. Managed before decoy + external after refuses;
+  // external before decoy + managed after is a legitimate managed create.
+  refuse({ procedures: [{ _tag: "CreateTable", table: users }] }, managedBoth, externalAfter);
+  allow(
+    { procedures: [{ _tag: "CreateTable", table: managedUsers }] },
+    externalBefore,
+    managedBoth,
+  );
+  // DropNamespace / CreateNamespace resolve the same way.
+  refuse(
+    { procedures: [{ _tag: "DropNamespace", namespace: authNamespace }] },
+    externalBefore,
+    managedBoth,
+  );
+  allow(
+    { procedures: [{ _tag: "DropNamespace", namespace: authNamespace }] },
+    managedBoth,
+    externalAfter,
+  );
+  refuse(
+    { procedures: [{ _tag: "CreateNamespace", namespace: authNamespace }] },
+    managedBoth,
+    externalAfter,
+  );
+  allow(
+    { procedures: [{ _tag: "CreateNamespace", namespace: authNamespace }] },
+    externalBefore,
+    managedBoth,
+  );
+  // RenameTable: each side resolves in its own model — the before endpoint against before, the
+  // after endpoint against after.
+  refuse(
+    { procedures: [{ _tag: "RenameTable", after: managedPeople, before: users, changes: [] }] },
+    externalBefore,
+    managedBoth,
+  );
+  refuse(
+    { procedures: [{ _tag: "RenameTable", after: extPeople, before: managedUsers, changes: [] }] },
+    managedBoth,
+    externalPeopleAfter,
+  );
+  allow(
+    {
+      procedures: [
+        { _tag: "RenameTable", after: managedPeople, before: managedUsers, changes: [] },
+      ],
+    },
+    managedBoth,
+    managedBoth,
+  );
+  // Folded decoys resolve per model as well: an opposite-model folded managed match neither
+  // suppresses nor causes a refusal.
+  const foldedManagedAfter = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.Users (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  refuse({ procedures: [{ _tag: "DropTable", table: users }] }, externalBefore, foldedManagedAfter);
+  const foldedManagedUsers = foldedManagedAfter.tables.find((table) => table.name === "Users")!;
+  allow(
+    { procedures: [{ _tag: "DropTable", table: foldedManagedUsers }] },
+    foldedManagedAfter,
+    externalAfter,
+  );
+  // Views and drop guards resolve by the same endpoint rule.
+  const view = modelOf(`CREATE DATABASE app;
+    CREATE VIEW app.v AS SELECT 1 AS id;`).views![0]!;
+  const extView = { ...view, identity: { name: "users", schema: "auth" }, name: "users" };
+  refuse({ procedures: [{ _tag: "DropView", view: extView }] }, externalBefore, managedBoth);
+  refuse({ procedures: [{ _tag: "CreateView", view: extView }] }, managedBoth, externalAfter);
+  const managedViewBefore = modelOf(`CREATE DATABASE app;
+    CREATE VIEW app.v AS SELECT 1 AS id;
+    CREATE TABLE c (x INT);`);
+  const externalViewAfter = modelOf(`DECLARE EXTERNAL TABLE app.v (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  allow(
+    { procedures: [{ _tag: "DropView", view: managedViewBefore.views![0]! }] },
+    managedViewBefore,
+    externalViewAfter,
+  );
+  refuse(
+    { dropGuards: [{ table: { name: "users", schema: "auth" } }], procedures: [] },
+    externalBefore,
+    managedBoth,
+  );
+  allow(
+    { dropGuards: [{ table: { name: "users", schema: "auth" } }], procedures: [] },
+    managedBoth,
+    externalAfter,
+  );
+});
+
+// Review turn 20, blocker 3: the lowering registries and guards read the same fail-closed
+// relation as the replay walk. A procedure target, drop guard, foreign-key target or view read
+// that matches no registry key but may alias an external declaration — the part key intentionally
+// keeps non-ASCII spellings exact, so the registries alone cannot see the alias — is refused with
+// the dedicated UnprovenCaseAlias plan diagnostic: no SQL naming a possible alias is ever emitted,
+// and no requested operation returns an empty success. Exact external targets keep their
+// UnsupportedExternal refusal, proven ASCII variants keep theirs, managed precedence is
+// unchanged, and a genuinely missing target stays allowed, as before.
+
+const OS_CAPS = "ΟΣ";
+const osRegular = "οσ";
+const UMLAUT_CAPS = "Ä";
+
+test("a procedure target or drop guard that may alias an external declaration is refused (review turn 20, blocker 3)", () => {
+  const model = modelOf(`DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const external = (model.externals?.tables ?? [])[0]!;
+  const alias: DatabaseTable = {
+    ...external,
+    identity: { name: osRegular, schema: "ext" },
+    name: osRegular,
+  };
+  // The reviewer's fail-open: a DropTable targeting the alias used to lower successfully and
+  // encode DROP TABLE for it.
+  const cases: readonly [string, DatabaseMigration, readonly string[]][] = [
+    ["DropTable", { procedures: [{ _tag: "DropTable", table: alias }] }, ["UnprovenCaseAlias"]],
+    ["CreateTable", { procedures: [{ _tag: "CreateTable", table: alias }] }, ["UnprovenCaseAlias"]],
+    [
+      "AlterTable",
+      { procedures: [{ _tag: "AlterTable", after: alias, before: alias, changes: [] }] },
+      ["UnprovenCaseAlias"],
+    ],
+    [
+      "RenameTable both endpoints alias",
+      { procedures: [{ _tag: "RenameTable", after: alias, before: alias, changes: [] }] },
+      ["UnprovenCaseAlias"],
+    ],
+    [
+      "RenameTable before alias, after exact",
+      { procedures: [{ _tag: "RenameTable", after: external, before: alias, changes: [] }] },
+      ["UnprovenCaseAlias", "UnsupportedExternal"],
+    ],
+    [
+      "dropGuard",
+      { dropGuards: [{ table: { name: osRegular, schema: "ext" } }], procedures: [] },
+      ["UnprovenCaseAlias"],
+    ],
+  ];
+  for (const [what, migration, codes] of cases) {
+    const result = lower(migration, model, model);
+    assert.ok(Result.isFailure(result), `${what} lowers`);
+    assert.ok(
+      result.failure instanceof MigrationPlanError,
+      `${what}: ${result.failure.constructor.name}`,
+    );
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      codes,
+      what,
+    );
+    assert.match(result.failure.diagnostics[0]!.message, /no Unicode fold is proven/, what);
+  }
+  // Controls: the exact external target keeps its UnsupportedExternal refusal, and a proven ASCII
+  // variant of it too (the part key folds ASCII provenly).
+  for (const [what, table] of [
+    ["exact", external],
+    ["ASCII variant", { ...external, identity: { name: "p", schema: "ext" }, name: "p" }],
+  ] as const) {
+    const asciiModel = modelOf(`DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT);`);
+    const target = what === "exact" ? (asciiModel.externals?.tables ?? [])[0]! : table;
+    const result = lower(
+      { procedures: [{ _tag: "DropTable", table: target }] },
+      asciiModel,
+      asciiModel,
+    );
+    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError, what);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnsupportedExternal"],
+      what,
+    );
+  }
+  // A managed procedure is unchanged, and a missing target proven distinct from every
+  // declaration stays allowed.
+  const managed = lower(
+    { procedures: [{ _tag: "DropTable", table: model.tables[0]! }] },
+    model,
+    model,
+  );
+  assert.ok(Result.isSuccess(managed), Result.isFailure(managed) ? managed.failure.message : "");
+  const asciiModel = modelOf(`DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const missing = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropTable",
+          table: {
+            ...asciiModel.externals!.tables![0]!,
+            identity: { name: "nosuch", schema: "ext" },
+            name: "nosuch",
+          },
+        },
+      ],
+    },
+    asciiModel,
+    asciiModel,
+  );
+  assert.ok(Result.isSuccess(missing), Result.isFailure(missing) ? missing.failure.message : "");
+});
+
+test("a namespace procedure target that may alias an external database is refused (review turn 20, blocker 3)", () => {
+  // The external database is ext; the may-alias target Äxt has the same length and
+  // fold-consistent ASCII positions, so no registry key matches it and the dedicated diagnostic
+  // fires instead of emitting DROP DATABASE for a possible alias.
+  const model = modelOf(`DECLARE EXTERNAL TABLE ext.t (id INT PRIMARY KEY);`);
+  for (const name of [`${UMLAUT_CAPS}xt`]) {
+    const result = lower(
+      {
+        procedures: [
+          { _tag: "DropNamespace", namespace: { identity: { name }, name, options: {} } },
+        ],
+      },
+      model,
+      model,
+    );
+    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError, name);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnprovenCaseAlias"],
+      name,
+    );
+  }
+  // The reverse direction: the external database carries the non-ASCII spelling.
+  const reverse = modelOf(`DECLARE EXTERNAL TABLE ${UMLAUT_CAPS}xt.t (id INT PRIMARY KEY);`);
+  const result = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropNamespace",
+          namespace: { identity: { name: "ext" }, name: "ext", options: {} },
+        },
+      ],
+    },
+    reverse,
+    reverse,
+  );
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // Controls: the exact external database keeps UnsupportedExternal, a managed database is
+  // untouched, and an unrelated missing name stays allowed.
+  const exact = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropNamespace",
+          namespace: { identity: { name: "ext" }, name: "ext", options: {} },
+        },
+      ],
+    },
+    model,
+    model,
+  );
+  assert.ok(Result.isFailure(exact) && exact.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    exact.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
+  );
+  const unrelated = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropNamespace",
+          namespace: { identity: { name: "other" }, name: "other", options: {} },
+        },
+      ],
+    },
+    model,
+    model,
+  );
+  assert.ok(
+    Result.isSuccess(unrelated),
+    Result.isFailure(unrelated) ? unrelated.failure.message : "",
+  );
+});
+
+test("a foreign key or view read that may alias an external declaration is refused at generate (review turn 20, blocker 3)", () => {
+  const withForeignKeyTable = (model: DatabaseSchema, table: string): DatabaseSchema => ({
+    ...model,
+    tables: model.tables.map((item) => ({
+      ...item,
+      constraints: item.constraints.map((constraint) =>
+        constraint.kind === "ForeignKey"
+          ? { ...constraint, properties: { ...constraint.properties, table } }
+          : constraint,
+      ),
+    })),
+  });
+  // Hand-restored: the walk refuses the alias, so the model is built from the accepted exact
+  // document with the reference spelling swapped.
+  const exact = modelOf(`DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${OS_CAPS} (id));`);
+  const aliased = withForeignKeyTable(exact, osRegular);
+  const fkResult = lower({ procedures: [] }, aliased, aliased);
+  assert.ok(Result.isFailure(fkResult) && fkResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    fkResult.failure.diagnostics.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  assert.match(fkResult.failure.diagnostics[0]!.message, /no Unicode fold is proven/);
+  // The exact control lowers, as before.
+  const exactResult = lower({ procedures: [] }, exact, exact);
+  assert.ok(
+    Result.isSuccess(exactResult),
+    Result.isFailure(exactResult) ? exactResult.failure.message : "",
+  );
+  // A view read that may alias an external declaration is refused before the missing-relation
+  // diagnostic.
+  const viewExact = modelOf(`DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE VIEW v AS SELECT id FROM ext.${OS_CAPS};`);
+  const viewQuery = viewExact.views![0]!.query as unknown as { body: { from: { table: string } } };
+  const viewAliased: DatabaseSchema = {
+    ...viewExact,
+    views: viewExact.views!.map((view) => ({
+      ...view,
+      query: {
+        ...viewQuery,
+        body: { ...viewQuery.body, from: { ...viewQuery.body.from, table: osRegular } },
+      },
+    })),
+  };
+  const viewResult = lower({ procedures: [] }, viewAliased, viewAliased);
+  assert.ok(Result.isFailure(viewResult) && viewResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    viewResult.failure.diagnostics.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // The exact view control lowers, as before.
+  const viewExactResult = lower({ procedures: [] }, viewExact, viewExact);
+  assert.ok(
+    Result.isSuccess(viewExactResult),
+    Result.isFailure(viewExactResult) ? viewExactResult.failure.message : "",
   );
 });

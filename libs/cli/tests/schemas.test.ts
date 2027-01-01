@@ -39,10 +39,11 @@ test("config schema agrees with runtime on editor metadata and invalid options",
       [{ generators: {}, mappers: {} }, true],
       [{ managedSchemas: ["public"] }, true],
       [{ managedSchemas: ["App", "app", "public", " "] }, true],
-      [{ managedSchemas: [] }, false],
+      // Structurally valid: the dialect validates the required shape after load.
+      [{ managedSchemas: [] }, true],
+      [{ managedSchemas: ["app"] }, true],
+      [{ managedSchemas: ["Public"] }, true],
       [{ managedSchemas: "public" }, false],
-      [{ managedSchemas: ["app"] }, false],
-      [{ managedSchemas: ["Public"] }, false],
       [{ managedSchemas: ["public", ""] }, false],
       [{ managedSchemas: ["public", 1] }, false],
       [{ managedSchemas: ["public", "app", "app"] }, false],
@@ -74,6 +75,7 @@ test("config schema agrees with runtime on editor metadata and invalid options",
     ] as const) {
       assert.equal(validate(config), valid, JSON.stringify(validate.errors));
       writeFileSync(join(cwd, "uncutsql.config.json"), JSON.stringify(config));
+      // The JSON schema describes structure only, as resolveConfig checks it.
       if (valid) {
         await Effect.runPromise(resolveConfig({}, cwd));
       } else {

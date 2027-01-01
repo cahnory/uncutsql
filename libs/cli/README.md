@@ -70,18 +70,18 @@ partial setup. To set up a configuration with another name, pass `--config db/re
 }
 ```
 
-| Key                   | Meaning                                                                              | Default                             |
-| --------------------- | ------------------------------------------------------------------------------------ | ----------------------------------- |
-| `dialect`             | Dialect module: a package name, a relative or absolute path, or a `file:` URL.       | none (required)                     |
-| `driver`              | Driver module, same forms. Only needed to open a database.                           | none                                |
-| `experimentalDialect` | Accept this experimental dialect, by name. See [Experimental plugins][experimental]. | none                                |
-| `experimentalDriver`  | Accept this experimental driver, by name.                                            | none                                |
-| `schema`              | Schema file or directory.                                                            | none                                |
-| `migrations`          | Directory holding the numbered migrations and `uncutsql.lock.json`.                  | `./migrations`                      |
-| `decisions`           | Decision file read by `generate` and `migration`.                                    | `uncutsql.decisions.json`           |
-| `managedSchemas`      | Schemas that UncutSQL manages (PostgreSQL). See [Managed schemas](#managed-schemas). | `public` and the schemas you create |
-| `mappers`             | Named mapper profiles for code generation. See [Generate code](#generate-code).      | none                                |
-| `generators`          | Named code generators. See [Generate code](#generate-code).                          | none                                |
+| Key                   | Meaning                                                                                                     | Default                                     |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `dialect`             | Dialect module: a package name, a relative or absolute path, or a `file:` URL.                              | none (required)                             |
+| `driver`              | Driver module, same forms. Only needed to open a database.                                                  | none                                        |
+| `experimentalDialect` | Accept this experimental dialect, by name. See [Experimental plugins][experimental].                        | none                                        |
+| `experimentalDriver`  | Accept this experimental driver, by name.                                                                   | none                                        |
+| `schema`              | Schema file or directory.                                                                                   | none                                        |
+| `migrations`          | Directory holding the numbered migrations and `uncutsql.lock.json`.                                         | `./migrations`                              |
+| `decisions`           | Decision file read by `generate` and `migration`.                                                           | `uncutsql.decisions.json`                   |
+| `managedSchemas`      | Schemas or databases that UncutSQL manages (PostgreSQL and MySQL). See [Managed schemas](#managed-schemas). | Dialect defaults and the schemas you create |
+| `mappers`             | Named mapper profiles for code generation. See [Generate code](#generate-code).                             | none                                        |
+| `generators`          | Named code generators. See [Generate code](#generate-code).                                                 | none                                        |
 
 [experimental]: ../../README.md#experimental-plugins
 
@@ -117,24 +117,35 @@ directory, and positional arguments take precedence over these flags.
 
 ### Managed schemas
 
+PostgreSQL and MySQL support managed schemas. For example:
+
 ```json
 { "dialect": "@uncutsql/postgresql", "managedSchemas": ["public", "app"] }
 ```
 
-Without `managedSchemas`, UncutSQL manages `public` and every schema that your schema files
-create. With it, the list is authoritative and `generate`, `diff <schema>` and `codegen` check
-your files against it. Entries are schema names exactly as the database stores them:
-case-sensitive and without SQL quotes (`"App"` is the schema created by `CREATE SCHEMA "App"`).
-There is no command-line option.
+Without `managedSchemas`, UncutSQL manages the dialect's predefined schemas and every schema
+that your schema files create. PostgreSQL predefines `public`; MySQL manages the connection
+database and every database that your schema files create. With `managedSchemas`, the list is
+authoritative and `generate`, `diff <schema>` and `codegen` check your files against it.
+PostgreSQL requires `public` in the list. MySQL accepts an empty list, which manages only the
+connection database; that database is always managed, even when it is not listed.
 
-| Error                                                                                   | Fix                                                |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `managedSchemas must be a nonempty list of nonempty schema names`                       | List at least `public`; remove empty entries.      |
-| `managedSchemas lists "app" more than once`                                             | Remove the duplicate.                              |
-| `managedSchemas must include "public": an unmanaged public schema is not supported yet` | Add `public`.                                      |
-| `Schema app is created by the schema files but is not in managedSchemas; …`             | Add the schema to the list.                        |
-| `Schema app is in managedSchemas but no schema file creates it`                         | Create the schema in your files, or remove it.     |
-| `managedSchemas is not supported by the sqlite dialect yet`                             | Remove the key; only PostgreSQL supports it today. |
+Entries are schema or database names exactly as the database stores them: case-sensitive and
+without SQL quotes (`"App"` is the schema created by `CREATE SCHEMA "App"`). MySQL diagnostics
+call these entries `Database`. The MySQL dialect is experimental, so its configuration also
+needs `"experimentalDialect": "mysql"`. There is no command-line option.
+
+| Error                                                                                   | Fix                                            |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `managedSchemas must be a list of nonempty schema names`                                | Use a list of nonempty names; remove empties.  |
+| `managedSchemas cannot be empty: it must include "public"`                              | Add the required names (PostgreSQL: `public`). |
+| `managedSchemas lists "app" more than once`                                             | Remove the duplicate.                          |
+| `managedSchemas must include "public": an unmanaged public schema is not supported yet` | Add `public` (PostgreSQL).                     |
+| `Schema app is created by the schema files but is not in managedSchemas; …`             | Add the schema to the list.                    |
+| `Schema app is in managedSchemas but no schema file creates it`                         | Create the schema in your files, or remove it. |
+| `Database app is created by the schema files but is not in managedSchemas; …`           | Add the database to the list (MySQL).          |
+| `Database app is in managedSchemas but no schema file creates it`                       | Create the database, or remove it (MySQL).     |
+| `managedSchemas is not supported by the sqlite dialect yet`                             | Remove the key; this dialect has no support.   |
 
 ## Schema files
 
@@ -260,8 +271,8 @@ followed by `Nothing is applied while waiting; press Ctrl-C to stop.`
 
 The wait has no time limit. To stop it, press Ctrl-C; to bound a run, use your CI job's timeout.
 PostgreSQL's `lock_timeout` and MySQL's and MariaDB's `lock_wait_timeout` do not bound this wait,
-only the waits for table locks. PostgreSQL `adopt` does not wait without limit: it fails after
-your `lock_timeout`, or five seconds.
+only the waits for table locks. `adopt` does not wait without limit: PostgreSQL's fails after
+your `lock_timeout`, MySQL's after your `lock_wait_timeout`, or either after five seconds.
 
 ## Confirm external objects
 
@@ -349,8 +360,8 @@ a file without it or of another kind.
 
 ### Column type changes
 
-SQLite and PostgreSQL ask for a decision when a supported type change can lose information or
-fail to convert a value. When both risks apply, answer both questions. A conversion that always
+SQLite, PostgreSQL and MySQL ask for a decision when a supported type change can lose
+information or fail to convert a value. When both risks apply, answer both questions. A conversion that always
 succeeds without loss asks nothing.
 
 | Kind                  | Question                                                                                                                       |
@@ -424,6 +435,38 @@ INSERT INTO pg_temp."__uncutsql_drop_guard" (reason, violation) SELECT 'type_cha
 DROP TABLE pg_temp."__uncutsql_drop_guard";
 ```
 
+#### MySQL
+
+Change `t.v` from `DECIMAL(20, 2)` to `INT`, with the same answers as for PostgreSQL. The up
+migration checks both risks with `CHECK` constraints before it changes anything:
+
+```sql
+ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (v > -2147483648.5 AND v < 2147483647.5);
+ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_2 CHECK ((CASE WHEN v > -2147483648.5 AND v < 2147483647.5 THEN ROUND(v, 0) = v ELSE TRUE END) IS NOT FALSE);
+ALTER TABLE t DROP CHECK __uncutsql_guard_1, DROP CHECK __uncutsql_guard_2, MODIFY COLUMN v INT;
+```
+
+A failing check stops `apply` with
+`type change: \`t\` has values that the conversion refuses or would alter (…). Nothing was applied`.
+A fallback literal must be a value of the new type. One that the old type cannot hold is written by
+adding the new column, filling it and dropping the old one; see the
+[MySQL dialect](../mysql/README.md) for the exceptions.
+
+`generate` refuses these MySQL changes and writes nothing:
+
+- a change that can fail or lose on an `AUTO_INCREMENT` column, or on a foreign-key column with
+  `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE CASCADE | SET NULL | SET DEFAULT`;
+- conversions that read the session: `TIMESTAMP` to or from another type, and `TIME` to `DATE` or
+  `DATETIME`;
+- numbers to or from `ENUM` or `SET`, and dates and times to or from numbers or `YEAR`;
+- anything but text to or from `ENUM`, `SET` or `JSON`, and anything but text or binary to or
+  from the binary and blob types;
+- binary to text, unless the text column is declared `latin1`.
+
+For a refused change, add a column of the new type, fill it with an `UPDATE` in a
+[draft](#write-a-draft), then drop the old one. See the
+[MySQL dialect](../mysql/README.md#how-migrations-are-generated) for the details.
+
 ## Drafts and data migrations
 
 A **draft** is a migration you edit before it joins the history: to add data statements (a seed, a
@@ -438,14 +481,15 @@ uncutsql finalize            # checks them and publishes the next numbered migra
 When another migration lands first, see [Stale drafts](#stale-drafts) for a draft and
 [Rebase migrations](#rebase-migrations) for published ones.
 
-On PostgreSQL and SQLite, the values your statements write are checked to fit their columns. These
+On PostgreSQL, SQLite and MySQL, the values your statements write are checked to fit their columns. These
 are refused when the migration is generated (`finalize`, `generate` and `rebase`):
 
 - a value that can never fit, such as an over-long PostgreSQL string;
 - on SQLite, a literal the column would store differently, such as `'0012'` in an `INTEGER` column;
 - a value that the engine may alter without a trace, such as a SQLite `TEXT` column copied into a
-  `NUMERIC` one or a PostgreSQL `varchar(255)` into a `varchar(50)`. Write the conversion with `CAST`
-  to the column's type to accept it.
+  `NUMERIC` one, a PostgreSQL `varchar(255)` into a `varchar(50)`, or a MySQL `DECIMAL(10, 2)`
+  into a `DECIMAL(10, 0)`, which MySQL rounds. Write the conversion with `CAST` to the column's
+  type to accept it.
 
 A dialect that cannot judge such a write refuses it. The statements that `generate` writes get the
 first two checks too, on D1 and libSQL as well: a table rebuild whose copy fills a new
@@ -473,15 +517,15 @@ without `--draft` first.
 
 ### Data statements
 
-SQLite and PostgreSQL accept `INSERT`, `UPDATE` and `DELETE`, and PostgreSQL also `TRUNCATE`. The
-accepted forms are listed in the [SQLite](../sqlite/README.md) and
-[PostgreSQL](../postgresql/README.md) dialect READMEs; `RETURNING`, `WITH`, `MERGE` and
+SQLite, libSQL, PostgreSQL and MySQL accept `INSERT`, `UPDATE` and `DELETE`, and PostgreSQL and
+MySQL also `TRUNCATE`. The accepted forms are listed in the [SQLite](../sqlite/README.md),
+[PostgreSQL](../postgresql/README.md) and [MySQL](../mysql/README.md) dialect READMEs; `RETURNING`, `WITH`, `MERGE` and
 PostgreSQL `DO` blocks are not supported yet. Statements go between `BEGIN` and `COMMIT`, and every
 table and column they name must exist at that point.
 
-The experimental dialects do not support data statements yet: `finalize` refuses a draft that holds
+D1, DuckDB and MariaDB do not support data statements yet: `finalize` refuses a draft that holds
 one, generated ones included, `generate --draft` needs a schema change, and `generate` refuses a
-`migrate` answer.
+`migrate` answer. MySQL takes `migrate`, with the [differences below](#migrate-expand-fill-and-contract).
 
 ### Migrate: expand, fill and contract
 
@@ -489,7 +533,7 @@ Answer `migrate` when the data must move rather than go: a removed table or colu
 retyped (either type-change question), or a removed enum value. `generate` then writes the draft
 pair, as with `--draft`, and prints one line per subject, such as `main.users.full_name (removed, migrate)`
 (`public.users.full_name` in PostgreSQL),
-then the `finalize` hint. The up file has three parts, in one transaction:
+then the `finalize` hint. The up file has three parts, in one transaction on PostgreSQL and SQLite (see **MySQL** below):
 
 1. **Expand** adds what the new schema needs: tables, types, sequences and columns. A new column is
    added relaxed (nullable, with no `CHECK` or foreign key; its default is kept).
@@ -523,6 +567,25 @@ prefix, the object's name can be at most 48 bytes. Rename the object in an earli
 **Column reuse is your plan, not an expand/fill/contract.** To rename `full_name` to `first_name`
 and update it in place, answer the rename: the rename covers the drop. Write the in-place `UPDATE`
 in the draft yourself. `finalize` asks its overwrite question like any other.
+
+**MySQL.** The same three parts, without a single transaction. The statements of expand and contract
+commit one by one, and other sessions see the relaxed schema during the run. The fill's `INSERT`,
+`UPDATE` and `DELETE` statements run as one group, which commits or rolls back as a whole. A failed
+contract statement leaves expand and the fill committed; the next `apply` (or `down`) resumes at
+it, forward only, without running the fill again. New columns go to their final position with
+`AFTER`, and subjects are written `[database.]table.column`. A view that reads a changed table is
+dropped before the fill; a new or re-created view is created before the fill when its name is free
+and contract changes nothing it reads, and after it otherwise.
+
+- Names are limited to 64 characters, so a migrated column or table whose name is reused can have at
+  most 49, fewer when the server derives constraint names from the table's.
+- An `AUTO_INCREMENT` column that the fill writes is made `NOT NULL` first, so an unfilled row fails
+  instead of being numbered.
+- MySQL cannot copy an `AUTO_INCREMENT` counter. A table that a down re-creates, and a column that
+  is added again, get a warning: the counter restarts after its highest value, and a value that a
+  deleted row had may be used again.
+- A removed table answered `migrate` cannot be filled yet: reading it takes `INSERT … SELECT`, so
+  `finalize` refuses the draft.
 
 **PostgreSQL column position.** A column retyped by `migrate`, or re-added by an enum rebuild, keeps
 its declared position. When it is not the last column, the table's tail is re-created: the columns
@@ -571,7 +634,8 @@ Cost preview of 000002.up.sql:
 It lists table rewrites, rows possibly written, validation scans, index builds, locks held until
 commit and triggers that fire, with the number of the statement in the file. It gives shapes, not
 numbers: UncutSQL has no statistics about your data. It is information and never fails a command.
-Nothing is printed when there is no item, and MySQL, MariaDB and DuckDB print none.
+Nothing is printed when there is no item, and MariaDB and DuckDB print none. MySQL locks end with
+their statement, not at commit: the preview then says `wait until the statement ends`.
 
 ### Data that a file destroys
 
@@ -679,7 +743,7 @@ onto the latest migration when it has no data statements: no `INSERT`, `UPDATE`,
 `TRUNCATE` in up or down, generated ones included. A generated down file that drops a table or column
 has some in its guard.
 
-Otherwise, on SQLite and PostgreSQL with a `schema` path in the configuration, `finalize`
+Otherwise, on SQLite, PostgreSQL and MySQL with a `schema` path in the configuration, `finalize`
 regenerates the draft from the latest migration to your schema files, with the answers of the draft's
 decisions line, and carries the data statements you wrote, as
 [rebase's `regenerate`](#rebase-decisions) does. Other edits of the draft are not kept, and the
@@ -774,17 +838,17 @@ statement decisions. Its answer is one of:
 After choosing `regenerate`, run `--merge-decisions` to get the questions about the generated
 migration, then answer them. Rebase proposes no answers.
 
-`skip` and `retarget` are not supported yet for MySQL, MariaDB and DuckDB. There, only `regenerate`
+`skip` and `retarget` are not supported yet for MariaDB and DuckDB. There, only `regenerate`
 is offered, and a decision file with `skip` or `retarget` stops rebase.
 
 A branch migration that rebase keeps is checked in place: a data statement you wrote in its up or down
 file gets the `Concurrent` and `Analysis` decisions below, where `skip` removes it from the file and
 `retarget` edits it. Generated statements are not asked about. After a decision, rebase writes nothing
 if the migration then fails a check of finalize that it passed before, or gains a finalize question
-without a recorded answer. On MySQL, MariaDB and DuckDB, rebase stops on a kept migration whose up
+without a recorded answer. On MariaDB and DuckDB, rebase stops on a kept migration whose up
 file holds data statements: `skip` them first.
 
-On SQLite and PostgreSQL, `regenerate` carries the data statements you wrote in the migrations it
+On SQLite, PostgreSQL and MySQL, `regenerate` carries the data statements you wrote in the migrations it
 replaces. Generated ones (table copies, guards) are written afresh. The new migration is split into
 expand and contract, with your statements between them: up statements in migration order, down
 statements in reverse order. A `Carried statement` line lists each one. Finalize answers are kept
@@ -804,7 +868,7 @@ gets a `Concurrent` decision, one per statement of an up or down file. Its answe
 | `{ "action": "skip" }`    | Drop it from the new migration. Rebase still stops if values would then be lost unanswered. |
 
 A carried statement that edits a step the new migration generates too (a SQLite rebuild copy, a
-PostgreSQL `ALTER COLUMN … TYPE … USING`), or that writes what a generated statement writes, gets an
+PostgreSQL `ALTER COLUMN … TYPE … USING`, a MySQL `MODIFY`), or that writes what a generated statement writes, gets an
 `Overlap` decision. Its answer is one of:
 
 | Answer                             | Effect                                                                          |
@@ -822,6 +886,8 @@ a value cannot convert or would lose information. A conversion you wrote in the 
 unless it is that same conversion: answer `keep_regenerated` for it. Rebase stops without asking when
 the new migration also changes something else on that table, or any view: rewrite the conversion as a
 fill.
+On MySQL the same holds for a `MODIFY` of your own that replaces the expand and contract of a
+`migrate` answer; the down file converts the column back with the generated, guarded `MODIFY`.
 
 A carried data statement that finalize would judge differently than over its original schema (other
 refusals or questions), or that no longer applies, gets an `Analysis` decision. Its message lists
@@ -895,6 +961,11 @@ uncutsql adopt app.sqlite 1 migrations     # record migration 1 as already appli
 uncutsql extract postgresql://app@db.example.com/app schema/
 uncutsql generate schema/ migrations
 uncutsql adopt postgresql://app@db.example.com/app 1 migrations
+
+# MySQL
+uncutsql extract mysql://app@db.example.com/app schema/
+uncutsql generate schema/ migrations
+uncutsql adopt mysql://app@db.example.com/app 1 migrations
 ```
 
 If the extracted schema declares external objects, the first `generate` needs
@@ -926,7 +997,7 @@ D1 drivers omit nothing.
 
 If you already have migrations and the database corresponds to migration N, run
 `uncutsql adopt <database> N`. Adoption replays migrations 1 to N (in memory for SQLite, in a
-replay database for PostgreSQL) and compares the result with the live schema. It records them only
+replay database for PostgreSQL and MySQL) and compares the result with the live schema. It records them only
 if they match, and changes nothing otherwise. It checks structure only. If migrations 1 to N hold
 authored data statements (such as a seed `INSERT`, a `migrate` fill or the seed rows of a compacted
 baseline), adopt refuses and lists them: it cannot prove the database already holds their effects.
@@ -934,8 +1005,8 @@ Confirm that with `uncutsql adopt <database> N --confirm-data`. Statements that 
 schema change, such as the row copy of a SQLite table rebuild and its guards, do not count. With the
 MariaDB and DuckDB dialects, every `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` counts.
 
-The MySQL, MariaDB and DuckDB drivers do not support `extract`, `adopt` or `compact` yet, and the
-D1 driver does not support `compact`.
+The MariaDB and DuckDB drivers do not support `extract`, `adopt` or `compact` yet, and the D1
+driver does not support `compact`.
 
 ### PostgreSQL
 
@@ -1086,11 +1157,44 @@ uncutsql codegen
   that returns JSON as text.
 - External tables get no generated types, and a foreign key to one adds no brand to its column.
 
+### MySQL
+
+The database of the URL and those of [`managedSchemas`](#managed-schemas) are extracted. A
+directory destination gets one file per object, in a folder named after its database:
+
+| File                                        | Content                                                  |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `0-databases/<database>/database.uncut.sql` | A database of `managedSchemas`                           |
+| `1-externals/<database>/<table>.uncut.sql`  | `DECLARE EXTERNAL TABLE` for a table of another database |
+| `2-tables/<database>/<table>.uncut.sql`     | One table with its indexes and constraints               |
+| `3-views/<database>/<view>.uncut.sql`       | One view                                                 |
+
+The database of the URL has no `0-databases` file, and its objects are written unqualified. A name
+that is not a portable file name, or that differs from another only by case, becomes `~` and a hash
+of the name. MySQL stores a view in its own spelling, so migrations that wrote it otherwise differ
+from the extracted file, and `generate` recreates the view.
+
+The extracted files always name the character set and collation of tables and string columns.
+Migrations that declare none therefore differ from them. When string columns differ this way,
+`generate` on the extracted files stops with a `Generator bug` message and writes nothing. A
+project whose migrations are generated from the extracted files has no such difference. The
+[MySQL driver](../mysql-driver/README.md#extract-an-existing-database) lists what is extracted,
+ignored and reported.
+
+MySQL `adopt` replays the migrations in a temporary database on the target's server, which needs
+`CREATE` and `DROP` there, and drops it afterwards. Pass `--replay-database <url>`, an empty
+database on a MySQL 8.4 server, when your account cannot create one, or when the migrations create
+databases (the replay then needs another server). The replayed structure is compared with the live
+one: a table or view that differs is named, and a difference that only the server's catalog shows
+is listed entry by entry. Rows are not compared. The
+[MySQL driver](../mysql-driver/README.md#adopt-an-existing-database) lists what is refused.
+
 ## Compact old migrations
 
 ```sh
 uncutsql compact 800                                                          # SQLite
 uncutsql compact 800 --replay-database postgresql://app@db.example.com/scratch # PostgreSQL
+uncutsql compact 800 --replay-database mysql://app@db.example.com/scratch      # MySQL
 ```
 
 Replaces migrations 1 to 800 with the pair `baseline-000800.up.sql` and `baseline-000800.down.sql`.
@@ -1098,13 +1202,17 @@ Its down file holds `-- uncutsql-down unavailable: Compacted baseline.`, so the 
 rolled back. The CLI asks for confirmation before deleting files; `--yes` confirms in a script.
 Commit the baseline pair, the lock and the deletions together.
 
-With SQLite and PostgreSQL, the baseline keeps the rows that the compacted migrations leave when
+With SQLite, PostgreSQL and MySQL, the baseline keeps the rows that the compacted migrations leave when
 replayed on an empty database: seed rows stay, while a backfill of existing rows has nothing to
 write there.
 
 PostgreSQL requires `--replay-database <url>`: an empty database on a PostgreSQL 18 server. The
 [PostgreSQL driver](../postgresql-driver/README.md#compact-old-migrations) lists the privileges it
 needs, what the baseline contains and what makes compaction fail.
+
+MySQL requires `--replay-database <url>` too: an empty database on a MySQL 8.4 server, emptied
+again afterwards. The [MySQL driver](../mysql-driver/README.md#compact-old-migrations) lists what
+makes compaction fail and its limits.
 
 Before you ship this change, bring every existing database to at least migration 800: a
 database still inside the deleted range needs the old files to catch up. New databases apply

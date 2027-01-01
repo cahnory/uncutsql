@@ -1,63 +1,58 @@
 // `report` writes docs/syntax-coverage/<dialect>.md from the probe catalogs; `--check` exits non-zero
-// when a committed report differs. SQLite probes run on node:sqlite on every run. `--native` runs
-// the PostgreSQL probes on a PostgreSQL server and records the catalog digest it checked in
-// catalogs/postgresql/native.json. `--output` overrides the report directory (used by tests).
-import { createHash } from "node:crypto";
+// when a committed report differs. SQLite probes run on node:sqlite on every run. `--native` runs the
+// registered server catalogs and records each catalog digest in catalogs/<dialect>/native.json.
+// `--dialect` restricts only that native run; `--output` overrides the report directory (used by tests).
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Worker } from "node:worker_threads";
 
+import { mysqlCatalog } from "../catalogs/mysql/index.ts";
 import { postgresqlCatalog } from "../catalogs/postgresql/index.ts";
 import { sqliteCatalog } from "../catalogs/sqlite/index.ts";
 import { analyzeCatalog } from "./analyze.ts";
 import type { SectionResult } from "./analyze.ts";
 import type { Catalog } from "./catalog.ts";
 import { catalogProblems, splitSections } from "./catalog.ts";
+import {
+  digest,
+  nativeRecordPath,
+  nativeSentence,
+  readNativeRecord,
+  selectNativeCatalogs,
+} from "./native-record.ts";
+import type { NativeRecord, ServerDialect } from "./native-record.ts";
 import type { PostgresqlWorkerData } from "./postgresql-worker.ts";
 import { renderReport } from "./render.ts";
 import type { SqliteWorkerData, SqliteWorkerMessage } from "./sqlite-worker.ts";
 
 const command = "pnpm coverage:syntax";
 const defaultOutput = resolve(import.meta.dirname, "../../../docs/syntax-coverage");
-const nativeRecord = resolve(import.meta.dirname, "../catalogs/postgresql/native.json");
 
-interface NativeRecord {
-  readonly digest: string;
+interface NativeCheck {
+  readonly failures: readonly string[];
   readonly server: string;
 }
 
-const digest = (catalog: Catalog) =>
-  createHash("sha256").update(JSON.stringify(catalog)).digest("hex");
+type EmbeddedCheck = (
+  catalog: Catalog,
+  progress: (done: number, total: number) => void,
+) => Promise<NativeCheck>;
 
-const skipped = (catalog: Catalog) =>
-  catalog.sections
-    .flatMap((section) => section.items)
-    .filter((item) => item.skipNative !== undefined)
-    .reduce((sum, item) => sum + item.probes.length + (item.rejects?.length ?? 0), 0);
-
-const except = (catalog: Catalog) => {
-  const count = skipped(catalog);
-  return count === 0
-    ? ""
-    : `, except ${count} probe${count === 1 ? "" : "s"} that cannot run there (see \`skipNative\` in the catalog)`;
+const loaders: Readonly<Record<ServerDialect, () => Promise<{ embeddedCheck: EmbeddedCheck }>>> = {
+  mysql: () => import("./mysql-native.ts"),
+  postgresql: () => import("./postgresql-native.ts"),
 };
 
-const readRecord = (): NativeRecord | undefined =>
-  existsSync(nativeRecord)
-    ? (JSON.parse(readFileSync(nativeRecord, "utf8")) as NativeRecord)
-    : undefined;
+const engineName = (dialect: ServerDialect) => (dialect === "mysql" ? "MySQL" : "PostgreSQL");
 
-const nativeSentence = (catalog: Catalog): string => {
-  if (catalog.dialect === "sqlite") {
-    return `Every report run checks the probes on node:sqlite${except(catalog)}.`;
-  }
-  const record = readRecord();
-  return record?.digest === digest(catalog)
-    ? `The probes were checked on PostgreSQL ${record.server}${except(catalog)}.`
-    : `The probes changed since the last check on PostgreSQL: run \`${command} --native\`.`;
-};
+const sentenceOf = (catalog: Catalog) =>
+  nativeSentence(
+    catalog,
+    catalog.dialect === "sqlite" ? undefined : readNativeRecord(catalog.dialect),
+    command,
+  );
 
 const fail = (lines: readonly string[]): never => {
   process.stderr.write(`${lines.join("\n")}\n`);
@@ -65,7 +60,10 @@ const fail = (lines: readonly string[]): never => {
 };
 
 const runNative = async (catalog: Catalog) => {
-  const { embeddedCheck } = await import("./postgresql-native.ts");
+  if (catalog.dialect === "sqlite") {
+    return fail(["SQLite has no separate native record"]);
+  }
+  const { embeddedCheck } = await loaders[catalog.dialect]();
   const check = await embeddedCheck(catalog, (done, total) => {
     if (done % 50 === 0 || done === total) {
       process.stdout.write(`checked ${done} of ${total} forms\n`);
@@ -73,23 +71,26 @@ const runNative = async (catalog: Catalog) => {
   });
   if (check.failures.length > 0) {
     fail([
-      `${check.failures.length} probes fail the check on PostgreSQL ${check.server}:`,
+      `${check.failures.length} probes fail the check on ${engineName(catalog.dialect)} ${check.server}:`,
       ...check.failures,
     ]);
   }
   const record: NativeRecord = { digest: digest(catalog), server: check.server };
-  writeFileSync(nativeRecord, `${JSON.stringify(record, null, 2)}\n`);
+  const path = nativeRecordPath(catalog.dialect);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
 };
 
 const { values } = parseArgs({
   options: {
     check: { default: false, type: "boolean" },
+    dialect: { type: "string" },
     native: { default: false, type: "boolean" },
     output: { default: defaultOutput, type: "string" },
   },
 });
 
-const problems = [sqliteCatalog, postgresqlCatalog].flatMap((catalog) =>
+const problems = [sqliteCatalog, postgresqlCatalog, mysqlCatalog].flatMap((catalog) =>
   catalogProblems(catalog).map((problem) => `${catalog.dialect}: ${problem}`),
 );
 if (problems.length > 0) {
@@ -115,7 +116,7 @@ const startWorker = async <Message>(
 const startSqlite = async (): Promise<string> => {
   const workerData: SqliteWorkerData = {
     command,
-    nativeSentence: nativeSentence(sqliteCatalog),
+    nativeSentence: sentenceOf(sqliteCatalog),
   };
   const message = await startWorker<SqliteWorkerMessage>(
     "./sqlite-worker.ts",
@@ -147,25 +148,32 @@ const analyzePostgresql = async (): Promise<SectionResult[]> => {
 
 const renderPostgresql = async () => {
   const results = await analyzePostgresql();
-  return renderReport(postgresqlCatalog, results, nativeSentence(postgresqlCatalog), command);
+  return renderReport(postgresqlCatalog, results, sentenceOf(postgresqlCatalog), command);
 };
 
+const renderMysql = () =>
+  renderReport(mysqlCatalog, analyzeCatalog(mysqlCatalog), sentenceOf(mysqlCatalog), command);
+
 const sqlite = startSqlite();
-let postgresqlText: string;
 if (values.native) {
   // A SQLite failure stops the run before the native check, whose record the sentence reads.
   await sqlite;
   if (values.check) {
     fail(["--check reads the recorded native check; it cannot be combined with --native"]);
   }
-  await runNative(postgresqlCatalog);
-  postgresqlText = await renderPostgresql();
-} else {
-  postgresqlText = await renderPostgresql();
+  const selection = selectNativeCatalogs([postgresqlCatalog, mysqlCatalog], values.dialect);
+  const selected = "error" in selection ? fail([selection.error]) : selection.catalogs;
+  for (const catalog of selected) {
+    await runNative(catalog);
+  }
+} else if (values.dialect !== undefined) {
+  fail(["--dialect requires --native"]);
 }
+const postgresqlText = await renderPostgresql();
 const reports = [
   { dialect: sqliteCatalog.dialect, text: await sqlite },
   { dialect: postgresqlCatalog.dialect, text: postgresqlText },
+  { dialect: mysqlCatalog.dialect, text: renderMysql() },
 ];
 
 const stale: string[] = [];

@@ -9,6 +9,7 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import {
   diffDatabases,
+  mergeMigrationDecisions,
   planDatabaseMigration,
   planDownMigration,
   prepareMigrationDecisions,
@@ -23,6 +24,7 @@ import {
   schema,
   toDatabaseSchema,
 } from "../../src/index.ts";
+import { typeChange } from "../../src/migration/type-change.ts";
 import { constraintNames } from "../../src/model/constraint-names.ts";
 import { supportIndexes } from "../../src/model/indexes.ts";
 import { trivia } from "../../src/tokens.ts";
@@ -75,11 +77,15 @@ export const caseModel = (directory: URL, side: "after" | "before"): DatabaseSch
   return merge(modelOf(json.sql) as unknown as Json, json.merge ?? {}) as unknown as DatabaseSchema;
 };
 
-/** The resolutions of a case's `decisions.json`, keyed by `[database.]table[.column]`. */
+/** The resolutions of a case's `decisions.json`, keyed by `[database.]table[.column]`, and by
+ * `…:loss` or `…:failure` for a type-change question. */
 export type Resolutions = { readonly [key: string]: MigrationDecision["resolution"] };
 
-export const caseResolutions = (directory: URL): Resolutions | undefined => {
-  const file = new URL("decisions.json", directory);
+export const caseResolutions = (
+  directory: URL,
+  name = "decisions.json",
+): Resolutions | undefined => {
+  const file = new URL(name, directory);
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Resolutions) : undefined;
 };
 
@@ -92,6 +98,42 @@ const decisionKey = (decision: MigrationDecision): string => {
         : [decision.table, decision.column];
   return [schema, name, part].filter((item) => item !== undefined).join(".");
 };
+
+const kindKey = (decision: MigrationDecision): string =>
+  "kind" in decision
+    ? `${decisionKey(decision)}:${decision.kind === "type_change_loss" ? "loss" : "failure"}`
+    : "";
+
+/** The decisions between two models with their resolutions, as a reviewer answers them. */
+export const answeredDecisions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  resolutions: Resolutions,
+) =>
+  Effect.gen(function* () {
+    const pending = yield* prepareMigrationDecisions(before, after, typeChange);
+    const answer = (document: typeof pending) => ({
+      ...document,
+      decisions: document.decisions.map((decision) => ({
+        ...decision,
+        resolution:
+          resolutions[kindKey(decision)] ??
+          resolutions[decisionKey(decision)] ??
+          decision.resolution,
+      })),
+    });
+    // A rename brings nested questions: a renamed table's columns, then their type changes.
+    let supplied = answer(pending);
+    const rounds = Object.entries(resolutions).some(
+      ([key, resolution]) => key.includes(":") || resolution.action === "rename",
+    )
+      ? 2
+      : 0;
+    for (let round = 0; round < rounds; round += 1) {
+      supplied = answer(yield* mergeMigrationDecisions(pending, supplied, typeChange));
+    }
+    return supplied;
+  });
 
 /**
  * The up migration between two models, as the CLI plans it: removals need resolutions, and
@@ -107,15 +149,8 @@ export const upMigration = (
       if (resolutions === undefined) {
         return planDatabaseMigration(yield* diffDatabases(before, after));
       }
-      const pending = yield* prepareMigrationDecisions(before, after);
-      const supplied = {
-        ...pending,
-        decisions: pending.decisions.map((decision) => ({
-          ...decision,
-          resolution: resolutions[decisionKey(decision)] ?? decision.resolution,
-        })),
-      };
-      const { diff } = yield* resolveMigrationDecisions(before, after, supplied);
+      const supplied = yield* answeredDecisions(before, after, resolutions);
+      const { diff } = yield* resolveMigrationDecisions(before, after, supplied, typeChange);
       return planDatabaseMigration(diff);
     }),
   );

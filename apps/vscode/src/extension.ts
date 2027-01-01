@@ -25,6 +25,7 @@ import { createIndex } from "./index.ts";
 import type { IndexEntry } from "./index.ts";
 import { createMapping } from "./mapping.ts";
 import type { MapperProblem } from "./mapping.ts";
+import { renameTarget } from "./rename.ts";
 import { createStatus } from "./status.ts";
 import type { Inspection } from "./status.ts";
 import {
@@ -132,6 +133,8 @@ async function downFor(doc: vscode.TextDocument): Promise<Down | undefined> {
   if (config.dialect) {
     const settings = { config: config.config, dialect: config.dialect };
     const module = await moduleFor(installation, settings);
+    // A dialectError keeps the exact languageService for regular providers, but down analysis
+    // requires the loaded dialect and stays disabled without it.
     if (!module || !("dialect" in module) || !module.languageService) {
       return undefined;
     }
@@ -195,6 +198,8 @@ async function findConfig(doc: vscode.TextDocument): Promise<ResolvedConfig | un
   if (!root) {
     return undefined;
   }
+  // The walk resolves structurally: resolveConfig checks no managedSchemas rules. Those are
+  // checked only by loadDialectModule (moduleFor/serviceFor).
   for (let directory = dirname(doc.uri.fsPath); ; directory = dirname(directory)) {
     const installation = await installationFor(directory);
     const config = await installation.runPromise(installation.resolveConfig({}, directory));
@@ -506,21 +511,16 @@ export function activate(context: vscode.ExtensionContext) {
     if (!site) {
       return { refusal: "Only a table or column name can be renamed" };
     }
-    const declared = entries.flatMap((entry) =>
-      entry.analysis.declarations.filter((declaration) => declaration.key === site.key),
+    const selected = renameTarget(
+      service,
+      entries.map((entry) => entry.analysis),
+      site.key,
+      newName ?? "",
     );
-    const declaration = declared[0];
-    if (declared.length !== 1 || declaration?.nameKey === undefined) {
-      return {
-        refusal:
-          declared.length === 0
-            ? "Cannot rename: this name is not declared in the project"
-            : declared.length > 1
-              ? "Cannot rename: this name is declared more than once in the project"
-              : "This name cannot be renamed",
-      };
+    if ("refusal" in selected) {
+      return { refusal: selected.refusal };
     }
-    const target = service.name(newName ?? "");
+    const { declaration, target } = selected;
     if (newName !== undefined && !target) {
       return { refusal: `${newName} is not a valid name` };
     }

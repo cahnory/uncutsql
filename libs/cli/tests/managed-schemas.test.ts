@@ -14,18 +14,27 @@ import { resolveConfig } from "../src/config.ts";
 
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 
-// The schema source lists the namespaces that the model creates, besides `public`.
+// The schema source lists the namespaces that the model creates, besides `public` when the
+// dialect has a predefined one.
 const fixture = (t: TestContext) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-managed-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   const put = (file: string, content: string) => writeFileSync(join(cwd, file), content);
-  const dialect = (name: string, supported: boolean) => `
+  const dialect = (
+    name: string,
+    options: {
+      readonly rules?: string;
+      readonly withPublic?: boolean;
+    } = {},
+  ) => {
+    const { rules, withPublic = true } = options;
+    return `
     import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))};
     const namespace = name => ({ identity: { name }, name, options: {} });
     export const dialect = {
       name: ${JSON.stringify(name)},
-      ${supported ? "supportsManagedSchemas: true," : ""}
-      emptyDatabaseSchema: { namespaces: [namespace("public")], tables: [] },
+      ${rules === undefined ? "" : `managedSchemaRules: ${rules},`}
+      emptyDatabaseSchema: { namespaces: ${withPublic ? '[namespace("public")]' : "[]"}, tables: [] },
       combineSchemas: parts => parts.at(-1),
       parse: source => {
         const found = /^-- schema (.*)$/m.exec(source);
@@ -33,13 +42,17 @@ const fixture = (t: TestContext) => {
       },
       format: () => Effect.succeed(""),
       toDatabaseSchema: names => Effect.succeed({
-        namespaces: ["public", ...names].map(namespace), tables: [] }),
+        namespaces: ${withPublic ? '["public", ...names]' : "names"}.map(namespace), tables: [] }),
       lowerMigration: (logical, _before, after) => Effect.succeed({ ...logical, after }),
       encodeMigration: plan => Effect.succeed("CREATE SCHEMA app;\\n-- schema " +
         JSON.stringify(plan.after.namespaces.map(item => item.name).filter(name => name !== "public")) + "\\n"),
       resolveSemanticSchema: () => Effect.succeed({ schema: { relations: [] }, diagnostics: [] })
     };`;
-  put("dialect.mjs", dialect("postgresql", true));
+  };
+  put(
+    "dialect.mjs",
+    dialect("postgresql", { rules: '{ noun: "Schema", predefined: ["public"] }' }),
+  );
   put(
     "mapper.mjs",
     `import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))};
@@ -61,11 +74,13 @@ const fixture = (t: TestContext) => {
     };`,
   );
   put("schema.sql", "app");
-  const configure = (managedSchemas?: readonly string[]) =>
+  // `unknown` on purpose: some tests configure a structurally invalid list.
+  const configure = (managedSchemas?: unknown, experimentalDialect?: string) =>
     put(
       "uncutsql.config.json",
       JSON.stringify({
         dialect: "./dialect.mjs",
+        ...(experimentalDialect === undefined ? {} : { experimentalDialect }),
         generators: { out: { mapper: "app", output: "./out", plugin: "./generator.mjs" } },
         managedSchemas,
         mappers: { app: { plugin: "./mapper.mjs" } },
@@ -114,10 +129,10 @@ for (const managedSchemas of [undefined, ["public", "app"]]) {
   });
 }
 
-for (const name of ["sqlite", "d1", "libsql", "mysql", "mariadb", "duckdb"]) {
+for (const name of ["sqlite", "d1", "libsql", "mariadb", "duckdb"]) {
   test(`the ${name} dialect refuses managedSchemas`, async (t) => {
     const f = fixture(t);
-    f.put("dialect.mjs", f.dialect(name, false));
+    f.put("dialect.mjs", f.dialect(name));
     f.configure(["public", "app"]);
     const message = `managedSchemas is not supported by the ${name} dialect yet`;
     const result = await f.codegen();
@@ -132,20 +147,189 @@ for (const name of ["sqlite", "d1", "libsql", "mysql", "mariadb", "duckdb"]) {
   });
 }
 
-test("an invalid managedSchemas list is a ConfigurationError", async (t) => {
+// The support refusal runs after the structure but before the dialect-required shape: [] and
+// ["app"] would fail the default shape (nonempty, including "public"), yet the refusal names the
+// dialect instead.
+for (const name of ["sqlite", "mariadb"]) {
+  for (const managedSchemas of [[], ["app"]] as const) {
+    test(`the ${name} dialect refuses managedSchemas ${JSON.stringify(managedSchemas)} by name, before the shape`, (t) => {
+      const f = fixture(t);
+      f.put("dialect.mjs", f.dialect(name));
+      f.configure(managedSchemas);
+      const run = f.invoke("generate");
+      assert.equal(run.status, 1);
+      assert.ok(
+        run.stderr.includes(`managedSchemas is not supported by the ${name} dialect yet`),
+        run.stderr,
+      );
+      assert.ok(!run.stderr.includes("cannot be empty"), run.stderr);
+      assert.ok(!run.stderr.includes("must include"), run.stderr);
+    });
+  }
+}
+
+test("a structurally invalid managedSchemas list still fails at config time", async (t) => {
   const f = fixture(t);
   for (const [managedSchemas, message] of [
-    [
-      ["app"],
-      'managedSchemas must include "public": an unmanaged public schema is not supported yet',
-    ],
-    [[], "managedSchemas must be a nonempty list of nonempty schema names"],
-    [["public", ""], "managedSchemas must be a nonempty list of nonempty schema names"],
-    [["public", "app", "app"], 'managedSchemas lists "app" more than once'],
+    ["public", "Configuration: managedSchemas must be a list of nonempty schema names"],
+    [["public", ""], "Configuration: managedSchemas must be a list of nonempty schema names"],
+    [["public", "app", "app"], 'Configuration: managedSchemas lists "app" more than once'],
   ] as const) {
     f.configure(managedSchemas);
     const result = await Effect.runPromise(Effect.result(resolveConfig({}, f.cwd)));
     assert.ok(Result.isFailure(result));
-    assert.equal(result.failure.message, `Configuration: ${message}`);
+    assert.equal(result.failure.message, message);
   }
+});
+
+// The list is structurally valid; the PostgreSQL rules refuse it where the dialect is loaded.
+for (const [managedSchemas, message] of [
+  [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
+  [
+    ["app"],
+    'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
+  ],
+] as const) {
+  test(`the commands refuse managedSchemas ${JSON.stringify(managedSchemas)}`, async (t) => {
+    const f = fixture(t);
+    f.configure(managedSchemas);
+    for (const args of [["generate"], ["diff"]]) {
+      const run = f.invoke(...args);
+      assert.equal(run.status, 1, args.join(" "));
+      assert.ok(run.stderr.includes(message), run.stderr);
+    }
+    assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+    const result = await f.codegen();
+    assert.ok(Result.isFailure(result));
+    assert.equal(result.failure._tag, "ConfigurationError");
+    assert.ok(result.failure.message.includes(message), result.failure.message);
+  });
+}
+
+// A fake MySQL-style dialect pins the rules-driven behavior independently of the real record:
+// the connection database is always managed and has no static name, so no name is predefined and
+// the noun is Database. The real MySQL record is exercised separately below.
+const mysqlRules = '{ noun: "Database", predefined: [] }';
+const databaseUnmanaged =
+  "Database app is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external";
+const databaseNotCreated = "Database app is in managedSchemas but no schema file creates it";
+const mysqlDialect = (f: ReturnType<typeof fixture>) =>
+  f.put("dialect.mjs", f.dialect("mysql", { rules: mysqlRules, withPublic: false }));
+
+test("a MySQL-rules dialect manages the connection database and the created databases by default", async (t) => {
+  const f = fixture(t);
+  mysqlDialect(f);
+  f.configure(undefined);
+  const run = f.invoke("generate");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  assert.ok(Result.isSuccess(await f.codegen()));
+});
+
+test("a MySQL-rules dialect treats [] as the connection database only", async (t) => {
+  const f = fixture(t);
+  mysqlDialect(f);
+  f.configure([]);
+  // [] passes the post-load shape validation (no predefined names): the failure is the scope
+  // diagnostic, not the empty-list configuration error.
+  for (const args of [["generate"], ["diff"]]) {
+    const run = f.invoke(...args);
+    assert.equal(run.status, 1, args.join(" "));
+    assert.ok(run.stderr.includes(databaseUnmanaged), run.stderr);
+    assert.ok(!run.stderr.includes("cannot be empty"), run.stderr);
+  }
+  assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  const result = await f.codegen();
+  assert.ok(Result.isFailure(result));
+  assert.equal(result.failure._tag, "CodegenError");
+  assert.ok(result.failure.message.includes(databaseUnmanaged), result.failure.message);
+});
+
+test("a MySQL-rules dialect manages a listed database the schema files create", async (t) => {
+  const f = fixture(t);
+  mysqlDialect(f);
+  f.configure(["app"]);
+  const run = f.invoke("generate");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  assert.ok(Result.isSuccess(await f.codegen()));
+});
+
+test("a MySQL-rules dialect requires a listed database to be created", async (t) => {
+  const f = fixture(t);
+  mysqlDialect(f);
+  f.put("schema.sql", "");
+  f.configure(["app"]);
+  const run = f.invoke("generate");
+  assert.equal(run.status, 1);
+  assert.ok(run.stderr.includes(databaseNotCreated), run.stderr);
+  assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+});
+
+const realMysql = (f: ReturnType<typeof fixture>) =>
+  f.put(
+    "dialect.mjs",
+    `export { dialect } from ${JSON.stringify(new URL("../../mysql/src/index.ts", import.meta.url).href)};`,
+  );
+const createdMysqlSchema = "CREATE DATABASE app; CREATE TABLE app.t (id INT PRIMARY KEY);";
+
+test("the real MySQL dialect manages the connection and created databases by default", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", createdMysqlSchema);
+  f.configure(undefined, "mysql");
+  const check = f.invoke("check");
+  assert.equal(check.status, 0, check.stderr);
+  const run = f.invoke("generate");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  assert.ok(Result.isSuccess(await f.codegen()));
+});
+
+test("the real MySQL dialect treats [] as the unlisted connection database only", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", "CREATE TABLE t (id INT PRIMARY KEY);");
+  f.configure([], "mysql");
+  const run = f.invoke("generate");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  assert.ok(Result.isSuccess(await f.codegen()));
+});
+
+test("the real MySQL dialect refuses a created database outside an explicit empty list", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", createdMysqlSchema);
+  f.configure([], "mysql");
+  const run = f.invoke("generate");
+  assert.equal(run.status, 1);
+  assert.ok(run.stderr.includes(databaseUnmanaged), run.stderr);
+  assert.ok(!run.stderr.includes("cannot be empty"), run.stderr);
+  assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  const result = await f.codegen();
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure.message.includes(databaseUnmanaged), result.failure.message);
+});
+
+test("the real MySQL dialect manages a listed database the schema files create", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", createdMysqlSchema);
+  f.configure(["app"], "mysql");
+  const run = f.invoke("generate");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  assert.ok(Result.isSuccess(await f.codegen()));
+});
+
+test("the real MySQL dialect requires a listed database to be created", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", "");
+  f.configure(["app"], "mysql");
+  const run = f.invoke("generate");
+  assert.equal(run.status, 1);
+  assert.ok(run.stderr.includes(databaseNotCreated), run.stderr);
+  assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
 });

@@ -244,6 +244,23 @@ export interface DocumentDependencies {
   readonly needs: readonly SchemaNeed[];
 }
 
+/**
+ * The managed-scope rules of a dialect (ADR 0024 Decision 1), declared as
+ * `Dialect.managedSchemaRules` and honored by `checkManagedScope` and by the CLI's post-load
+ * validation of an explicit `managedSchemas` list.
+ */
+export interface ManagedSchemaRules {
+  /** The noun of the scope diagnostics and of the post-load list validation. */
+  readonly noun: "Schema" | "Database";
+  /**
+   * Catalog names that exist and are managed without a schema file creating them: exempt from
+   * the `ManagedSchemaNotCreated` diagnostic, and required in an explicit `managedSchemas` list.
+   * A dialect whose always-managed database has no static catalog name (MySQL's connection
+   * database) declares `[]`.
+   */
+  readonly predefined: readonly string[];
+}
+
 /** Dialect capabilities. The caller owns comparison and logical planning. */
 export interface Dialect<
   Ast,
@@ -300,6 +317,12 @@ export interface Dialect<
     before: DatabaseSchema,
     after: DatabaseSchema,
   ) => Effect.Effect<PhysicalPlan, E, R>;
+  /**
+   * When present, a project may list the schemas it manages (ADR 0024 Decision 1), under these
+   * rules: the catalog names that exist and are managed without a schema file creating them, and
+   * the noun of the scope diagnostics. When absent, the caller refuses such a list by name.
+   */
+  readonly managedSchemaRules?: ManagedSchemaRules;
   readonly name: string;
   /**
    * The normal form used to compare structures (`diffStructures`). It folds only distinctions
@@ -335,6 +358,13 @@ export interface Dialect<
    */
   readonly schemaDependencies?: (document: Ast) => DocumentDependencies;
   /**
+   * When `true`, the dialect resolves data statements (`INSERT`, `UPDATE`, `DELETE`) in
+   * migrations, and its driver and end-to-end behavior with them are proven. When absent or
+   * `false`, data migrations are refused, whether or not the record has `toDataFlow`
+   * (ADR 0065 Decision 5).
+   */
+  readonly supportsDataStatements?: boolean;
+  /**
    * When `true`, `lowerMigration` turns every `DatabaseMigration.dropGuards` entry into a check
    * that runs before any other statement of the migration. If the table has a row, or the column
    * has a non-NULL value, the check fails and the migration is not applied. When absent or
@@ -353,11 +383,6 @@ export interface Dialect<
    * Decision 1).
    */
   readonly supportsExternals?: boolean;
-  /**
-   * When `true`, a project may list the schemas it manages (ADR 0024 Decision 1). When absent or
-   * `false`, the caller refuses such a list by name.
-   */
-  readonly supportsManagedSchemas?: boolean;
   readonly toDatabaseSchema: (
     ast: Ast,
     side?: DiffDiagnostic["side"],

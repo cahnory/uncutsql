@@ -1,0 +1,34 @@
+{
+  "sql": "CREATE TABLE c (x INT); CREATE TABLE d (y INT)",
+  "merge": {
+    "externals": {
+      "tables": [
+        {
+          "columns": [
+            { "constraints": [], "dataType": { "name": "int" }, "key": "id", "name": "id" }
+          ],
+          "constraints": [{ "kind": "PrimaryKey", "properties": { "columns": ["id"] } }],
+          "identity": { "name": "ΟΣ", "schema": "ext" },
+          "name": "ΟΣ",
+          "options": {}
+        }
+      ]
+    },
+    "tables": [
+      {},
+      {
+        "constraints": [
+          {
+            "kind": "ForeignKey",
+            "properties": {
+              "columns": ["y"],
+              "database": "ext",
+              "referencedColumns": ["id"],
+              "table": "οσ"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

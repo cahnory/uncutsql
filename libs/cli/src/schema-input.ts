@@ -8,9 +8,9 @@ import { ParseError } from "@uncutsql/codec";
 import { checkManagedScope, orderSchemaDocuments, SchemaDiffError } from "@uncutsql/core";
 import type { Dialect } from "@uncutsql/core";
 
-import type { PluginSelection } from "./config.ts";
 import { checkManagedSchemas, loadDialect } from "./plugins.ts";
 import { schemaFiles } from "./schema-files.ts";
+import type { PluginSelection } from "./shared-config.ts";
 import { style } from "./terminal.ts";
 
 export class InputError extends Data.TaggedError("InputError")<{ readonly message: string }> {}
@@ -24,14 +24,22 @@ export const loadConfiguredDialect = (settings: {
     Effect.flatMap((dialect) => checkManagedSchemas(dialect, settings.config.managedSchemas)),
   );
 
-/** Converts schema files to the desired model, checked against an explicit list of managed schemas. */
+/**
+ * Converts schema files to the desired model, checked against an explicit list of managed schemas
+ * under the dialect's `managedSchemaRules`. `loadConfiguredDialect` refuses a list on a dialect
+ * without rules.
+ */
 export const toDesiredSchema = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   ast: Ast,
   managedSchemas: readonly string[] | undefined,
 ) =>
   Effect.tap(dialect.toDatabaseSchema(ast, "after"), (model) => {
-    const diagnostics = checkManagedScope(model, managedSchemas);
+    const rules = dialect.managedSchemaRules;
+    const diagnostics = checkManagedScope(
+      model,
+      managedSchemas && rules ? { names: managedSchemas, rules } : undefined,
+    );
     return diagnostics.length ? Effect.fail(new SchemaDiffError({ diagnostics })) : Effect.void;
   });
 

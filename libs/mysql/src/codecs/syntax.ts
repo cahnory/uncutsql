@@ -5,7 +5,16 @@ import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { identifierCharacter } from "../lexer/characters.ts";
 import { mysqlTrivia } from "../lexer/trivia.ts";
-import { finish, need, nonEmpty, peek, reader, sequence, take } from "./create-table/clauses.ts";
+import {
+  finish,
+  need,
+  nonEmpty,
+  peek,
+  reader,
+  sequence,
+  take,
+  wrapNodes,
+} from "./create-table/clauses.ts";
 import type { Reader, RejectedForm, TableName } from "./create-table/clauses.ts";
 import { mysqlTokens } from "./lexical.ts";
 import type { MysqlNames, MysqlTokens } from "./lexical.ts";
@@ -29,8 +38,8 @@ export interface MysqlSyntax extends MysqlTokens {
   readonly equals: Codec<void>;
   /** An unsigned integer. Other numbers are committed errors. */
   readonly integer: Codec<number>;
-  /** `( name [, …] )`, at least one. */
-  readonly nameList: (names: MysqlNames) => Codec<readonly string[]>;
+  /** `( name [, …] )`, at least one; `kind` wraps the list's nodes in one node of that kind. */
+  readonly nameList: (names: MysqlNames, kind?: string) => Codec<readonly string[]>;
   /**
    * `now`: `CURRENT_TIMESTAMP`, `LOCALTIME` or `LOCALTIMESTAMP`, optionally with `([fsp])`, or
    * `NOW([fsp])`, as the precision 0 to 6. The four spellings and an empty or absent precision
@@ -54,8 +63,17 @@ export interface MysqlSyntax extends MysqlTokens {
 
 /** Builds the syntax record of one token record. Reading and writing build nothing. */
 export const mysqlSyntax = (tokens: MysqlTokens): MysqlSyntax => {
-  const { keyword, lexeme, numberValue, operator, punctuation, quotedName, rejectAt, stringValue } =
-    tokens;
+  const {
+    keyword,
+    lexeme,
+    numberValue,
+    operator,
+    punctuation,
+    quotedName,
+    rejectAt,
+    stringValue,
+    tokenStart,
+  } = tokens;
   const openParen = punctuation("(");
   const closeParen = punctuation(")");
   const comma = punctuation(",");
@@ -136,32 +154,47 @@ export const mysqlSyntax = (tokens: MysqlTokens): MysqlSyntax => {
       }
     });
 
+  /**
+   * Reads `[database.]name`: the identifier, then `memberIdentifier` after the dot, as MySQL's
+   * qualified names. Emits one `QualifiedName` node whose children are the one or two `Identifier`
+   * nodes, spanning the name tokens exactly (source maps only; the value is unchanged).
+   */
   const decodeTableName = (
     names: MysqlNames,
     state: Reader,
   ): Effect.Effect<TableName, ParseError> =>
     Effect.gen(function* () {
+      const from = state.nodes.length;
+      const start = (yield* tokenStart(state.cursor)).offset;
       const first = yield* need(state, names.identifier);
       if ((yield* take(state, dot)) === undefined) {
+        wrapNodes(state, from, "QualifiedName", start);
         return { name: first };
       }
       const second = yield* need(state, names.memberIdentifier);
       if (yield* peek(state, dot)) {
         return yield* rejectAt(state.cursor, "a one- or two-part table name");
       }
+      wrapNodes(state, from, "QualifiedName", start);
       return { database: first, name: second };
     });
 
-  const nameList = (names: MysqlNames): Codec<readonly string[]> =>
+  const nameList = (names: MysqlNames, kind?: string): Codec<readonly string[]> =>
     make<readonly string[]>({
       decode: (cursor) =>
         Effect.gen(function* () {
+          // The wrap starts at the `(` token; without a `kind` the read is exactly as before.
+          const start = kind === undefined ? cursor.offset : (yield* tokenStart(cursor)).offset;
           const state = reader((yield* openParen.decode(cursor)).next);
+          const from = state.nodes.length;
           const values: string[] = [];
           do {
             values.push(yield* need(state, names.identifier));
           } while ((yield* take(state, comma)) !== undefined);
           yield* need(state, closeParen);
+          if (kind !== undefined) {
+            wrapNodes(state, from, kind, start);
+          }
           return finish(state, values);
         }),
       encode: (values) =>

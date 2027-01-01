@@ -34,6 +34,7 @@ export const dialect: Dialect<
   name: "sqlite",
   parse: schema.decode,
   resolveSemanticSchema,
+  supportsDataStatements: true,
   supportsDropGuards: true,
   toDatabaseSchema,
   toDataFlow,

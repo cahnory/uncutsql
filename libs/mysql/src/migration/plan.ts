@@ -15,6 +15,8 @@ import type {
   UniqueElement,
 } from "../codecs/create-table/types.ts";
 import type { CreateView } from "../codecs/create-view.ts";
+import type { Insert, Update } from "../codecs/data-statements.ts";
+import type { Expression } from "../codecs/expression/types.ts";
 import { relationLabel } from "../model/identity.ts";
 
 /*
@@ -24,6 +26,18 @@ import { relationLabel } from "../model/identity.ts";
  */
 
 export interface MigrationPlan {
+  /**
+   * The expand, fill and contract layout (ADR 0047): where contract starts in `statements`, and
+   * the tables and columns the fill comment names.
+   */
+  readonly phases?: {
+    readonly contract: number;
+    /** The fill holds generated statements alone, so no fill comment is written. */
+    readonly generated?: boolean;
+    /** The columns a down re-creates without values. */
+    readonly recreated?: readonly string[];
+    readonly subjects: readonly string[];
+  };
   /** Execution order (Decision 2), one statement each. */
   readonly statements: readonly PlannedStatement[];
   readonly warnings: readonly MigrationWarning[];
@@ -34,6 +48,8 @@ export type PlannedStatement =
       readonly _tag: "Guard";
       readonly column?: string;
       readonly name: string;
+      /** A type-change guard's CHECK; absent for a drop guard. */
+      readonly predicate?: Expression;
       readonly table: TableIdentity;
     }
   | { readonly _tag: "CreateDatabase"; readonly definition: CreateDatabase }
@@ -55,7 +71,11 @@ export type PlannedStatement =
       readonly actions: readonly AlterAction[];
       readonly table: TableIdentity;
     }
-  | { readonly _tag: "CreateView"; readonly definition: CreateView };
+  | { readonly _tag: "CreateView"; readonly definition: CreateView }
+  /** The fallback of a type change. */
+  | { readonly _tag: "Update"; readonly definition: Update }
+  /** The rows of a table of a baseline. */
+  | { readonly _tag: "Insert"; readonly definition: Insert };
 
 export type AlterAction =
   | { readonly _tag: "DropForeignKey" | "DropCheck" | "DropIndex"; readonly name: string }
@@ -93,7 +113,11 @@ export type AlterAction =
 
 export type { ColumnPosition };
 
-/** The diagnostic codes of ADR 0010 Decision 1. */
+/**
+ * The diagnostic codes of ADR 0010 Decision 1. `UnprovenCaseAlias` refuses a reference or
+ * procedure target that matches no declaration exactly and may alias a non-ASCII spelling, since
+ * no Unicode fold is proven.
+ */
 export type MigrationDiagnosticCode =
   | "DanglingColumnReference"
   | "DerivedNameCollision"
@@ -101,7 +125,12 @@ export type MigrationDiagnosticCode =
   | "IncompatibleForeignKey"
   | "ReservedName"
   | "RetainedForeignKey"
+  | "TemporaryNameCollision"
+  | "TemporaryNameTooLong"
+  | "UnprovenCaseAlias"
+  | "UnsatisfiableOrder"
   | "UnresolvedCharset"
+  | "UnresolvedTypeChange"
   | "UnsupportedComment"
   | "UnsupportedEnum"
   | "UnsupportedEventTrigger"
@@ -127,6 +156,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedNamespace"
   | "UnsupportedSequence"
   | "UnsupportedTableOption"
+  | "UnsupportedTypeChange"
   | "UnsupportedTrigger"
   | "ViewCycle"
   | "ViewReferencesMissingRelation";

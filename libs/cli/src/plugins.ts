@@ -8,9 +8,9 @@ import { resolve as resolveModule } from "import-meta-resolve";
 import { decodeGeneratorPlugin, decodeMapperPlugin } from "@uncutsql/core";
 import type { Dialect, LanguageService, MigrationExecutor } from "@uncutsql/core";
 
-import { ConfigurationError } from "./config.ts";
-import type { PluginSelection } from "./config.ts";
 import { parseJsonc } from "./json.ts";
+import { ConfigurationError } from "./shared-config.ts";
+import type { PluginSelection } from "./shared-config.ts";
 
 export class PluginError extends Data.TaggedError("PluginError")<{ readonly message: string }> {}
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -136,17 +136,42 @@ export const loadMapper = (selection: PluginSelection) =>
 export const loadGenerator = (selection: PluginSelection) =>
   Effect.flatMap(load(selection, "generator"), decodeGeneratorPlugin);
 
+/**
+ * The dialect rules of `managedSchemas` (ADR 0024 Decision 1), for a list `resolveConfig` has
+ * accepted: the dialect must declare `managedSchemaRules`; the list must be nonempty when the
+ * rules predefine names (with none, as for MySQL's connection database, `[]` is allowed) and
+ * must include every predefined name.
+ */
 export const checkManagedSchemas = (
   dialect: Dialect<unknown, unknown>,
   managedSchemas: readonly string[] | undefined,
 ) =>
-  managedSchemas === undefined || dialect.supportsManagedSchemas === true
-    ? Effect.succeed(dialect)
-    : Effect.fail(
-        new ConfigurationError({
-          message: `managedSchemas is not supported by the ${dialect.name} dialect yet`,
-        }),
-      );
+  Effect.gen(function* () {
+    if (managedSchemas === undefined) {
+      return dialect;
+    }
+    const rules = dialect.managedSchemaRules;
+    if (rules === undefined) {
+      return yield* new ConfigurationError({
+        message: `managedSchemas is not supported by the ${dialect.name} dialect yet`,
+      });
+    }
+    const { noun, predefined } = rules;
+    if (predefined.length > 0 && managedSchemas.length === 0) {
+      const listed = predefined.map((name) => JSON.stringify(name)).join(", ");
+      return yield* new ConfigurationError({
+        message: `Configuration: managedSchemas cannot be empty: it must include ${listed}`,
+      });
+    }
+    const missing = predefined.filter((name) => !managedSchemas.includes(name));
+    if (missing.length > 0) {
+      const listed = missing.map((name) => JSON.stringify(name)).join(", ");
+      return yield* new ConfigurationError({
+        message: `Configuration: managedSchemas must include ${listed}: an unmanaged ${missing.join(", ")} ${noun.toLowerCase()} is not supported yet`,
+      });
+    }
+    return dialect;
+  });
 
 export type LoadedDialectModule = { readonly languageService: LanguageService | undefined } & (
   | { readonly dialect: Dialect<unknown, unknown> }

@@ -5,7 +5,9 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import type { SchemaDiffError } from "@uncutsql/core";
 import { dialect as mysql } from "@uncutsql/mysql";
+import type { Statement } from "@uncutsql/mysql";
 
 import { dialect } from "../src/index.ts";
 
@@ -79,4 +81,40 @@ test("a column CHECK that reads another column refuses that column's drop", () =
       replay("CREATE TABLE t (a INT, b INT CHECK (b > 0)); ALTER TABLE t DROP COLUMN b"),
     ),
   );
+});
+
+test("MariaDB's grammar refuses the data statements", () => {
+  for (const [source, verb] of [
+    ["DELETE FROM t", "DELETE"],
+    ["INSERT INTO t VALUES (1)", "INSERT"],
+    ["TRUNCATE TABLE t", "TRUNCATE"],
+    ["UPDATE t SET a = 1", "UPDATE"],
+  ] as const) {
+    const refused = run(Effect.result(dialect.parse(source)));
+    assert.ok(Result.isFailure(refused), source);
+    assert.match(refused.failure.message, new RegExp(`${verb} is not supported yet by MariaDB`));
+  }
+});
+
+test("a hand-built data statement fails closed in the shared walk", () => {
+  const parsed = run(dialect.parse("CREATE TABLE t (id INT)"));
+  for (const [statement, label] of [
+    [{ _tag: "Delete", table: { name: "t" } }, "DELETE FROM t"],
+    [{ _tag: "Insert", table: { name: "t" }, values: [] }, "INSERT INTO t"],
+    [{ _tag: "Truncate", table: { name: "t" } }, "TRUNCATE TABLE t"],
+    [{ _tag: "Update", assignments: [], table: { name: "t" } }, "UPDATE t"],
+  ] as const) {
+    const result = run(
+      Effect.result(dialect.toDatabaseSchema([...parsed, statement as unknown as Statement])),
+    );
+    assert.ok(Result.isFailure(result), label);
+    assert.deepEqual(
+      (result.failure as SchemaDiffError).diagnostics.map((item) => [
+        item.code,
+        item.message,
+        item.statement,
+      ]),
+      [["NotModelledYet", `${label}: data statements are not supported yet`, 1]],
+    );
+  }
 });

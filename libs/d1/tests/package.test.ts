@@ -34,6 +34,9 @@ test("the root entry point exports the record, the language service, lowering an
 test("the dialect record is named d1 and composes SQLite's members with D1's lowering", async () => {
   const { dialect, encodeMigration, lowerMigration } = await import("@uncutsql/d1");
   assert.equal(dialect.name, "d1");
+  // SQLite's flows are inherited, the capability is not.
+  assert.equal(typeof dialect.toDataFlow, "function");
+  assert.equal(dialect.supportsDataStatements, false);
   assert.equal(dialect.supportsDropGuards, true);
   assert.equal(dialect.lowerMigration, lowerMigration);
   assert.equal(dialect.encodeMigration, encodeMigration);

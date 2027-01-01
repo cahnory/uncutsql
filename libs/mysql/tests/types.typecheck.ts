@@ -20,6 +20,9 @@ import type {
   CreateView,
   createView,
   DatabaseOption,
+  DataStatement,
+  DeclareExternalTable,
+  declareExternalTable,
   DefaultAttribute,
   DropDatabase,
   DropTable,
@@ -63,6 +66,10 @@ assertType<Equal<typeof createDatabase, Codec<CreateDatabase>>>();
 assertType<Equal<typeof createTable, Codec<CreateTable>>>();
 assertType<Equal<typeof createIndex, Codec<CreateIndex>>>();
 assertType<Equal<typeof createView, Codec<CreateView>>>();
+assertType<Equal<typeof declareExternalTable, Codec<DeclareExternalTable>>>();
+assertType<
+  Equal<MysqlStatementMembers["DECLARE_EXTERNAL_TABLE"]["codec"], Codec<DeclareExternalTable>>
+>();
 assertType<Equal<typeof query, Codec<Query>>>();
 assertType<
   Equal<
@@ -73,6 +80,8 @@ assertType<
     | CreateIndex
     | CreateTable
     | CreateView
+    | DataStatement
+    | DeclareExternalTable
     | DropDatabase
     | DropTable
     | DropView

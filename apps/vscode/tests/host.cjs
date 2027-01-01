@@ -461,8 +461,16 @@ async function checks(workspaceRoot) {
   const loaded = await import(pathToFileURL(standIn.fsPath).href);
   const loadMs = performance.now() - started;
   assert.equal(typeof loaded.languageService.analyze, "function");
+  // host.cjs shares the extension's API object, so this records the warnings it shows.
+  const warnings = [];
+  const { showWarningMessage } = vscode.window;
+  vscode.window.showWarningMessage = (message, ...rest) => {
+    warnings.push(message);
+    return showWarningMessage(message, ...rest);
+  };
   await sqliteFolder();
   await postgresqlFolder();
+  await mysqlFolder(workspaceRoot);
   await scriptFolder("sqlite-script", {
     columns: { clients: ["id", "email"], drafts: ["body"] },
     tables: ["clients", "drafts", "logins", "sessions"],
@@ -482,6 +490,15 @@ async function checks(workspaceRoot) {
   await inactive();
   await standaloneDown();
   await downAnalysis();
+  // The no-service warning proves the recording works; the MySQL dialect raises none.
+  assert.ok(
+    warnings.includes("./dialect.mjs provides no UncutSQL language service"),
+    `${warnings}`,
+  );
+  assert.deepEqual(
+    warnings.filter((message) => message.includes("@uncutsql/mysql")),
+    [],
+  );
   await vscode.workspace.fs.writeFile(
     vscode.Uri.joinPath(workspaceRoot, "host-tests-passed"),
     new TextEncoder().encode(JSON.stringify({ loadMs })),
@@ -984,6 +1001,182 @@ async function postgresqlCompletion(root) {
     probe: "CREATE INDEX i ON ▮",
     tables,
   });
+}
+
+/** The MySQL fixture: one check per feature of the dialect's language service and mapping. */
+async function mysqlFolder(workspaceRoot) {
+  const root = folder("mysql");
+  const file = (path) => vscode.Uri.joinPath(root, path);
+  const open = (path) => vscode.workspace.openTextDocument(file(path));
+  const accountsPath = "schema/accounts.uncut.sql";
+  const ordersPath = "schema/orders.uncut.sql";
+  const tagsPath = "schema/tags.uncut.sql";
+  // `nickname` is added to `accounts` by another file, and referenced by a third one.
+  const nicknamePath = "schema/accounts-nickname.uncut.sql";
+  const badgesPath = "schema/badges.uncut.sql";
+  const accounts = await open(accountsPath);
+  const orders = await open(ordersPath);
+  const tags = await open(tagsPath);
+  const nickname = await open(nicknamePath);
+  const badges = await open(badgesPath);
+  const accountsText = accounts.getText();
+  const ordersText = orders.getText();
+
+  // Outline.
+  const outline = await waitFor(
+    () => symbols(accounts.uri),
+    (found) => found?.length > 0,
+    "Timed out waiting for the MySQL Outline",
+  );
+  assert.deepEqual(
+    outline.map((symbol) => [symbol.name, symbol.children.map((column) => column.name)]),
+    [["accounts", ["id", "email"]]],
+  );
+  const version = await standInVersion(workspaceRoot, "@uncutsql/mysql");
+  const { items } = await statusOf(
+    accounts.uri,
+    (found) => found.dialect.text.startsWith(`mysql ${version}`),
+    "Timed out waiting for the Dialect item of mysql",
+  );
+  assert.equal(items.dialect.severity, "information");
+
+  // Go to definition, hover and references of the foreign key, across files.
+  const fk = ordersText.indexOf("REFERENCES accounts (id)") + "REFERENCES ".length;
+  const column = fk + "accounts (".length;
+  const table = accountsText.indexOf("accounts");
+  const id = accountsText.indexOf("id int");
+  for (const [offset, declaration] of [
+    [fk, table],
+    [column, id],
+  ]) {
+    const found = await vscode.commands.executeCommand(
+      "vscode.executeDefinitionProvider",
+      orders.uri,
+      orders.positionAt(offset),
+    );
+    assert.deepEqual(found.map(spotOf), [spot(accountsPath, accountsText, declaration)]);
+  }
+  await expectHover(
+    orders,
+    fk,
+    [fk, fk + "accounts".length],
+    [`${accountsPath}:1`, "CREATE TABLE accounts ("],
+  );
+  await expectHover(
+    orders,
+    column,
+    [column, column + 2],
+    [`${accountsPath}:2`, "id int NOT NULL PRIMARY KEY"],
+  );
+  const badgesText = badges.getText();
+  await expectReferences(orders, fk, [
+    spot(badgesPath, badgesText, badgesText.indexOf("accounts")),
+    spot(ordersPath, ordersText, fk),
+    spot(accountsPath, accountsText, table),
+  ]);
+  await expectReferences(accounts, id, [
+    spot(ordersPath, ordersText, column),
+    spot(accountsPath, accountsText, id),
+  ]);
+
+  // The mapper type, with the unresolved reference resolved in the buffer: it prevents mapping.
+  const unresolved = tags.getText().indexOf("nowhere");
+  await replaceText(tags, unresolved, unresolved + "nowhere".length, "accounts");
+  try {
+    const text = await hoverShowing(accounts, accountsText.indexOf("email"), [
+      "application (typescript)",
+      "select: string",
+    ]);
+    assert.ok(text.includes("insert:") && text.includes("update:"), text);
+  } finally {
+    await replaceText(tags, unresolved, unresolved + "accounts".length, "nowhere");
+  }
+
+  // Duplicate and unresolved findings.
+  await projectChecks({
+    broken: accounts,
+    column: {
+      doc: orders,
+      from: "REFERENCES accounts (id)",
+      name: "missing",
+      to: "REFERENCES accounts (missing)",
+    },
+    duplicate: {
+      doc: accounts,
+      name: "accounts",
+      text: "CREATE TABLE accounts (id int);\n",
+      uri: file("schema/dup.uncut.sql"),
+    },
+    unresolved: { doc: tags, name: "nowhere" },
+  });
+
+  // A statement that cannot apply.
+  const failing = "ALTER TABLE accounts ADD COLUMN email text;";
+  await replaceText(accounts, accountsText.length, accountsText.length, failing);
+  const [error] = await waitForMessages(accounts.uri, vscode.DiagnosticSeverity.Error, "", 1);
+  assert.ok(error.message.includes("email"), error.message);
+  assert.ok(
+    error.range.isEqual(
+      new vscode.Range(
+        accounts.positionAt(accountsText.length),
+        accounts.positionAt(accounts.getText().length),
+      ),
+    ),
+    "the diagnostic spans the failing statement",
+  );
+  await replaceText(accounts, accountsText.length, accounts.getText().length, "");
+  await waitForMessages(accounts.uri, vscode.DiagnosticSeverity.Error, "", 0);
+
+  // Completion of a table and of a column.
+  const tables = [
+    ["accounts", accountsPath],
+    ["badges", badgesPath],
+    ["orders", ordersPath],
+    ["tags", tagsPath],
+  ];
+  await expectCompletion(orders, "CREATE INDEX i ON ▮", "Struct", tables);
+  await expectCompletion(orders, "CREATE INDEX i ON accounts (▮", "Field", [
+    ["email", accountsPath],
+    ["id", accountsPath],
+    ["nickname", nicknamePath],
+  ]);
+
+  // The column another file adds: its foreign key resolves, and its rename edits both files.
+  assert.deepEqual(severityOf(badges.uri, vscode.DiagnosticSeverity.Warning), []);
+  await renameRoundTrip({
+    at: nickname.getText().indexOf("nickname"),
+    back: "nickname",
+    doc: nickname,
+    expected: { [nicknamePath]: 2, [badgesPath]: 1 },
+    name: "handle",
+    resolves: { token: "handle)", uri: badges.uri },
+    text: "handle",
+  });
+
+  // Rename of a table, then of a column, across files.
+  await renameRoundTrip({
+    at: table,
+    back: "accounts",
+    doc: accounts,
+    // In path order, as the extension emits the files.
+    expected: { [nicknamePath]: 1, [accountsPath]: 1, [badgesPath]: 1, [ordersPath]: 1 },
+    name: "members",
+    resolves: { token: "members (id)", uri: orders.uri },
+    text: "members",
+  });
+  await renameRoundTrip({
+    at: id,
+    back: "id",
+    doc: accounts,
+    expected: { [accountsPath]: 1, [ordersPath]: 1 },
+    name: "member_id",
+    resolves: { token: "member_id)", uri: orders.uri },
+    text: "member_id",
+  });
+
+  // The view reads `orders.total`, so neither name can be renamed.
+  await expectRefusal(orders, ordersText.indexOf("orders"), "purchases", [ordersPath, "view"]);
+  await expectRefusal(orders, ordersText.indexOf("total"), "amount", [ordersPath, "view"]);
 }
 
 /**

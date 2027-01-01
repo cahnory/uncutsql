@@ -3,11 +3,10 @@
 import { Effect } from "effect";
 
 import type { Codec, EncodeError, Parsed, ParseError } from "@uncutsql/codec";
-import { statementCarrier, statementEditor } from "@uncutsql/core";
+import { fillPoint, statementCarrier, statementEditor } from "@uncutsql/core";
 import type { StatementEditing } from "@uncutsql/core";
 
 import { skipSqliteTrivia } from "./operators/trivia.ts";
-import { fillPoint } from "./phases.ts";
 import { retargetStatement } from "./retarget.ts";
 import { foldIdentifier } from "./schema-identity.ts";
 import { statementBodyRule } from "./schema-rule.ts";

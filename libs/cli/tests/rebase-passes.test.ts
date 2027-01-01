@@ -32,7 +32,7 @@ import {
 } from "./rebase-fixtures.ts";
 
 // ADR 0050 Decision 3: carried statements are compared with the target's data steps.
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   for (const action of ["keep", "skip"] as const) {
     test(`${dialect}: a concurrent write of a carried fill is asked, ${action}`, (t) => {
       const f = concurrentSteps(t, dialect, "n");
@@ -115,107 +115,125 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
 }
 
 // ADR 0050 Decision 3: carried statements are analyzed again in the regenerated migration.
-for (const action of ["skip", "keep"] as const) {
-  test(`postgresql: a retype of a column a carried fill uses is asked, ${action}`, (t) => {
-    const f = retypedFill(t);
-    const sha256 = hashMigrationPair(
-      f.read("migrations", "000002.up.sql"),
-      f.read("migrations", "000002.down.sql"),
-    );
-    f.refusesWith(f.apply, /000002\.up\.sql statement \d+: no decision: carried statement/);
-    answerCarried(f, { action: "pending" });
-    const [decision, ...others] = analyses(f);
-    assert.deepEqual(others, []);
-    assert.match(decision.id, new RegExp(`^${sha256}/up/[^/]+/analysis$`));
-    assert.equal(decision.migration, "000002.up.sql");
-    assert.match(
-      decision.message,
-      new RegExp(
-        `statement ${decision.statement} of 000002\\.up\\.sql .*Added: NeverFits x; retyped public\\.a\\.x from character varying\\(10\\) to character varying\\(3\\)\\. Removed: `,
-      ),
-    );
-    answerCarried(f, { action: "retarget", target: "id" });
-    f.refusesWith(f.apply, /retarget answers only an Undeclared<Kind> finding/);
-
-    answerCarried(f, { action });
-    if (action === "keep") {
-      f.refusesWith(
-        f.apply,
-        /carrying statements of migrations\/000002\.up\.sql \(\d+\), is refused/,
-        /000003\.up\.sql: statement \d+ writes a value that never fits/,
+for (const dialect of ["postgresql", "mysql"] as const) {
+  for (const action of ["skip", "keep"] as const) {
+    test(`${dialect}: a retype of a column a carried fill uses is asked, ${action}`, (t) => {
+      const f = retypedFill(t, dialect);
+      const sha256 = hashMigrationPair(
+        f.read("migrations", "000002.up.sql"),
+        f.read("migrations", "000002.down.sql"),
       );
-      return;
-    }
+      f.refusesWith(f.apply, /000002\.up\.sql statement \d+: no decision: carried statement/);
+      answerCarried(f, { action: "pending" });
+      const [decision, ...others] = analyses(f);
+      assert.deepEqual(others, []);
+      assert.match(decision.id, new RegExp(`^${sha256}/up/[^/]+/analysis$`));
+      assert.equal(decision.migration, "000002.up.sql");
+      assert.match(
+        decision.message,
+        new RegExp(
+          `statement ${decision.statement} of 000002\\.up\\.sql .*Added: NeverFits x; retyped ${
+            dialect === "mysql"
+              ? "a\\.x from VARCHAR\\(10\\) to VARCHAR\\(3\\)"
+              : "public\\.a\\.x from character varying\\(10\\) to character varying\\(3\\)"
+          }\\. Removed: `,
+        ),
+      );
+      answerCarried(f, { action: "retarget", target: "id" });
+      f.refusesWith(f.apply, /retarget answers only an Undeclared<Kind> finding/);
+
+      answerCarried(f, { action });
+      if (action === "keep") {
+        f.refusesWith(
+          f.apply,
+          /carrying statements of migrations\/000002\.up\.sql \(\d+\), is refused/,
+          /000003\.up\.sql: statement \d+ writes a value that never fits/,
+        );
+        return;
+      }
+      const rebased = sameBytes(f, () => {
+        const result = f.apply();
+        assert.equal(result.status, 0, result.stderr);
+        return f.snapshot("migrations") as Record<string, string>;
+      });
+      assert.equal(occurrences(rebased["000003.up.sql"]!, f.step), 0);
+      verified(f);
+    });
+  }
+}
+
+for (const dialect of ["postgresql", "mysql"] as const) {
+  test(`${dialect}: keep cannot settle a finalize question without a carried answer`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [base]);
+    f.fork();
+    // The target adds n too, so the carried fill overwrites it.
+    f.generate("target", [filled]);
+    dataMigration(f, [filled, c], { up: fill });
+    f.writeSchema(filled, c, e);
+    // The branch cannot add n again: a statement decision.
+    const apply = regenerate(f);
+    answerCarried(f, { action: "keep" });
+    const column = dialect === "mysql" ? "a\\.n" : "public\\.a\\.n";
+    const overwrites = `overwrites \`${column}\` on every row`;
+    assert.match(analyses(f)[0].message, new RegExp(`Added: ${overwrites}`));
+    f.refusesWith(
+      apply,
+      new RegExp(`${overwrites}.*\\(carried statement \\d+ of migrations/000002\\.up\\.sql\\)`),
+      /Nothing was written/,
+    );
+  });
+}
+
+for (const dialect of ["sqlite", "mysql"] as const) {
+  test(`${dialect}: a rename of a column a carried statement names is retargeted`, (t) => {
+    const f = renamedColumn(t, dialect);
+    dataMigration(f, [filled], { up: "UPDATE a SET n = x;" });
+    f.writeSchema("CREATE TABLE a (id integer, y integer, n integer);", e);
+    f.write("--write-decisions");
+    f.answer({ action: "regenerate" });
+    answerCarried(f, { action: "pending" });
+    const [decision] = analyses(f);
+    assert.match(decision.message, /Added: UndeclaredColumn: .*\bx\b/);
+    f.stops(/the decision is pending/);
+    f.refusesWith(() => f.interact("3\n3\nmissing\n"), /A retargeted statement still fails/);
+    answerCarried(f, { action: "retarget", target: "y" });
     const rebased = sameBytes(f, () => {
       const result = f.apply();
       assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Carried statement \d+ of 000002\.up\.sql/);
       return f.snapshot("migrations") as Record<string, string>;
     });
-    assert.equal(occurrences(rebased["000003.up.sql"]!, f.step), 0);
+    assert.match(rebased["000003.up.sql"]!, /UPDATE\s+"?a"?\s+SET\s+"?n"?\s*=\s*"?y"?/);
     verified(f);
   });
 }
 
-test("postgresql: keep cannot settle a finalize question without a carried answer", (t) => {
-  const f = project(t, "postgresql");
-  f.generate("migrations", [base]);
-  f.fork();
-  // The target adds n too, so the carried fill overwrites it.
-  f.generate("target", [filled]);
-  dataMigration(f, [filled, c], { up: fill });
-  f.writeSchema(filled, c, e);
-  // The branch cannot add n again: a statement decision.
-  const apply = regenerate(f);
-  answerCarried(f, { action: "keep" });
-  assert.match(analyses(f)[0].message, /Added: overwrites `public\.a\.n` on every row/);
-  f.refusesWith(
-    apply,
-    /overwrites `public\.a\.n` on every row.*\(carried statement \d+ of migrations\/000002\.up\.sql\)/,
-    /Nothing was written/,
-  );
-});
-
-test("sqlite: a rename of a column a carried statement names is retargeted", (t) => {
-  const f = renamedColumn(t, "sqlite");
-  dataMigration(f, [filled], { up: "UPDATE a SET n = x;" });
-  f.writeSchema("CREATE TABLE a (id integer, y integer, n integer);", e);
-  f.write("--write-decisions");
-  f.answer({ action: "regenerate" });
-  answerCarried(f, { action: "pending" });
-  const [decision] = analyses(f);
-  assert.match(decision.message, /Added: UndeclaredColumn: .*\bx\b/);
-  f.stops(/the decision is pending/);
-  f.refusesWith(() => f.interact("3\n3\nmissing\n"), /A retargeted statement still fails/);
-  answerCarried(f, { action: "retarget", target: "y" });
-  const rebased = sameBytes(f, () => {
-    const result = f.apply();
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Carried statement \d+ of 000002\.up\.sql/);
-    return f.snapshot("migrations") as Record<string, string>;
-  });
-  assert.match(rebased["000003.up.sql"]!, /UPDATE\s+"?a"?\s+SET\s+"?n"?\s*=\s*"?y"?/);
-  verified(f);
-});
-
 // ADR 0049 Decision 2: a retype that leaves a kept fill coercing silently adds a refusal.
-test("postgresql: rebase refuses a kept fill that the engine may now alter", (t) => {
-  const f = project(t, "postgresql");
-  f.generate("migrations", [base]);
-  f.fork();
-  guarded(f, "target", ["CREATE TABLE a (id integer, x numeric);"]);
-  dataMigration(f, [filled], { up: "UPDATE a SET n = x;" });
-  f.writeSchema("CREATE TABLE a (id integer, x numeric, n integer);");
-  assert.equal(f.rebase("--write-decisions").status, 0);
-  assert.match(analyses(f)[0].message, /Added: NoFitGuard n\b/);
-  answerCarried(f, { action: "keep" });
-  f.refusesWith(
-    () => f.rebase("--decisions", "uncutsql.rebase.json"),
-    /statement \d+:? writes a value into public\.a\.n that the engine may alter without a trace/,
-  );
-});
+for (const dialect of ["postgresql", "mysql"] as const) {
+  test(`${dialect}: rebase refuses a kept fill that the engine may now alter`, (t) => {
+    const f = project(t, dialect);
+    f.generate("migrations", [base]);
+    f.fork();
+    // MySQL's bare numeric has no fraction, so only a scale makes the fill round.
+    const numeric = dialect === "mysql" ? "numeric(12,2)" : "numeric";
+    guarded(f, "target", [`CREATE TABLE a (id integer, x ${numeric});`]);
+    dataMigration(f, [filled], { up: "UPDATE a SET n = x;" });
+    f.writeSchema(`CREATE TABLE a (id integer, x ${numeric}, n integer);`);
+    assert.equal(f.rebase("--write-decisions").status, 0);
+    assert.match(analyses(f)[0].message, /Added: NoFitGuard n\b/);
+    answerCarried(f, { action: "keep" });
+    f.refusesWith(
+      () => f.rebase("--decisions", "uncutsql.rebase.json"),
+      new RegExp(
+        `statement \\d+:? writes a value into ${dialect === "mysql" ? "" : "public\\."}a\\.n that the engine may alter without a trace`,
+      ),
+    );
+  });
+}
 
 // ADR 0050 encodings e and i (5): the retype of a column that a kept fill reads is asked.
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   test(`${dialect}: a retype of a column a kept fill reads is asked`, (t) => {
     const f = project(t, dialect);
     const step = "UPDATE a SET n = x;";
@@ -230,7 +248,11 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
     const [decision, ...others] = analyses(f);
     assert.deepEqual(others, []);
     assert.match(decision.id, /\/up\/[^/]+\/analysis$/);
-    assert.match(decision.message, /in the rebased migration.*retyped [\w.]*a\.x from integer/i);
+    const from = dialect === "mysql" ? "int" : "integer";
+    assert.match(
+      decision.message,
+      new RegExp(`in the rebased migration.*retyped [\\w.]*a\\.x from ${from}`, "i"),
+    );
     f.refuses(/000002\.up\.sql statement \d+: carried statement/);
     answerCarried(f, { action: "keep" });
     const result = f.rebase("--decisions", "uncutsql.rebase.json");

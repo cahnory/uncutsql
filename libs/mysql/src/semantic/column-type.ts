@@ -125,6 +125,7 @@ const doublePrecision = {
   kind: "real",
   precision: { digits: 53, radix: 2 },
 } as const satisfies SemanticValueDomain;
+// No `nonFinite` on either real domain: MySQL refuses NaN and infinities (ADR 0065 Decision 9.3).
 const text = { kind: "text" } as const satisfies SemanticValueDomain;
 const boolean = { kind: "boolean" } as const satisfies SemanticValueDomain;
 const binary = { kind: "binary" } as const satisfies SemanticValueDomain;
@@ -156,6 +157,16 @@ const decimal = (type: Extract<DataType, { readonly name: "decimal" }>): Mapping
 const enumeration = (type: Extract<DataType, { readonly name: "enum" | "set" }>): Mapping =>
   strict({ kind: "text", values: [...new Set(type.values)] });
 
+/**
+ * MySQL CHAR and VARCHAR lengths count characters, hence code points, not bytes. Zero is accepted
+ * and holds only the empty text; core represents that bound as a value set because maxLength is
+ * positive (ADR 0065 Decision 9.1).
+ */
+const sizedText = (type: Extract<DataType, { readonly name: "char" | "varchar" }>): Mapping =>
+  strict(
+    type.length === 0 ? { kind: "text", values: [""] } : { kind: "text", maxLength: type.length },
+  );
+
 const time: MappingOf = () => ({
   declared: opaque,
   enforcement: "enforced",
@@ -165,8 +176,9 @@ const time: MappingOf = () => ({
 
 /**
  * The semantic domain of each type name (ADR 0011, Decision 1). Modifiers that do not change the
- * domain are dropped, except `precision` and `scale` of `decimal`. `satisfies` makes a name added
- * to `typeNames` fail to compile until it is mapped.
+ * domain are dropped, except `precision` and `scale` of `decimal` and the code-point length of
+ * `char` and `varchar` (ADR 0065, Decision 9). `satisfies` makes a name added to `typeNames` fail
+ * to compile until it is mapped.
  */
 export const columnTypeMappings = {
   bigint: integers(bigint, bigintUnsigned),
@@ -177,7 +189,7 @@ export const columnTypeMappings = {
     enforcement: "advisory",
     possibleValues: [tinyint],
   }),
-  char: fixed(text),
+  char: (type) => sizedText(type as Extract<DataType, { readonly name: "char" | "varchar" }>),
   date: fixed(date),
   datetime: fixed(timestamp),
   decimal: (type) => decimal(type as Extract<DataType, { readonly name: "decimal" }>),
@@ -200,7 +212,7 @@ export const columnTypeMappings = {
   tinyint: integers(tinyint, tinyintUnsigned),
   tinytext: fixed(text),
   varbinary: fixed(binary),
-  varchar: fixed(text),
+  varchar: (type) => sizedText(type as Extract<DataType, { readonly name: "char" | "varchar" }>),
   year: fixed(year),
 } satisfies Record<TypeNameKey, MappingOf>;
 

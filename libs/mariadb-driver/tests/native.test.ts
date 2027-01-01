@@ -1488,3 +1488,22 @@ native("partial failure 9: a run waits on the lock of a session running a statem
     assert.ok(applied >= released, "the run proceeded once the lock was released");
   });
 });
+
+native("a data statement is refused before any write", async () => {
+  await withTarget(async (client, target) => {
+    const files = [
+      migrationSource({
+        down: { reason: "Fixture has no rollback SQL." },
+        id: 1,
+        up: "CREATE TABLE t (a INT);\nINSERT INTO t VALUES (1)",
+      }),
+    ];
+    assert.equal(
+      (await applyFailure(target, files, modelOf("CREATE TABLE t (a INT)"))).message,
+      "Invalid migration script: statement 2 is not allowed in a migration: INSERT INTO t VALUES (1)",
+    );
+    for (const table of ["t", "__uncutsql_migrations", "__uncutsql_progress"]) {
+      assert.equal(await tableExists(client, table), false, table);
+    }
+  });
+});

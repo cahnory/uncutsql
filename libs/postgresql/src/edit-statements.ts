@@ -5,14 +5,13 @@ import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { EncodeError, ParseError } from "@uncutsql/codec";
-import { statementCarrier, statementEditor } from "@uncutsql/core";
+import { fillPoint, statementCarrier, statementEditor } from "@uncutsql/core";
 import type { StatementEditing } from "@uncutsql/core";
 
 import { identifier } from "./codecs/lexical.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { grammar } from "./grammar.ts";
 import { skipPostgresTrivia } from "./lexer/trivia.ts";
-import { fillPoint } from "./migration/phases.ts";
 import { retargetStatement } from "./model/retarget.ts";
 import { trivia } from "./tokens.ts";
 

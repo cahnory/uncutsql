@@ -1,0 +1,607 @@
+import { Effect, Result } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import { tableKey } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseColumn,
+  DatabaseSchema,
+  DatabaseTable,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
+
+import type { DeclareExternalTable, ExternalTableElement } from "../codecs/declare-external.ts";
+import { fromDataType, toDataType } from "./data-type.ts";
+import { modelIdentity, relationIdentity, relationLabel } from "./identity.ts";
+import { compareNameParts, foldKey, isAsciiName, referencePartKey } from "./names.ts";
+import type { ModelRules } from "./profile.ts";
+import type { Report } from "./tables.ts";
+
+/*
+ * The model of `DECLARE EXTERNAL TABLE` (ADR 0065 Decision 10.4, Option A): a core `DatabaseTable`
+ * outside the managed scope, carrying only what the declaration states. It reuses the column
+ * model's type and nullability terms, but none of the managed table's machinery (`tableModel`,
+ * `tableIndexes`, `normalForm`): no indexes, no options, no charset inheritance, no derived names.
+ *
+ * A foreign key's parent match uses the `properties.columns` keys exactly: ordered keys and
+ * arity, nothing derived.
+ */
+
+/**
+ * The model of an external table declaration, reporting its diagnostics. A column keeps its
+ * declared name, its key is the folded name, and only an explicit `NOT NULL` constrains it; an
+ * inline or table key becomes an unnamed `PrimaryKey` or `Unique` constraint whose `columns` are
+ * the folded column keys in written order, the primary key first.
+ *
+ * The declaration is validated over its folded column keys once every element is read, so a key
+ * may name a later column. As in the managed table model, only the first primary key is kept (later
+ * ones are reported and dropped), and every column a kept key names must be declared.
+ */
+export const externalTableModel = (
+  statement: DeclareExternalTable,
+  report: Report,
+  rules: ModelRules,
+): DatabaseTable => {
+  const identity = relationIdentity(statement.database, statement.name);
+  const label = `External table ${relationLabel(identity)}`;
+  const columns: DatabaseColumn[] = [];
+  const keys: Constraint[] = [];
+  const key = (kind: "PrimaryKey" | "Unique", names: readonly string[]) =>
+    keys.push({ kind, properties: { columns: names.map(foldKey) } });
+  for (const element of statement.elements) {
+    if (element._tag !== "Column") {
+      key(element._tag, element.columns);
+      continue;
+    }
+    const columnKey = foldKey(element.name);
+    const dataType = toDataType(element.type, rules.charsets);
+    if (Result.isFailure(dataType)) {
+      report("InvalidDataType", `Column ${element.name}: ${dataType.failure.message}`, columnKey);
+    }
+    columns.push({
+      constraints: element.notNull === true ? [{ kind: "NotNull", properties: {} }] : [],
+      dataType: Result.isSuccess(dataType) ? dataType.success : null,
+      key: columnKey,
+      name: element.name,
+    });
+    if (element.key !== undefined) {
+      key(element.key === "PRIMARY KEY" ? "PrimaryKey" : "Unique", [element.name]);
+    }
+  }
+  const declared = new Set(columns.map((column) => column.key));
+  let primary: Constraint | undefined;
+  const uniques: Constraint[] = [];
+  for (const item of keys) {
+    if (item.kind !== "PrimaryKey") {
+      uniques.push(item);
+    } else if (primary === undefined) {
+      primary = item;
+    } else {
+      report("MultiplePrimaryKeys", `${label} declares more than one PRIMARY KEY`);
+    }
+  }
+  const known = (owner: string, item: Constraint) => {
+    for (const name of item.properties["columns"] as readonly string[]) {
+      if (!declared.has(name)) {
+        report(
+          "UnknownColumn",
+          `${owner} of ${label.toLowerCase()} refers to unknown column ${name}`,
+        );
+      }
+    }
+  };
+  if (primary !== undefined) {
+    known("The primary key", primary);
+  }
+  for (const item of uniques) {
+    known("A unique key", item);
+  }
+  return {
+    columns,
+    constraints: [...(primary === undefined ? [] : [primary]), ...uniques],
+    identity,
+    name: identity.name,
+    options: {},
+  };
+};
+
+/** The seed tables of a replay: the proven ones, and the refused ones with why. */
+export interface SeedTables {
+  readonly refused: readonly { readonly identity: TableIdentity; readonly reason: string }[];
+  readonly tables: readonly DatabaseTable[];
+}
+
+/**
+ * Sorts the seed tables of a per-call `externals` option by the caller's declaration proof. A
+ * proven table wins its key over later duplicates; a refused one takes no key and is returned
+ * with the proof's error message. Only table seeds are read.
+ */
+export const seedTablesOf = (
+  seeds: readonly DatabaseTable[],
+  prove: (table: DatabaseTable) => Effect.Effect<unknown, { readonly message: string }>,
+): Effect.Effect<SeedTables> =>
+  Effect.gen(function* () {
+    const seen = new Set<string>();
+    const refused: { identity: TableIdentity; reason: string }[] = [];
+    const tables: DatabaseTable[] = [];
+    for (const table of seeds) {
+      const key = tableKey(table.identity);
+      if (seen.has(key)) {
+        continue;
+      }
+      const proof = yield* Effect.result(prove(table));
+      if (Result.isFailure(proof)) {
+        refused.push({ identity: table.identity, reason: proof.failure.message });
+        continue;
+      }
+      seen.add(key);
+      tables.push(table);
+    }
+    return { refused, tables };
+  });
+
+/**
+ * The primary or unique key of the declaration on exactly `columns`, in the written order and
+ * arity (ADR 0065 Decision 10.4, Option A), if one exists. The keys are full-column ordered
+ * column keys, so no permutation, leading subset, prefix, functional or mixed part, or nonunique
+ * key satisfies a reference, and no implicit primary-key resolution applies: MySQL authored
+ * foreign keys name their referenced columns explicitly.
+ */
+export const externalKey = (
+  table: DatabaseTable,
+  columns: readonly string[],
+): Constraint | undefined =>
+  table.constraints.find((item) => {
+    if (item.kind !== "PrimaryKey" && item.kind !== "Unique") {
+      return false;
+    }
+    const key = isRecord(item.properties) ? item.properties["columns"] : undefined;
+    return (
+      Array.isArray(key) &&
+      key.length === columns.length &&
+      key.every((column, index) => column === columns[index])
+    );
+  });
+
+/** Whether the declaration carries such a key (`externalKey`). */
+const hasExternalKey = (table: DatabaseTable, columns: readonly string[]): boolean =>
+  externalKey(table, columns) !== undefined;
+
+/**
+ * Reports why a foreign key's reference to the external table `parent` does not resolve, with the
+ * diagnostics `checkReference` gives for a managed parent: every referenced column must be
+ * declared, the column counts must agree, and the referenced columns must be a declared primary or
+ * unique key exactly, in order and arity (`hasExternalKey`).
+ */
+export const checkExternalReference = (
+  constraint: Constraint,
+  parent: DatabaseTable,
+  report: Report,
+): void => {
+  const label = relationLabel(parent.identity);
+  const referenced = constraint.properties["referencedColumns"] as readonly string[];
+  const absent = referenced.find((name) => !parent.columns.some((column) => column.key === name));
+  if (absent !== undefined) {
+    report("UndeclaredColumn", `${absent} is not a column of ${label}`, absent, {
+      column: absent,
+      table: parent.identity,
+    });
+  } else if (referenced.length !== (constraint.properties["columns"] as readonly string[]).length) {
+    report("IncompatibleChange", "the foreign key and its reference differ in column count");
+  } else if (!hasExternalKey(parent, referenced)) {
+    report(
+      "MissingReferencedKey",
+      `table ${label} has no primary key or unique index on (${referenced.join(", ")})`,
+    );
+  }
+};
+
+/**
+ * The reached external declarations a reference resolves against, indexed by exact
+ * table key and by a case-folded key of database and name. Both keep the first declaration of a
+ * key, as a managed relation keeps its first CREATE TABLE.
+ */
+export interface VisibleExternals {
+  readonly byCaseKey: ReadonlyMap<string, DatabaseTable>;
+  readonly byKey: ReadonlyMap<string, DatabaseTable>;
+}
+
+/**
+ * A declaration event of the document, dated by its statement position: an authored
+ * external table declaration or a managed relation declaration (CREATE TABLE, CREATE VIEW, RENAME
+ * TABLE destination). Forward-reference decisions use only the events later than the reference,
+ * so an earlier declaration that a DROP or RENAME removed cannot suppress a forward external.
+ */
+export interface DeclarationEvent {
+  readonly external: boolean;
+  readonly identity: TableIdentity;
+  readonly position: number;
+}
+
+/**
+ * What a reference resolves against beyond the managed tables: the reached external
+ * declarations; the case-folded database-and-name keys of the live managed relations and views,
+ * which take precedence over any external lookup so the base managed diagnostic is preserved; and
+ * the document's dated declaration events, with the referencing statement's position, for
+ * forward-reference decisions.
+ */
+export interface ReferenceContext {
+  /**
+   * The exact-keyed visible seeds whose database may alias a live managed namespace, mapped to
+   * that namespace's spelling. An exact reference to such a seed is
+   * ambiguous — it may name the managed database's object — and is refused with the dedicated
+   * diagnostic before any validation attribution or use recording. Absent when no seed is
+   * ambiguous; the ambiguity clears when the namespace is dropped.
+   */
+  readonly ambiguousSeeds?: ReadonlyMap<string, string>;
+  readonly events: readonly DeclarationEvent[];
+  readonly externals: VisibleExternals;
+  readonly managedCaseKeys: ReadonlySet<string>;
+  readonly position: number;
+  /**
+   * Records a foreign key's use of the external table it resolved against, with the referenced
+   * columns (ADR 0038 Decision 1). Absent when no callback was given.
+   */
+  readonly recordUse?: (table: DatabaseTable, columns: readonly string[]) => void;
+}
+
+/**
+ * The fail-closed reference key of an identity: each part folds with the proven ASCII fold when it
+ * is pure ASCII and keeps its exact spelling when it carries any non-ASCII character, because no
+ * non-ASCII fold is proven (MySQL stores ΟΣ as οσ where JavaScript folds to ος, and İ as i where
+ * JavaScript produces i+U+0307). Exact non-ASCII spellings match; unproven non-ASCII aliases do
+ * not.
+ */
+export const externalReferencePartKey = (identity: TableIdentity): string =>
+  JSON.stringify([
+    identity.schema === undefined ? null : referencePartKey(identity.schema),
+    referencePartKey(identity.name),
+  ]);
+
+/**
+ * The external tables of a whole model as the externals and declaration events a reference
+ * resolves against, the first declaration of a key winning.
+ */
+export const modelExternals = (
+  model: DatabaseSchema,
+): { readonly events: readonly DeclarationEvent[]; readonly externals: VisibleExternals } => {
+  const byKey = new Map<string, DatabaseTable>();
+  const byCaseKey = new Map<string, DatabaseTable>();
+  const events: DeclarationEvent[] = [];
+  for (const table of model.externals?.tables ?? []) {
+    const key = tableKey(table.identity);
+    if (!byKey.has(key)) {
+      byKey.set(key, table);
+    }
+    const folded = externalReferencePartKey(table.identity);
+    if (!byCaseKey.has(folded)) {
+      byCaseKey.set(folded, table);
+    }
+    events.push({ external: true, identity: table.identity, position: 0 });
+  }
+  return { events, externals: { byCaseKey, byKey } };
+};
+
+/**
+ * The declaration-registry key of an identity: the database exact and the name by
+ * `referencePartKey`. It equals `relationCaseKey` for ASCII names, and never folds a non-ASCII
+ * one.
+ */
+export const externalDeclarationKey = (identity: TableIdentity): string =>
+  JSON.stringify([identity.schema ?? null, referencePartKey(identity.name)]);
+
+/** Whether an identity carries a non-ASCII part — the parts no proven fold may change. */
+const hasNonAsciiPart = (identity: TableIdentity): boolean =>
+  (identity.schema !== undefined && !isAsciiName(identity.schema)) || !isAsciiName(identity.name);
+
+/** The side of a possible non-ASCII alias that carries the non-ASCII spelling. */
+export type NonAsciiAliasCandidate =
+  | { readonly candidate: TableIdentity; readonly kind: "declaration" }
+  | { readonly kind: "target" };
+
+/**
+ * Whether an unresolved qualified reference may alias an external declaration: neither part is
+ * proven distinct and at least one is unproven (`compareNameParts`). Exact and ASCII case
+ * variant matches must already be handled. The result names the side that carries the non-ASCII
+ * spelling.
+ */
+export const nonAsciiAliasCandidate = (
+  externals: VisibleExternals,
+  events: readonly DeclarationEvent[],
+  identity: TableIdentity,
+): NonAsciiAliasCandidate | undefined => {
+  const externalEvents = events.filter((event) => event.external);
+  if (externals.byKey.size === 0 && externalEvents.length === 0) {
+    return undefined; // purely managed document: managed behavior untouched
+  }
+  if (identity.schema === undefined) {
+    return undefined; // unqualified references stay in the connection database
+  }
+  const schema = identity.schema;
+  const key = tableKey(identity);
+  const folded = externalReferencePartKey(identity);
+  const declared = [
+    ...[...externals.byKey.values()].map((table) => table.identity),
+    ...externalEvents.map((event) => event.identity),
+  ];
+  const candidate = declared.find((item) => {
+    if (
+      item.schema === undefined ||
+      tableKey(item) === key ||
+      externalReferencePartKey(item) === folded
+    ) {
+      return false; // exact pairs resolved and proven variants reported before this check runs
+    }
+    const schemaRelation = compareNameParts(schema, item.schema);
+    const nameRelation = compareNameParts(identity.name, item.name);
+    return (
+      schemaRelation !== "distinct" &&
+      nameRelation !== "distinct" &&
+      (schemaRelation === "unproven" || nameRelation === "unproven")
+    );
+  });
+  if (candidate === undefined) {
+    return undefined;
+  }
+  return hasNonAsciiPart(identity) ? { kind: "target" } : { candidate, kind: "declaration" };
+};
+
+/**
+ * The reason that ends the `UnprovenCaseAlias` message, after a clause naming the reference, as
+ * in `refers to table ext.οσ ${reason}`.
+ */
+export const nonAsciiAliasReason = (
+  alias: NonAsciiAliasCandidate,
+  identity: TableIdentity,
+): string =>
+  alias.kind === "target"
+    ? "whose spelling carries non-ASCII characters and matches no declaration exactly: no Unicode fold is proven, so a possible case alias is refused; write the exact stored spelling"
+    : `which matches no declaration exactly; database ${identity.schema} declares the non-ASCII spelling ${relationLabel(alias.candidate)}, which no proven fold can compare, so a possible case alias is refused; write the exact stored spelling`;
+
+/**
+ * The reached external declaration whose database and name spellings differ only by case from
+ * `identity`, if one exists. An exact-key match is a resolution, not a variant, and is left to
+ * the caller, which looks it up first. Detection uses the fail-closed part key: an ASCII part
+ * folds provenly, a non-ASCII part must match exactly, so an unproven non-ASCII alias is not
+ * reported as a case variant — the caller refuses it with the dedicated diagnostic instead.
+ */
+export const caseVariantExternal = (
+  externals: VisibleExternals,
+  identity: TableIdentity,
+): DatabaseTable | undefined =>
+  externals.byKey.has(tableKey(identity))
+    ? undefined
+    : externals.byCaseKey.get(externalReferencePartKey(identity));
+
+/**
+ * The forward-reference decision for a target at `position`: the earliest later
+ * external declaration whose database and name case-match the target, with whether any later
+ * external declaration matches its exact key. `undefined` when no later external declaration
+ * case-matches, or when a later managed declaration case-matches — a managed declaration, reached
+ * or not, keeps the base managed behavior and its forward leniency. Matching uses the fail-closed
+ * part key, so a non-ASCII alias of a later declaration is not a forward case variant — the
+ * caller refuses it with the dedicated diagnostic instead.
+ */
+export const forwardExternalDeclaration = (
+  events: readonly DeclarationEvent[],
+  position: number,
+  identity: TableIdentity,
+): { readonly event: DeclarationEvent; readonly exact: boolean } | undefined => {
+  const folded = externalReferencePartKey(identity);
+  const later = events.filter(
+    (event) => event.position > position && externalReferencePartKey(event.identity) === folded,
+  );
+  if (later.some((event) => !event.external)) {
+    return undefined;
+  }
+  const external = later.filter((event) => event.external);
+  const first = external[0];
+  return first === undefined
+    ? undefined
+    : {
+        event: first,
+        exact: external.some((event) => tableKey(event.identity) === tableKey(identity)),
+      };
+};
+
+// From the model back to the AST.
+
+const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/**
+ * The constraints of an external table in canonical order: the primary key first, the `UNIQUE`
+ * constraints in model order. The sort is stable, so nothing else moves.
+ */
+const primaryKeyFirst = (constraints: readonly Constraint[]): readonly Constraint[] =>
+  constraints.toSorted(
+    (left, right) => Number(right?.kind === "PrimaryKey") - Number(left?.kind === "PrimaryKey"),
+  );
+
+/**
+ * The external tables in canonical order: by table key, each with its primary key
+ * first and its `UNIQUE` constraints in model order; columns keep their model order. This is the
+ * only ordering the writer and the round-trip comparator canonicalize.
+ */
+export const orderExternalTables = (tables: readonly DatabaseTable[]): readonly DatabaseTable[] =>
+  tables
+    .toSorted((left, right) => compareCodePoints(tableKey(left.identity), tableKey(right.identity)))
+    .map((table) =>
+      Array.isArray(table.constraints)
+        ? { ...table, constraints: primaryKeyFirst(table.constraints) }
+        : table,
+    );
+
+/**
+ * The external tables of a model as a comparable value: canonical order with the primary key
+ * first, and an empty index list dropped (ADR 0020) — the only canonicalization the round-trip
+ * proofs apply.
+ */
+export const comparableExternalTables = (schema: DatabaseSchema): SchemaValue => {
+  const comparable = (table: DatabaseTable) => {
+    const { indexes, ...rest } = table;
+    return (indexes?.length ? { ...rest, indexes } : rest) as unknown as SchemaValue;
+  };
+  return orderExternalTables(schema.externals?.tables ?? []).map(
+    comparable,
+  ) as unknown as SchemaValue;
+};
+
+/**
+ * The qualified identity of an external table model: no catalog, a database and a name equal to
+ * the table name. An unqualified identity is refused, as the model refuses an unqualified
+ * declaration — the connection database is always managed.
+ */
+const externalIdentityOf = (
+  table: DatabaseTable,
+): Effect.Effect<{ readonly database: string; readonly name: string }, EncodeError> => {
+  const identity = modelIdentity(table);
+  return identity?.schema === undefined
+    ? refuse(
+        "Database model contains an external table identity unsupported by the subset: no catalog, a database and a name equal to the table name",
+      )
+    : Effect.succeed({ database: identity.schema, name: identity.name });
+};
+
+/**
+ * The `DECLARE EXTERNAL TABLE` of an external table model, strictly validated: a qualified
+ * identity with no catalog and a name equal to the table name, empty options, no indexes, columns
+ * in model order carrying only an empty-property `NotNull` constraint, and only unnamed
+ * `PrimaryKey` and `Unique` constraints whose single nonempty `properties.columns` string array
+ * resolves to declared folded column keys, each named at most once. A key column is written with
+ * the declared spelling of the column it resolves to, not its folded key. Content a declaration
+ * cannot carry — options, indexes, named or part-based constraints, repeated, malformed or
+ * ambiguous keys, unsupported types — fails with `EncodeError`.
+ */
+export const externalTableSyntax = (
+  table: DatabaseTable,
+  rules: ModelRules,
+): Effect.Effect<DeclareExternalTable, EncodeError> =>
+  Effect.gen(function* () {
+    const { database, name } = yield* externalIdentityOf(table);
+    const label = `External table ${database}.${name}`;
+    if (!isRecord(table.options) || Object.keys(table.options).length) {
+      return yield* refuse(`${label} has options, which a declaration cannot carry`);
+    }
+    if (table.indexes !== undefined && (!Array.isArray(table.indexes) || table.indexes.length)) {
+      return yield* refuse(`${label} has indexes, which a declaration cannot carry`);
+    }
+    if (!Array.isArray(table.columns) || !Array.isArray(table.constraints)) {
+      return yield* refuse(`${label} has malformed columns or constraints`);
+    }
+    // The declared spelling of each folded column key, so a key is written as its column is
+    // declared. A key that names no declared column, or one that two columns share, is refused.
+    const declared = new Map<string, string>();
+    const elements: ExternalTableElement[] = [];
+    for (const column of table.columns as readonly DatabaseColumn[]) {
+      if (!isRecord(column)) {
+        return yield* refuse(`${label} has a column key that is not its folded name`);
+      }
+      if (typeof column.name !== "string" || column.key !== foldKey(column.name)) {
+        return yield* refuse(`${label} has a column key that is not its folded name`);
+      }
+      if (declared.has(column.key)) {
+        return yield* refuse(`${label} has two columns with the key ${column.key}`);
+      }
+      declared.set(column.key, column.name);
+      if (!Array.isArray(column.constraints)) {
+        return yield* refuse(`${label}: column ${column.name} has malformed constraints`);
+      }
+      if (
+        column.constraints.length > 1 ||
+        column.constraints.some(
+          (item) =>
+            !isRecord(item) ||
+            item.kind !== "NotNull" ||
+            !isRecord(item.properties) ||
+            Object.keys(item.properties).length,
+        )
+      ) {
+        return yield* refuse(
+          `${label}: column ${column.name} can only have one unnamed NOT NULL constraint`,
+        );
+      }
+      const type = fromDataType(column.dataType);
+      if (Result.isFailure(type)) {
+        return yield* refuse(`${label}: column ${column.name}: ${type.failure.message}`);
+      }
+      const { charset, collation } = type.success;
+      if (
+        (charset !== undefined || collation !== undefined) &&
+        !rules.charsets.isCanonicalPair(charset, collation)
+      ) {
+        return yield* refuse(
+          `${label}: column ${column.name} has an unsupported charset or collation: both are needed, canonical and consistent`,
+        );
+      }
+      elements.push({
+        _tag: "Column",
+        name: column.name,
+        ...(column.constraints.length ? { notNull: true as const } : {}),
+        type: type.success,
+      });
+    }
+    // The keys, the primary key first and the `UNIQUE` constraints in model order, each writing
+    // its folded column keys as the declared spelling of the column they resolve to.
+    let primary: ExternalTableElement | undefined;
+    const uniques: ExternalTableElement[] = [];
+    for (const item of primaryKeyFirst(table.constraints)) {
+      const properties: unknown = isRecord(item) ? item.properties : undefined;
+      const columns = isRecord(properties) ? properties["columns"] : undefined;
+      if (
+        (item?.kind !== "PrimaryKey" && item?.kind !== "Unique") ||
+        !isRecord(properties) ||
+        Object.keys(properties).length !== 1 ||
+        !Array.isArray(columns) ||
+        !columns.length ||
+        !columns.every((column) => typeof column === "string")
+      ) {
+        return yield* refuse(`${label} can only have unnamed PRIMARY KEY and UNIQUE constraints`);
+      }
+      const repeated = columns.find((key, index) => columns.indexOf(key) !== index);
+      if (repeated !== undefined) {
+        return yield* refuse(
+          `${label} has a key naming the column ${String(repeated)} more than once`,
+        );
+      }
+      const names: string[] = [];
+      for (const key of columns) {
+        const spelling = declared.get(key as string);
+        if (spelling === undefined) {
+          return yield* refuse(`${label} has a key on undeclared column ${String(key)}`);
+        }
+        names.push(spelling);
+      }
+      const element: ExternalTableElement = { _tag: item.kind, columns: names };
+      if (item.kind === "PrimaryKey") {
+        if (primary !== undefined) {
+          return yield* refuse(`${label} declares more than one PRIMARY KEY`);
+        }
+        primary = element;
+      } else {
+        uniques.push(element);
+      }
+    }
+    elements.push(...(primary === undefined ? [] : [primary]), ...uniques);
+    return { _tag: "DeclareExternalTable", database, elements, name };
+  });
+
+/**
+ * The `DECLARE EXTERNAL TABLE` statements of a model, including a JSON-restored one, in canonical
+ * order: the tables by key, each with its primary key first and its `UNIQUE` constraints in model
+ * order. Content that a declaration cannot carry fails with `EncodeError`.
+ */
+export const externalStatements = (
+  model: DatabaseSchema,
+  rules: ModelRules,
+): Effect.Effect<readonly DeclareExternalTable[], EncodeError> =>
+  Effect.gen(function* () {
+    const tables = model.externals?.tables ?? [];
+    for (const table of tables) {
+      yield* externalIdentityOf(table);
+    }
+    return yield* Effect.forEach(orderExternalTables(tables), (table) =>
+      externalTableSyntax(table, rules),
+    );
+  });

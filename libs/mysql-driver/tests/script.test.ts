@@ -3,8 +3,10 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { checkScript, splitScript } from "@uncutsql/mysql-driver";
+import { checkScript, mysqlProfile, splitScript } from "@uncutsql/mysql-driver";
 import type { MysqlExecutionError, ScriptStatement } from "@uncutsql/mysql-driver";
+
+import { scriptProtocol, statementTargets } from "../src/script.ts";
 
 const split = (source: string) => Effect.runSync(splitScript(source)).map(({ sql }) => sql);
 const check = (source: string): readonly ScriptStatement[] => Effect.runSync(checkScript(source));
@@ -109,12 +111,49 @@ test("refuses every other statement", () => {
     "CALL p()",
     "DO 1",
     "PREPARE s FROM 'SELECT 1'",
-    "INSERT INTO t VALUES (1)",
-    "UPDATE t SET a = 1",
-    "DELETE FROM t",
+    "INSERT t VALUES (1)",
+    "INSERT IGNORE INTO t VALUES (1)",
+    "INSERT LOW_PRIORITY INTO t VALUES (1)",
+    "INSERT INTO t VALUE (1)",
+    "INSERT INTO t SET a = 1",
+    "INSERT INTO t SELECT a FROM u",
+    "INSERT INTO t (SELECT a FROM u)",
+    "INSERT INTO t (a) SELECT a FROM u",
+    "INSERT INTO t TABLE u",
+    "INSERT INTO t WITH c AS (SELECT 1) SELECT * FROM c",
+    "INSERT INTO t PARTITION (p0) VALUES (1)",
+    "INSERT INTO t VALUES (1) AS new",
+    "INSERT INTO t VALUES (1) ON DUPLICATE KEY UPDATE a = 2",
+    "INSERT INTO t VALUES (1) RETURNING a",
+    "INSERT INTO t VALUES (1),",
+    "REPLACE INTO t VALUES (1)",
+    "UPDATE IGNORE t SET a = 1",
+    "UPDATE LOW_PRIORITY t SET a = 1",
+    "UPDATE t, u SET t.a = u.a",
+    "UPDATE t JOIN u ON t.a = u.a SET t.a = 1",
+    "UPDATE t PARTITION (p0) SET a = 1",
+    "UPDATE t SET a = 1 ORDER BY a",
+    "UPDATE t SET a = 1 WHERE a = 2 LIMIT 1",
+    // `UPDATE … RETURNING` is not refused here: the server refuses that clause with a syntax error.
+    "UPDATE t SET t.order = 1 ORDER BY a",
+    "DELETE IGNORE FROM t",
+    "DELETE QUICK FROM t",
+    "DELETE t FROM t",
+    "DELETE FROM t, u USING t",
+    "DELETE FROM t USING t",
+    "DELETE FROM t AS x",
+    "DELETE FROM t PARTITION (p0)",
+    "DELETE FROM t ORDER BY a",
+    "DELETE FROM t WHERE a = 1 LIMIT 1",
+    "DELETE FROM t WHERE t.limit = 1 LIMIT 1",
+    "TRUNCATE t, u",
+    "TRUNCATE TABLE t CASCADE",
     "SELECT 1",
     "GRANT ALL ON *.* TO u",
     "CREATE USER u",
+    // DECLARE EXTERNAL stays out of the script allowlist: externals are declared in the desired
+    // model, never executed as migration SQL.
+    "DECLARE EXTERNAL TABLE app.t (id INT)",
   ];
   for (const sql of refused) {
     assert.match(
@@ -123,6 +162,52 @@ test("refuses every other statement", () => {
       sql,
     );
   }
+});
+
+test("allows the single-table data statements and names what they write", () => {
+  const statements = check(
+    [
+      "INSERT INTO t VALUES (1, 'a;b'), (2, ')')",
+      "insert into app.`T x` (a, b) values (1, (2))",
+      "UPDATE T SET a = a + 1, b = 'limit' WHERE (a > 0)",
+      "UPDATE app.t AS x SET x.a = 1",
+      "UPDATE t SET t.order = 1 WHERE t.limit = 2",
+      "UPDATE t SET returning = 1 WHERE returning = 2",
+      "DELETE FROM t",
+      "DELETE FROM app.t WHERE a = 1",
+      "DELETE FROM t WHERE t.order = 1",
+      "TRUNCATE t",
+      "TRUNCATE TABLE app.t",
+    ].join(";\n"),
+  );
+  assert.deepEqual(
+    statements.map(({ write }) => write),
+    [
+      { table: "t" },
+      { database: "app", table: "T x" },
+      { table: "T" },
+      { database: "app", table: "t" },
+      { table: "t" },
+      { table: "t" },
+      { table: "t" },
+      { database: "app", table: "t" },
+      { table: "t" },
+      undefined,
+      undefined,
+    ],
+  );
+});
+
+test("refuses data statements on the uncutsql tables", () => {
+  for (const sql of [
+    "INSERT INTO __uncutsql_migrations VALUES (1)",
+    "UPDATE `__uncutsql_progress` SET statements_done = 0",
+    "DELETE FROM app.__UNCUTSQL_PROGRESS",
+    "TRUNCATE TABLE __uncutsql_migrations",
+  ]) {
+    assert.match(failure(checkScript(sql)), /cannot access the uncutsql table __uncutsql_/, sql);
+  }
+  assert.match(failure(checkScript("DELETE FROM __uncutsql_x")), /reserved identifier/);
 });
 
 test("recognizes the exact guard forms of Decision 4", () => {
@@ -134,28 +219,85 @@ test("recognizes the exact guard forms of Decision 4", () => {
       "DROP TABLE audit",
     ].join(";\n"),
   );
-  assert.deepEqual(table?.guard, { constraint: "__uncutsql_guard_1", table: "audit" });
-  assert.deepEqual(column?.guard, { constraint: "__uncutsql_guard_2", table: "app.account" });
-  assert.deepEqual(quoted?.guard, { constraint: "`__uncutsql_guard_10`", table: "`app`.`a b`" });
+  assert.deepEqual(table?.guard, {
+    constraint: "__uncutsql_guard_1",
+    kind: "drop",
+    table: "audit",
+  });
+  assert.deepEqual(column?.guard, {
+    constraint: "__uncutsql_guard_2",
+    kind: "drop",
+    table: "app.account",
+  });
+  assert.deepEqual(quoted?.guard, {
+    constraint: "`__uncutsql_guard_10`",
+    kind: "drop",
+    table: "`app`.`a b`",
+  });
+});
+
+test("recognizes the type-change guard and the DROP CHECK that removes guards", () => {
+  const statements = check(
+    [
+      "ALTER TABLE app.t ADD CONSTRAINT __uncutsql_guard_1 CHECK (CAST(`c` AS SIGNED) = `c` AND `c` <> ')')",
+      "alter table `a b` add constraint `__uncutsql_guard_2` check ((a > 0) OR b = 'x (')",
+      "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_3 CHECK (TRUE)",
+      "ALTER TABLE t DROP CHECK __uncutsql_guard_1, DROP CHECK __uncutsql_guard_2, MODIFY COLUMN c SMALLINT",
+      "ALTER TABLE `app`.`t` DROP CHECK `__uncutsql_guard_3`",
+    ].join(";\n"),
+  );
+  assert.deepEqual(
+    statements.map(({ guard }) => guard),
+    [
+      { constraint: "__uncutsql_guard_1", kind: "type_change", table: "app.t" },
+      { constraint: "`__uncutsql_guard_2`", kind: "type_change", table: "`a b`" },
+      { constraint: "__uncutsql_guard_3", kind: "type_change", table: "t" },
+      undefined,
+      undefined,
+    ],
+  );
 });
 
 test("refuses near-miss guard forms", () => {
   const nearMisses = [
     "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_0 CHECK (FALSE)",
-    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_x CHECK (FALSE)",
-    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (TRUE)",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_x CHECK (TRUE)",
     "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE), DROP COLUMN a",
-    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a IS NOT NULL)",
-    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a + 1 IS NULL)",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a > 0), DROP COLUMN a",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a > 0) foo",
     "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (__uncutsql_x IS NULL)",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (a > __uncutsql_guard_2)",
     "ALTER TABLE audit ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE) ENFORCED",
-    "ALTER TABLE audit DROP CHECK __uncutsql_guard_1",
+    "ALTER TABLE audit ADD CONSTRAINT __uncutsql_other CHECK (a > 0)",
+    "ALTER TABLE audit DROP CHECK __uncutsql_other",
+    "ALTER TABLE audit DROP CHECK __uncutsql_guard_0",
+    "ALTER TABLE audit DROP CHECK (__uncutsql_guard_1)",
+    "ALTER TABLE audit DROP INDEX __uncutsql_guard_1",
+    "ALTER TABLE audit DROP CONSTRAINT __uncutsql_guard_1",
     "ALTER TABLE __uncutsql_x ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)",
+    "ALTER TABLE __uncutsql_x DROP CHECK __uncutsql_guard_1",
     "CREATE TABLE t (a INT, CONSTRAINT __uncutsql_guard_1 CHECK (FALSE))",
   ];
   for (const sql of nearMisses) {
-    assert.match(failure(checkScript(sql)), /reserved identifier/, sql);
+    assert.match(failure(checkScript(sql)), /reserved identifier|uncutsql table/, sql);
   }
+});
+
+test("refuses the type-change guard and DROP CHECK without data statements", () => {
+  const withoutData = scriptProtocol(mysqlProfile.trivia, false);
+  for (const sql of [
+    "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (a > 0)",
+    "ALTER TABLE t DROP CHECK __uncutsql_guard_1, MODIFY COLUMN c SMALLINT",
+  ]) {
+    assert.match(failure(withoutData.checkScript(sql)), /reserved identifier/, sql);
+  }
+  // The drop guards of Decision 4 are recognized as before.
+  assert.equal(
+    Effect.runSync(
+      withoutData.checkScript("ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)"),
+    )[0]?.guard?.kind,
+    "drop",
+  );
 });
 
 test("refuses the history and progress tables and other reserved identifiers", () => {
@@ -176,4 +318,57 @@ test("refuses the history and progress tables and other reserved identifiers", (
     check("CREATE TABLE t (a VARCHAR(9) DEFAULT '__uncutsql_x') -- __uncutsql_y").length,
     1,
   );
+});
+
+const temporaryStatements = [
+  "ALTER TABLE t RENAME COLUMN c TO __uncutsql_old_c",
+  "RENAME TABLE app.t TO app.`__UNCUTSQL_OLD_t`",
+  "CREATE TABLE t (a INT, CONSTRAINT __uncutsql_old_t_chk CHECK (a > 0))",
+  "ALTER TABLE t DROP INDEX __uncutsql_old_k, DROP COLUMN __uncutsql_old_c",
+  "CREATE VIEW v AS SELECT __uncutsql_old_c FROM __uncutsql_old_t",
+  "DROP VIEW __uncutsql_old_v",
+  "DROP TABLE __uncutsql_old_t",
+  "INSERT INTO __uncutsql_old_t (__uncutsql_old_c) VALUES (1)",
+  "UPDATE t SET c = __uncutsql_old_c",
+  "UPDATE app.__uncutsql_old_t SET a = 1",
+  "DELETE FROM __uncutsql_old_t WHERE __uncutsql_old_c IS NULL",
+  "TRUNCATE TABLE __uncutsql_old_t",
+  "ALTER TABLE __uncutsql_old_t ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)",
+  "ALTER TABLE t ADD CONSTRAINT __uncutsql_guard_2 CHECK (__uncutsql_old_c IS NULL)",
+  "ALTER TABLE __uncutsql_old_t ADD CONSTRAINT __uncutsql_guard_3 CHECK (__uncutsql_old_c < 9)",
+  "ALTER TABLE __uncutsql_old_t DROP CHECK __uncutsql_guard_3",
+];
+
+test("allows temporary names in every statement form", () => {
+  const statements = check(temporaryStatements.join(";\n"));
+  assert.equal(statements.length, temporaryStatements.length);
+  assert.deepEqual(
+    statements.flatMap(({ guard }) => (guard === undefined ? [] : [guard.kind])),
+    ["drop", "drop", "type_change"],
+  );
+  assert.deepEqual(statements[9]?.write, { database: "app", table: "__uncutsql_old_t" });
+  assert.deepEqual(statementTargets("RENAME TABLE t TO __uncutsql_old_t", "app"), {
+    databases: [],
+    relations: ["<default>.t", "<default>.__uncutsql_old_t"],
+  });
+});
+
+test("refuses temporary names without data statements", () => {
+  const withoutData = scriptProtocol(mysqlProfile.trivia, false);
+  for (const sql of temporaryStatements) {
+    assert.match(failure(withoutData.checkScript(sql)), /reserved identifier/, sql);
+  }
+});
+
+test("keeps the other reserved names refused beside temporary ones", () => {
+  for (const sql of [
+    "UPDATE __uncutsql_migrations SET a = __uncutsql_old_a",
+    "ALTER TABLE __uncutsql_old_t RENAME TO __uncutsql_progress",
+    "ALTER TABLE t RENAME COLUMN __uncutsql_old_c TO __uncutsql_new_c",
+    "ALTER TABLE t DROP COLUMN __uncutsql_old",
+    "ALTER TABLE __uncutsql_old_t DROP INDEX __uncutsql_guard_1",
+    "CREATE TABLE __uncutsql_old_t (a INT, CONSTRAINT __uncutsql_guard_1 CHECK (FALSE))",
+  ]) {
+    assert.match(failure(checkScript(sql)), /reserved identifier|uncutsql table/, sql);
+  }
 });

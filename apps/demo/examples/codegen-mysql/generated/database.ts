@@ -13,17 +13,20 @@ export interface AccountsTable {
     "display_name": GeneratedAlways<string | null>;
     "email": string;
     "id": Generated<AccountsId>;
+    "initial": Generated<"">;
     "plan": Generated<"free" | "pro">;
     "public_id": Generated<string>;
     "updated_at": Generated<Date>;
 }
 
 export interface OrdersTable {
+    "code": Generated<"">;
     "customer_id": AccountsId;
     "id": Generated<OrdersId>;
     "note": Generated<string | null>;
     "placed_on": Generated<Date>;
     "reviewer_id": Generated<AccountsId | null>;
+    "score": Generated<number>;
     "total": string;
 }
 

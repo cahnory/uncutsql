@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { NotModelledYet, OpaqueStatement, replayProbesAfter } from "@uncutsql/core";
 import type { Dialect, ProbeReplay } from "@uncutsql/core";
+import { dialect as mysql } from "@uncutsql/mysql";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
@@ -70,6 +71,7 @@ const memoParse = <A, E>(parse: (sql: string) => Effect.Effect<A, E>) => {
 };
 
 const parsers = {
+  mysql: memoParse((sql: string) => mysql.parse(sql)),
   postgresql: memoParse((sql: string) => postgresql.parse(sql)),
   sqlite: memoParse((sql: string) => sqlite.parse(sql)),
 };
@@ -137,9 +139,13 @@ const withSetupCache = <Ast, Plan, E extends Error, R>(
 
 /**
  * A replayer for the forms of one dialect. PostgreSQL replays each setup once through `replayAfter`;
- * SQLite has none and replays each probe with `replayProbe`.
+ * SQLite and MySQL have none and replay each probe with `replayProbe`.
  */
 const replayers = {
+  mysql: () => {
+    const cached = withSetupCache(mysql, parsers.mysql);
+    return (setup, options) => replayProbesAfter(cached, setup, options);
+  },
   postgresql: () => {
     const cached = withSetupCache(postgresql, parsers.postgresql);
     return (setup, options) => replayProbesAfter(cached, setup, options);
@@ -207,10 +213,23 @@ const classify = (replay: ProbeReplay): ProbeModel => {
   }
 };
 
+/**
+ * Static stand-in for the native-only {{secondConnectionId}} token: the safe literal 1. The native
+ * runner renders the real connection id into the probe; static analysis renders 1 instead, so the
+ * token never reaches a dialect parser. Every other token is left byte-identical.
+ */
+const renderSecondConnectionId = (sql: string): string =>
+  sql.replaceAll("{{secondConnectionId}}", "1");
+
+/** SQLite and PostgreSQL keep their SQL byte-identical: the token is a MySQL harness concept. */
+const identitySql = (sql: string): string => sql;
+
+type Render = (sql: string) => string;
+
 /** Replays one probe; a failure or a defect is its outcome, so one probe never stops a run. */
-const replayOutcome = (replay: ProbeReplayer, probe: string): ProbeModel => {
+const replayOutcome = (replay: ProbeReplayer, probe: string, render: Render): ProbeModel => {
   try {
-    const result = Effect.runSync(Effect.result(replay(probe)));
+    const result = Effect.runSync(Effect.result(replay(render(probe))));
     return Result.isSuccess(result) ? classify(result.success) : failureOf(result.failure);
   } catch (error) {
     return failureOf(error);
@@ -223,8 +242,8 @@ const replayOutcome = (replay: ProbeReplayer, probe: string): ProbeModel => {
  */
 const replaysBySetup = new WeakMap<() => Replayer, Map<string, ProbeReplayer>>();
 
-const replayFor = (item: Item, newReplay: () => Replayer): ProbeReplayer => {
-  const setup = item.setup ?? "";
+const replayFor = (item: Item, newReplay: () => Replayer, render: Render): ProbeReplayer => {
+  const setup = render(item.setup ?? "");
   const oneDocument = item.oneDocument === true;
   const bySetup = replaysBySetup.get(newReplay) ?? new Map<string, ProbeReplayer>();
   replaysBySetup.set(newReplay, bySetup);
@@ -243,8 +262,9 @@ const modelOf = (
   item: Item,
   parsed: readonly boolean[],
   newReplay: () => Replayer,
+  render: Render,
 ): readonly ProbeModel[] => {
-  const replay = replayFor(item, newReplay);
+  const replay = replayFor(item, newReplay, render);
   let blocked: ProbeModel | undefined;
   return item.probes.map((probe, index) => {
     if (!parsed[index]) {
@@ -253,7 +273,7 @@ const modelOf = (
     if (blocked) {
       return blocked;
     }
-    const model = replayOutcome(replay, probe);
+    const model = replayOutcome(replay, probe, render);
     if (model.outcome === "blocked by setup") {
       blocked = model;
     }
@@ -268,13 +288,16 @@ export const statusOf = (parsed: readonly boolean[]): Status =>
 export const analyzeCatalog = (catalog: Catalog): SectionResult[] => {
   const parse = parsers[catalog.dialect];
   const newReplay = replayers[catalog.dialect];
+  // Static analysis only: the native runner renders the real id, here the token becomes the literal
+  // 1 before parse and replay. MySQL only; SQLite/PostgreSQL and every other token stay identical.
+  const render = catalog.dialect === "mysql" ? renderSecondConnectionId : identitySql;
   return catalog.sections.map((section) => ({
     items: section.items.map((item) => {
-      const parsed = item.probes.map((probe) => parses(parse, probe));
-      const refused = (item.rejects ?? []).map((reject) => !parses(parse, reject));
+      const parsed = item.probes.map((probe) => parses(parse, render(probe)));
+      const refused = (item.rejects ?? []).map((reject) => !parses(parse, render(reject)));
       return {
         item,
-        model: modelOf(item, parsed, newReplay),
+        model: modelOf(item, parsed, newReplay, render),
         parsed,
         refused,
         status: statusOf(parsed),

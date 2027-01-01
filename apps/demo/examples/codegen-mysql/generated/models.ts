@@ -15,10 +15,11 @@ export class Accounts extends Model.Class<Accounts>("accounts")({
     ["active"]: sqlField(Schema.Finite, Schema.optionalKey(Schema.Finite), Schema.optionalKey(Schema.Finite)),
     ["created_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date)),
     ["display_name"]: sqlField(Schema.Union([Schema.String, Schema.Null]), Schema.optionalKey(Schema.Never), Schema.optionalKey(Schema.Never)),
-    ["email"]: sqlField(Schema.String, Schema.String, Schema.optionalKey(Schema.String)),
+    ["email"]: sqlField(Schema.String, Schema.String.check(Schema.isMaxCodePoints(320)), Schema.optionalKey(Schema.String.check(Schema.isMaxCodePoints(320)))),
     ["id"]: sqlField(AccountsId, Schema.optionalKey(AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295))), Schema.optionalKey(AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)))),
+    ["initial"]: sqlField(Schema.Literal(""), Schema.optionalKey(Schema.Literal("")), Schema.optionalKey(Schema.Literal(""))),
     ["plan"]: sqlField(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")])), Schema.optionalKey(Schema.Union([Schema.Literal("free"), Schema.Literal("pro")]))),
-    ["public_id"]: sqlField(Schema.String, Schema.optionalKey(Schema.String), Schema.optionalKey(Schema.String)),
+    ["public_id"]: sqlField(Schema.String, Schema.optionalKey(Schema.String.check(Schema.isMaxCodePoints(36))), Schema.optionalKey(Schema.String.check(Schema.isMaxCodePoints(36)))),
     ["updated_at"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date))
 }) {
 }
@@ -27,11 +28,13 @@ export const OrdersId = canonicalBrand(Schema.Finite, "[\"column\",null,null,nul
 export type OrdersId = typeof OrdersId.Type;
 
 export class Orders extends Model.Class<Orders>("orders")({
+    ["code"]: sqlField(Schema.Literal(""), Schema.optionalKey(Schema.Literal("")), Schema.optionalKey(Schema.Literal(""))),
     ["customer_id"]: sqlField(AccountsId, AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)), Schema.optionalKey(AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)))),
     ["id"]: sqlField(OrdersId, Schema.optionalKey(OrdersId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295))), Schema.optionalKey(OrdersId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)))),
     ["note"]: sqlField(Schema.Union([Schema.String, Schema.Null]), Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])), Schema.optionalKey(Schema.Union([Schema.String, Schema.Null]))),
     ["placed_on"]: sqlField(Schema.Date, Schema.optionalKey(Schema.Date), Schema.optionalKey(Schema.Date)),
     ["reviewer_id"]: sqlField(Schema.Union([AccountsId, Schema.Null]), Schema.optionalKey(Schema.Union([AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)), Schema.Null])), Schema.optionalKey(Schema.Union([AccountsId.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(4294967295)), Schema.Null]))),
+    ["score"]: sqlField(Schema.Finite, Schema.optionalKey(Schema.Finite), Schema.optionalKey(Schema.Finite)),
     ["total"]: sqlField(Schema.String, Schema.String.check(Schema.isPattern(/^(?=[+-]?\.?\d)[+-]?0*\d{0,10}(?:\.\d{0,2})?$/)), Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=[+-]?\.?\d)[+-]?0*\d{0,10}(?:\.\d{0,2})?$/))))
 }) {
 }

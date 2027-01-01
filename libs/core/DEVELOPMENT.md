@@ -121,12 +121,11 @@ writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI loc
   `DuplicateColumn` for external tables. Externals are exempt from `UndeclaredNamespace`.
 - `diffDatabases` ignores externals, so no procedure targets one.
 - `externalObjects(...models)` lists each external once, with a label for diagnostics.
-- `checkManagedScope(model, managedSchemas)` compares catalog names, case-sensitively, with the
+- `checkManagedScope(model, { names, rules })` compares catalog names, case-sensitively, with the
   model's namespaces: `UnmanagedSchema` (a namespace missing from the list) and
-  `ManagedSchemaNotCreated` (a listed schema other than `public` that the model does not have).
-  The caller validates the shape of the list.
-- `Dialect.supportsManagedSchemas`: when absent or `false`, the caller refuses a list of managed
-  schemas. No dialect sets it yet.
+  `ManagedSchemaNotCreated` (a listed name, not in `rules.predefined`, that the model does not
+  have). `rules.noun` names the scope in both. The caller validates the shape of the list.
+- `Dialect.managedSchemaRules`: when absent, the caller refuses a list of managed schemas.
 - SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse non-empty externals in
   `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
 - Publications, wrappers and servers ([ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md)
@@ -806,6 +805,18 @@ Decided by [ADR 0055](../../docs/adr/0055-model-coverage.md) Decision 2.
 - `retypedColumns(original, current)` takes a data statement and the schema before it (`StatementAt`) in two places, and returns a `TypeChange` per column it reads or writes in both whose `dataType` differs, as the schema diff compares it (encoding e).
 - `Dialect.carryStatements?(up, carried, inPlace?)` first replaces each `InPlaceCarry.replaces` statement of `up` with the carried one (`StatementEditing.intoTargetOf` aligns a temporary target name; a repeated `replaces` is `DuplicateEdit`), then replaces the fill placeholder line of `up` with the original text of the `CarriedSource` statements, first token through terminator. `statementCarrier(editing, fillPoint)` implements it over the same `StatementEditing` as `statementEditor`; a bad index is `StatementEditError` `OutOfRange`.
 
+### Migrated subjects and fill lines
+
+`src/phases.ts` holds what dialects share of the expand, fill and contract layout ([ADR 0065](../../docs/adr/0065-mysql-foundations.md) Decision 2.4):
+
+- `migratedOf(migration, keys)`: the subjects (removals answered `migrate`, then migrated type changes, enum labels included), what a down re-creates, and the migrated tables and columns under the dialect's `MigratedKeys`; `undefined` when the layout does not apply.
+- `fillSubjects(subjects, names, labels?)`: the subject names, from the dialect's `FillNames` (relation label, names at the fill point). Enum labels only with `labels`.
+- `fillLine(subject, state)`: the comment line; each run of line breaks becomes one space. SQLite replaces each character before calling it.
+- `relaxedConstraints(constraints, kind, kept)`: drops `Check`, `NotNull`, `PrimaryKey`, `References` and `Unique`, except the `kept` ones.
+- `placeViews(creates, placement)`: the views expand creates and those that wait for contract, because their name is held or they read, directly or through a view, what contract changes. SQLite and MySQL use it.
+
+Each dialect keeps its AST or model, identifier folding, naming, table-level constraints and the plan itself.
+
 `DiffDiagnostic.missing` names the object an `Undeclared<Kind>` failure misses when `table` and `column` do not (for example a foreign key's parent, reported on the referencing table). The dialect sets and reads it, so a `retarget` edit takes the diagnostic as replay reported it. SQLite, D1, libSQL and PostgreSQL implement the member; MySQL, MariaDB and DuckDB do not yet.
 
 ### Extract
@@ -1096,6 +1107,14 @@ decisions line, answered entries sorted by key. Generate's `MigrationDecisions` 
 `StatementFlow = DataFlow | StructureFlow`, produced by the optional `Dialect.toDataFlow`. Core
 reads only these values.
 
+A column read may have a `version` (its doc comment is the contract). `statementGroups` and
+`superficiallyEqual` substitute the named value before anything reads the flow, so no other code
+knows versions.
+
+Of the dialects' lowering helpers, `opaque` is shared. `columnRefs`, `tables`, `same`, guard
+recognition and structure steps stay in each dialect: they key, normalize and recognize by the
+dialect's names and AST, so one copy would change PostgreSQL's or SQLite's flows.
+
 ### Several flows per statement
 
 [ADR 0054 Decision 2](../../docs/adr/0054-postgresql-queries-and-data-statements.md#decision-2--several-flows-per-statement-one-snapshot).
@@ -1131,6 +1150,14 @@ classification, the checks and the cost preview all read flows through it.
   - The pair's `Convert`, inside the fallback `Case` too, has the kind
     `typeChange.conversionKind` states, so adding or removing a cast makes it authored.
   - The fallback `Case`'s test is only checked to read the converted column alone.
+  - A dialect with implicit conversions writes a fallback before converting. An `update` of its
+    own table with a `Filtered` shape and no side write is plumbing when one assignment writes the
+    answered literal (by value or text) into the converted column, the condition reads only that
+    column, every other assignment writes a column to itself, and the next flow is that column's
+    `type_change` guard. The expected content then includes `Convert(Case[literal under a test of
+    the column], else: column)`, and a column assigned to itself keeps `Case[column], else:
+    column`. Such an `update` is also harmless (`harmlessWrites`): finalize and `generate` ask no
+    overwrite question about it, its answer being the fallback.
   - `Opaque` is authored, an unmodeled default included.
 - `superficiallyEqual` is structural equality ignoring location and assignment order. It is false
   when either flow holds an unmodeled part (an `Opaque` value anywhere in its assignments, an
@@ -1294,7 +1321,8 @@ statement order. `statement` is 0-based as in the flow; numbers inside `text` ar
   strongest `blocks`. None for a table the file created.
 - A lock line lists the later statements that write the table (data writes, side writes, rewrites;
   guards excluded); a database lock lists those writing any table. A write to an unknown table counts
-  for every lock.
+  for every lock. A `Lock` with `held: "statement"` ends with its statement: it gets a line at each statement taking it
+  (none for a table the file created), with no later-writes list and no effect on the other locks.
 
 ## Language service contract
 
@@ -1338,7 +1366,7 @@ Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).
   `validateDatabase` reports `DuplicateExternal` (`Duplicate role|database|tablespace <name>`).
   `changedExternals` lists them after the other kinds (`role`, `database`, `tablespace`, keyed by
   name); `decodeDatabaseSchema` validates them and `$database.environment`.
-- `checkManagedScope(model, managedSchemas?)`: the schema checks run only with the list; the
+- `checkManagedScope(model, managed?)`: the schema checks run only with the list and rules; the
   `UnmanagedClusterObject` check always runs, one diagnostic per distinct (kind, name, action) of
   `environment.changes`, because Decision 2.4 must hold whether or not `managedSchemas` is set.
   `toDesiredSchema` therefore always calls it.

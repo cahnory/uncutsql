@@ -12,6 +12,7 @@ import {
   eventTriggerObjects,
   extensionObjects,
   externalObjects,
+  fillPoint,
   foreignDataLabel,
   foreignDataObjects,
   functionLabel,
@@ -31,6 +32,7 @@ import {
   securityLabelObjects,
   statisticsObjects,
   subscriptionObjects,
+  temporaryName,
   textSearchLabel,
   textSearchObjects,
   transformObjects,
@@ -52,15 +54,7 @@ import type { CreateVirtualTable } from "./codecs/create-virtual-table.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import { sqliteModel } from "./database.ts";
 import type { SqliteModel, SqliteModelObject } from "./database.ts";
-import {
-  expandTable,
-  fillLine,
-  fillPoint,
-  migratedOf,
-  placeViews,
-  relaxedTable,
-  temporaryName,
-} from "./phases.ts";
+import { expandTable, fillLines, migratedOf, placeViews, relaxedTable } from "./phases.ts";
 import type { TableExpansion } from "./phases.ts";
 import { planDeclarations } from "./plan-declarations.ts";
 import { resolveProcedures } from "./procedures.ts";
@@ -1656,8 +1650,8 @@ const lowerMigrationOf = (
     const fill = migrated && {
       expand: expand.length,
       subjects: [
-        ...migrated.recreated.map((subject) => fillLine(subject, "is re-created empty")),
-        ...migrated.subjects.map(({ column, table }) => {
+        ...fillLines(migrated.recreated, "is re-created empty"),
+        ...fillLines(migrated.subjects, "still holds the old values", (table, column) => {
           const key = tableKey(table);
           const target = renamed.get(key);
           const current =
@@ -1665,10 +1659,10 @@ const lowerMigrationOf = (
             (target === undefined ? table : { ...table, name: foldIdentifier(target) });
           const temporary =
             column && expansions.get(tableKey(current))?.temporary.get(foldIdentifier(column));
-          return fillLine(
-            { ...(column === undefined ? {} : { column: temporary ?? column }), table: current },
-            "still holds the old values",
-          );
+          return {
+            ...(column === undefined ? {} : { column: temporary ?? column }),
+            table: current,
+          };
         }),
       ],
     };

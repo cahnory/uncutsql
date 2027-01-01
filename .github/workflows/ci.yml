@@ -80,9 +80,9 @@ jobs:
           command: node scripts/test-groups.ts ${{ matrix.test-group }}
           force: ${{ inputs.force-check == true }}
 
-      # Only the MySQL and MariaDB packages, in the rest group, use the native test servers. Another
-      # group's tests would download them themselves. On main, a skipped check still caches them
-      # when they are not cached yet, for the pull requests to find.
+      # Only the MySQL and MariaDB packages and syntax-coverage's native MySQL tests, in the rest
+      # group, use the native test servers. Another group's tests would download them themselves.
+      # On main, a skipped check still caches them when they are not cached yet, for pull requests.
       - name: Native test servers
         if: matrix.test-group == 'rest' && (steps.earlier.outputs.skip != 'true' || github.ref == 'refs/heads/main')
         uses: ./.github/actions/native-servers

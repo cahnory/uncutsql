@@ -110,12 +110,20 @@ test("externalObjects lists each external once", () => {
   );
 });
 
+const postgresql = (...names: string[]) =>
+  ({ names, rules: { noun: "Schema", predefined: ["public"] } }) as const;
+
 test("checkManagedScope compares catalog names", () => {
   const model: DatabaseSchema = { namespaces: namespaces("public", "App"), tables: [] };
-  assert.deepEqual(checkManagedScope(model, ["public", "App"]), []);
-  assert.deepEqual(checkManagedScope(base, ["public"]), []);
+  assert.deepEqual(checkManagedScope(model, postgresql("public", "App")), []);
+  assert.deepEqual(checkManagedScope(base, postgresql("public")), []);
+  // A predefined name exists without a schema file creating it.
+  assert.deepEqual(checkManagedScope({ tables: [] }, postgresql("public")), []);
   assert.deepEqual(
-    checkManagedScope(model, ["public", "app"]).map(({ code, message }) => [code, message]),
+    checkManagedScope(model, postgresql("public", "app")).map(({ code, message }) => [
+      code,
+      message,
+    ]),
     [
       [
         "UnmanagedSchema",
@@ -123,6 +131,56 @@ test("checkManagedScope compares catalog names", () => {
       ],
       ["ManagedSchemaNotCreated", "Schema app is in managedSchemas but no schema file creates it"],
     ],
+  );
+});
+
+test("checkManagedScope with MySQL rules: no predefined names, Database noun", () => {
+  const mysql = (...names: string[]) =>
+    ({ names, rules: { noun: "Database", predefined: [] } }) as const;
+  const created: DatabaseSchema = { namespaces: namespaces("app"), tables: [] };
+  // Connection only: nothing created, so the empty list manages the connection database alone.
+  assert.deepEqual(checkManagedScope({ tables: [] }, mysql()), []);
+  assert.deepEqual(checkManagedScope(created, mysql("app")), []);
+  // A created database outside the list is unmanaged, with the Database noun.
+  assert.deepEqual(
+    checkManagedScope(created, mysql()).map(({ code, message }) => [code, message]),
+    [
+      [
+        "UnmanagedSchema",
+        "Database app is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external",
+      ],
+    ],
+  );
+  // A listed database must be created by a schema file.
+  assert.deepEqual(
+    checkManagedScope({ tables: [] }, mysql("app")).map(({ code, message }) => [code, message]),
+    [
+      [
+        "ManagedSchemaNotCreated",
+        "Database app is in managedSchemas but no schema file creates it",
+      ],
+    ],
+  );
+  // `public` has no exemption without the PostgreSQL rules, created or listed.
+  assert.deepEqual(
+    checkManagedScope({ namespaces: namespaces("public"), tables: [] }, mysql()).map(
+      ({ code }) => code,
+    ),
+    ["UnmanagedSchema"],
+  );
+  assert.deepEqual(
+    checkManagedScope({ tables: [] }, mysql("public")).map(({ code, message }) => [code, message]),
+    [
+      [
+        "ManagedSchemaNotCreated",
+        "Database public is in managedSchemas but no schema file creates it",
+      ],
+    ],
+  );
+  // Names stay case-sensitive catalog names.
+  assert.deepEqual(
+    checkManagedScope(created, mysql("App")).map(({ code }) => code),
+    ["UnmanagedSchema", "ManagedSchemaNotCreated"],
   );
 });
 
@@ -184,7 +242,7 @@ test("checkManagedScope reports unmanaged cluster objects with or without manage
     "Database d is altered by the schema files; roles, databases and tablespaces are not managed: alter it in a migration",
     "Parameter work_mem is altered by the schema files; cluster settings are not managed: alter it in a migration",
   ];
-  for (const managed of [undefined, ["public"]]) {
+  for (const managed of [undefined, postgresql("public")]) {
     const found = checkManagedScope(model, managed);
     assert.deepEqual(
       found.map((item) => item.message),

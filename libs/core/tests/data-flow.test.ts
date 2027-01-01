@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { flowDiagnostic, superficiallyEqual } from "../src/data-flow.ts";
+import { flowDiagnostic, isExpected, superficiallyEqual } from "../src/data-flow.ts";
 import {
+  checkDataFlows,
   classifyFlows,
   generatedColumns,
   overlappingWrites,
@@ -608,4 +609,139 @@ test("only the copy of a rebuild is keyed, by the rebuilt table", () => {
   };
   assert.equal(keyed(create, copy(), renamed), undefined);
   assert.equal(keyed(copy(), swap), undefined);
+});
+
+// The fallback of an implicit conversion: an UPDATE in the source type, then its guard.
+const retyped = schema(table("users", { age: "integer", at: "text", id: "integer", name: "text" }));
+const unretyped = schema(table("users", { age: "text", at: "text", id: "integer", name: "text" }));
+const implicit: TypeChangeSupport = { ...typeChange, conversionKind: () => "implicit" };
+const answered = [typeAnswer({ fallback: { literal: 7 } })];
+const filtered = (reads = "age"): DataFlow["rows"] => ({
+  shape: {
+    _tag: "Filtered",
+    condition: { _tag: "OpaqueCondition", reads: [{ column: reads, table: users }] },
+  },
+  sources: [users],
+});
+const update = (
+  over: Partial<DataFlow> = {},
+  written: ValueExpression = { _tag: "Literal", value: "7" },
+) =>
+  flow({
+    assignments: [
+      { column: "age", value: written },
+      { column: "at", value: column("at") },
+    ],
+    rows: filtered(),
+    target: users,
+    write: "update",
+    ...over,
+  });
+const guard = (guarded = "age"): DataFlow =>
+  flow({
+    guard: { column: guarded, kind: "type_change", table: users },
+    statement: 2,
+    target: users,
+    write: "none",
+  });
+const classes = (
+  flows: readonly StatementFlow[],
+  support = implicit,
+  decisions: readonly MigrationDecision[] = answered,
+) =>
+  classifyFlows({ after: retyped, before: unretyped, decisions, flows, typeChange: support }).map(
+    (item) => item.class,
+  );
+
+test("the fallback UPDATE before its guard is plumbing", () => {
+  assert.deepEqual(classes([update(), guard()]), ["plumbing", "plumbing"]);
+  // A number source holds the answer by value.
+  assert.equal(classes([update({}, { _tag: "Literal", value: 7 }), guard()])[0], "plumbing");
+});
+
+test("the fallback UPDATE asks no overwrite question", () => {
+  const harmless = (written: ValueExpression) =>
+    checkDataFlows({
+      after: retyped,
+      answers: answered,
+      flows: [update({}, written), guard()],
+      schema: unretyped,
+      typeChange: implicit,
+    }).harmlessWrites;
+  assert.deepEqual(harmless({ _tag: "Literal", value: "7" }), [
+    { columns: "every column", statement: 1 },
+  ]);
+  assert.notDeepEqual(harmless({ _tag: "Literal", value: "8" })[0]!.columns, "every column");
+});
+
+test("a fallback UPDATE that differs from the generated one is authored", () => {
+  const between: DataFlow = flow({ statement: 2, target: users, write: "delete" });
+  const cases: Readonly<Record<string, readonly StatementFlow[]>> = {
+    "a guard further on": [update(), between, guard()],
+    "a guard of another column": [update(), guard("at")],
+    "another column read": [update({ rows: filtered("id") }), guard()],
+    "another literal": [update({}, { _tag: "Literal", value: "8" }), guard()],
+    "a second written column": [
+      update({
+        assignments: [
+          { column: "age", value: { _tag: "Literal", value: 7 } },
+          { column: "at", value: column("name") },
+        ],
+      }),
+      guard(),
+    ],
+    "a side write": [update({ sideWrites: [{ name: "audit" }] }), guard()],
+    "no condition": [update({ rows: { shape: { _tag: "Total" }, sources: [users] } }), guard()],
+    "no guard": [update()],
+  };
+  for (const [name, flows] of Object.entries(cases)) {
+    assert.equal(classes(flows)[0], "authored", name);
+  }
+  assert.equal(classes([update(), guard()], typeChange)[0], "authored", "an explicit conversion");
+  assert.equal(classes([update(), guard()], implicit, [])[0], "authored", "no answer");
+});
+
+test("the content a fallback UPDATE and its conversion leave is expected", () => {
+  const input = (support: TypeChangeSupport) => ({
+    after: retyped,
+    before: unretyped,
+    decisions: answered,
+    flows: [],
+    typeChange: support,
+  });
+  const [usersBefore, usersAfter] = [unretyped.tables[0]!, retyped.tables[0]!];
+  const change = (name: string) => ({
+    after: {
+      column: usersAfter.columns.find((item) => item.key === name)!,
+      schema: retyped,
+      table: usersAfter,
+    },
+    before: {
+      column: usersBefore.columns.find((item) => item.key === name)!,
+      schema: unretyped,
+      table: usersBefore,
+    },
+  });
+  const filled = (name: string, literal: number): ValueExpression => ({
+    _tag: "Case",
+    branches: [
+      branch(
+        { _tag: "OpaqueCondition", reads: [{ column: "age", table: users }] },
+        name === "age" ? { _tag: "Literal", value: literal } : column(name),
+      ),
+    ],
+    else: column(name),
+  });
+  const converted = (value: ValueExpression): ValueExpression => ({
+    ...(convert(value) as Extract<ValueExpression, { _tag: "Convert" }>),
+    kind: "implicit",
+  });
+  const expected = (support: TypeChangeSupport, name: string, value: ValueExpression) =>
+    isExpected(input(support), change(name), value, { column: name, table: users });
+  assert.ok(expected(implicit, "age", converted(filled("age", 7))));
+  assert.ok(!expected(implicit, "age", converted(filled("age", 8))));
+  assert.ok(!expected(typeChange, "age", converted(filled("age", 7))));
+  // A column the UPDATE assigns to itself keeps its value.
+  assert.ok(expected(implicit, "at", filled("at", 7)));
+  assert.ok(!expected(typeChange, "at", filled("at", 7)));
 });

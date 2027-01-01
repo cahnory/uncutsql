@@ -4,14 +4,16 @@
  */
 import {
   columnsRead,
+  compose,
+  composeCondition,
   conditionValues,
   generatedColumns,
+  readsIn,
   relations,
   statementGroups,
 } from "./data-flow.ts";
 import type {
   ColumnRef,
-  Condition,
   DataFlow,
   RowShape,
   StatementFlow,
@@ -76,78 +78,6 @@ export type FoldState = ReadonlyMap<string, Readonly<TableState>>;
 type Read = (ref: ColumnRef) => ValueExpression | undefined;
 
 const unknown: ValueExpression = { _tag: "Opaque", reads: [] };
-
-/** Each column the values read, once. */
-const readsIn = (values: readonly ValueExpression[]): readonly ColumnRef[] => {
-  const found = new Map<string, ColumnRef>();
-  for (const { column, table } of values.flatMap(columnsRead)) {
-    found.set(JSON.stringify([tableKey(table), column]), { column, table });
-  }
-  return [...found.values()];
-};
-
-const composeReads = (reads: readonly ColumnRef[], read: Read): readonly ColumnRef[] =>
-  readsIn(reads.map((ref) => read(ref) ?? unknown));
-
-/** `value` with each column it reads replaced by that column's content. */
-const compose = (value: ValueExpression, read: Read): ValueExpression => {
-  switch (value._tag) {
-    case "Column": {
-      return read(value) ?? unknown;
-    }
-    case "Opaque": {
-      return { _tag: "Opaque", reads: composeReads(value.reads, read) };
-    }
-    case "Convert": {
-      return { ...value, value: compose(value.value, read) };
-    }
-    case "Call": {
-      return { ...value, args: value.args.map((arg) => compose(arg, read)) };
-    }
-    case "Case": {
-      return {
-        _tag: "Case",
-        branches: value.branches.map((branch) => ({
-          // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
-          then: compose(branch.then, read),
-          when: composeCondition(branch.when, read),
-        })),
-        else: compose(value.else, read),
-      };
-    }
-    default: {
-      return value;
-    }
-  }
-};
-
-const composeCondition = (condition: Condition, read: Read): Condition => {
-  switch (condition._tag) {
-    case "IsNull": {
-      return { ...condition, value: compose(condition.value, read) };
-    }
-    case "Compare": {
-      return {
-        ...condition,
-        left: compose(condition.left, read),
-        right: compose(condition.right, read),
-      };
-    }
-    case "And":
-    case "Or": {
-      return {
-        ...condition,
-        conditions: condition.conditions.map((item) => composeCondition(item, read)),
-      };
-    }
-    case "Not": {
-      return { _tag: "Not", condition: composeCondition(condition.condition, read) };
-    }
-    case "OpaqueCondition": {
-      return { _tag: "OpaqueCondition", reads: composeReads(condition.reads, read) };
-    }
-  }
-};
 
 const composeShape = (shape: RowShape, read: Read): RowShape =>
   shape._tag === "Filtered"
@@ -615,6 +545,7 @@ export const foldFlows = (
 
 /**
  * Folds the flows of one file, in order, from `schema`, the schema the file starts from. Each read
- * of a statement, by any of its flows, sees the content from before the statement.
+ * of a statement, by any of its flows, sees the content from before the statement, or with a
+ * `version` the value an earlier assignment of its flow gave.
  */
 export const composeFlows = (input: FoldInput): NetFlow => foldFlows(input);

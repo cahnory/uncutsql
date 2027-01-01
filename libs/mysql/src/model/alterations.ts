@@ -6,6 +6,7 @@ import type {
   DatabaseColumn,
   DatabaseIndex,
   DatabaseTable,
+  MissingObject,
   SchemaValue,
 } from "@uncutsql/core";
 
@@ -29,6 +30,7 @@ import {
   primaryKeyModel,
   sortColumnConstraints,
 } from "./constraints.ts";
+import type { ReferenceContext } from "./externals.ts";
 import {
   charsetOption,
   charsetOptions,
@@ -119,8 +121,11 @@ export const describeAction = (action: AlterTableAction): string => {
   }
 };
 
-/** The name of the existing column an action targets. */
-const targetOf = (action: AlterTableAction): string | undefined => {
+/**
+ * The name of the existing column an action targets, as it is before the statement. Exported
+ * module-internally for the language service.
+ */
+export const targetOf = (action: AlterTableAction): string | undefined => {
   switch (action._tag) {
     case "ModifyColumn":
       return action.column.name;
@@ -160,7 +165,14 @@ const needsPrefix = (column: DatabaseColumn): boolean => {
 const columnsOf = (item: Constraint, key: "columns" | "referencedColumns"): readonly string[] =>
   item.properties[key] as readonly string[];
 
-const referencesTable = (item: Constraint, table: DatabaseTable): boolean =>
+/**
+ * Whether a constraint references `table`. Exported module-internally for the internal data
+ * resolution (`model/data-resolution.ts`); not re-exported by the package index.
+ */
+export const referencesTable = (
+  item: Constraint,
+  table: Pick<DatabaseTable, "identity">,
+): boolean =>
   item.kind === "ForeignKey" &&
   tableKey(
     relationIdentity(
@@ -202,25 +214,45 @@ export const renameReferencedColumns = (
 /**
  * The table after the actions of one statement, or `undefined` after reporting why the statement
  * cannot apply. `declared` are all the declared tables, this one included, for the foreign keys
- * that reference it; `held` its generated keys. Drops and index renames apply first
- * (`model/key-alterations.ts`), then the columns, then what the statement adds.
+ * that reference it; `context` holds what new foreign keys resolve against beyond them:
+ * the reached external declarations under the Option A key rules, the live managed relations
+ * and views case-folded, which take precedence over any external lookup, and the dated declaration
+ * events for forward references. `held` are its generated keys. Drops and index renames apply
+ * first (`model/key-alterations.ts`), then the columns, then what the statement adds.
  */
 export const alterTableModel = (
   original: DatabaseTable,
   held: readonly LiveKey[],
   actions: readonly AlterTableAction[],
   declared: readonly DatabaseTable[],
+  context: ReferenceContext,
   report: Report,
   rules: ModelRules,
 ): AlteredTable | undefined => {
   const label = relationLabel(original.identity);
   let refused = false;
-  const fail = (what: string, code: string, message: string, column?: string) => {
+  const fail = (
+    what: string,
+    code: string,
+    message: string,
+    column?: string,
+    missing?: MissingObject,
+  ) => {
     refused = true;
-    report(code, `ALTER TABLE ${label}${what === "" ? "" : ` ${what}`}: ${message}`, column);
+    report(
+      code,
+      `ALTER TABLE ${label}${what === "" ? "" : ` ${what}`}: ${message}`,
+      column,
+      missing,
+    );
   };
-  const refuse = (action: AlterTableAction, code: string, message: string, column?: string) =>
-    fail(describeAction(action), code, message, column);
+  const refuse = (
+    action: AlterTableAction,
+    code: string,
+    message: string,
+    column?: string,
+    missing?: MissingObject,
+  ) => fail(describeAction(action), code, message, column, missing);
 
   const pruned = dropKeys(original, held, actions, refuse, rules);
   const { live, table } = pruned;
@@ -886,8 +918,12 @@ export const alterTableModel = (
       );
     }
     const item = newConstraints.filter((entry) => entry.kind === "ForeignKey")[index]!;
-    checkReference(item, after.table, tables, (code, message, column) =>
-      refuse(action, code, message, column),
+    checkReference(
+      item,
+      after.table,
+      tables,
+      (code, message, column, missing) => refuse(action, code, message, column, missing),
+      context,
     );
   }
   const keyDrop = actions.find(

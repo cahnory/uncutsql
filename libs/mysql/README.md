@@ -12,9 +12,13 @@
 
 The MySQL dialect for [UncutSQL](../../README.md). It reads your MySQL schema files and writes
 the migrations that take a database from one schema to the next. It targets
-**MySQL 8.4 LTS**.
+**MySQL 8.4 LTS**. The [MySQL syntax coverage report](../../docs/syntax-coverage/mysql.md)
+measures the dialect's parsed and modelled coverage form by form against the pinned 8.4.13.1 server.
 
-To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver/README.md).
+To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver/README.md). The
+driver also extracts an existing database, [adopts](../mysql-driver/README.md#adopt-an-existing-database)
+it, and [compacts](../mysql-driver/README.md#compact-old-migrations) old migrations; see
+[Extract an existing database](../mysql-driver/README.md#extract-an-existing-database).
 
 ## Setup
 
@@ -30,6 +34,8 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
 `npx uncutsql init` offers both packages.
 
 ## What you can write in a schema
+
+Files of a schema directory load in dependency order, not in file-name order.
 
 - **`CREATE DATABASE`** (or `CREATE SCHEMA`), with a character set and collation. Objects can be
   qualified with a declared database; unqualified objects go to the database you connect to.
@@ -98,6 +104,32 @@ To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver
   that account's privileges. MySQL refuses `WITH CHECK OPTION` on a view it cannot update
   (error 1368 at apply).
 
+- **`DECLARE EXTERNAL TABLE database.name (…)`**: a table of another database that your files
+  reference but do not create, such as
+  `DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, email VARCHAR(10) NOT NULL, PRIMARY KEY (id), UNIQUE (email));`.
+  It lists only the columns you rely on (name, type, `NOT NULL`) and `PRIMARY KEY` or `UNIQUE`
+  without names. Its database must be one that your files do not create; the database you
+  connect to is always managed, so it cannot hold an external table. Foreign keys and views may
+  read it. Migrations never create, alter or drop it, and `apply` and `down` check it against the
+  server. See [Confirm external objects](../cli/README.md#confirm-external-objects) and
+  [Managed schemas](../cli/README.md#managed-schemas): `managedSchemas` lists databases, and the
+  database you connect to is not listed.
+
+**Data statements**, checked against the tables as they are at the statement:
+
+- `UPDATE [db.]table [AS alias] SET column = expression, … [WHERE …]`;
+- `DELETE FROM [db.]table [WHERE …]`;
+- `INSERT INTO [db.]table [(columns)] VALUES (expression, …), …`;
+- `TRUNCATE [TABLE] [db.]table`.
+
+Their tables and columns must exist, and a column qualifier must name the table or its alias.
+Refused, as MySQL does: a column listed twice by `INSERT`, a row of the wrong width, a value for
+a generated column, and `TRUNCATE` of a table that a foreign key of another table references.
+Not supported yet: `INSERT` into a table with a `CHECK`, a column qualified by a database when
+the table is written without one, and every other form of these statements (several tables,
+modifiers such as `IGNORE`, `PARTITION`, `ORDER BY`, `LIMIT`, `USING`, `INSERT … SELECT` or
+`SET`, `DEFAULT` as a value, `ON DUPLICATE KEY UPDATE`, row aliases, `RETURNING`, `WITH`).
+
 **Types.** Integers (`tinyint` to `bigint`, optionally `UNSIGNED`), `boolean`, `decimal`,
 `float`, `double`, `date`, `year`, `time`, `datetime`, `timestamp`, `char`, `varchar`,
 `binary`, `varbinary`, the `text` and `blob` families, `enum`, `set` and `json`. As in MySQL,
@@ -105,7 +137,7 @@ trailing spaces of `enum` and `set` members are deleted.
 
 **Not supported yet** (rejected with a message naming the form): other `ALTER TABLE` actions
 (`DROP CONSTRAINT`, table renames and options), `ADD`, `DROP` and the like without
-`COLUMN`, other `ALTER`, `DROP` and `RENAME` statements, data statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
+`COLUMN`, other `ALTER`, `DROP` and `RENAME` statements, `IF EXISTS` on a `DROP`, `DROP … CASCADE | RESTRICT`,
 renaming a view, `ALTER DATABASE` without a name, the `bit` and spatial types,
 other storage engines, partitions, `FULLTEXT` and `SPATIAL` indexes, temporary tables,
 `CREATE TABLE … LIKE / SELECT`, triggers, procedures, functions and events. Every other statement
@@ -131,7 +163,9 @@ in backticks.
 Changes are made in place with `ALTER TABLE`, one statement per table where possible: adding,
 dropping, renaming, modifying and moving columns (`FIRST` / `AFTER`), indexes, primary keys,
 `CHECK` and foreign keys, and character set changes. Tables are renamed with `RENAME TABLE`.
-Views over changed tables are recreated. Every `CHECK` and foreign key gets an explicit name,
+`generate` and `finalize`
+print what a migration may cost on a database that holds data
+([Cost preview](../cli/README.md#cost-preview)). Views over changed tables are recreated. Every `CHECK` and foreign key gets an explicit name,
 and the index that InnoDB needs for each foreign key is declared explicitly, so the database
 ends up exactly as described.
 
@@ -141,13 +175,51 @@ ends up exactly as described.
 > failed statement on the next `apply`. See
 > [When a migration fails](../mysql-driver/README.md#when-a-migration-fails).
 
-Warnings at the top of the generated file flag data loss, narrowing type conversions, rows
-that may fail a new constraint, and `AUTO_INCREMENT` effects. Removing or renaming a table or
+Changing a column's type asks what to do with values that cannot convert and values that would
+lose information, when the change can do either. The script checks them with `CHECK` constraints
+before any change, so a failing check applies nothing. `generate` refuses, and writes nothing:
+
+- a change that can fail or lose on an `AUTO_INCREMENT` column, or on a foreign-key column with
+  `ON DELETE SET NULL | SET DEFAULT` or `ON UPDATE CASCADE | SET NULL | SET DEFAULT`, where MySQL
+  accepts no `CHECK`;
+- `TIMESTAMP` to or from another type (it reads the session `time_zone`: convert with
+  `CONVERT_TZ`), and `TIME` to `DATE`, `DATETIME` or `TIMESTAMP` (it reads the current date);
+- a number to or from `ENUM` or `SET`, and dates and times to or from numbers or `YEAR`;
+- anything but text to or from `ENUM`, `SET` or `JSON`, and anything but text or binary to or
+  from `BINARY`, `VARBINARY` and the blob types;
+- binary to text, unless the text column is declared `latin1`.
+
+A text converts to a date or time only from a `YYYY-MM-DD` (and `HH:MM:SS`) spelling; other
+spellings MySQL accepts, such as `20200102` or `2020/01/02`, count as values that do not convert.
+On a `TIMESTAMP` losing fractional digits, `accept_loss` lets the migration fail on a value within
+the last half second of the type's range.
+
+A change that can fail may be answered with a fallback: the script writes it into the values that
+do not convert. The literal must be a value of the new type, written as MySQL writes it. When the old
+type holds it too, an `UPDATE` writes it before the column is converted; otherwise the script adds
+the new column, fills it and drops the old one (`-- Expand`, `-- Contract`), with nothing for you to
+write. A `DECIMAL` with decimals changed to an unsigned integer or `YEAR`, and a non-ASCII literal
+between a text and a binary type, require a literal that the old type holds.
+
+For a refused change, add a column of the new type, fill it with an `UPDATE` in a draft, then drop
+the old one.
+
+Warnings at the top of the generated file flag data loss, rows that may fail a new constraint,
+and `AUTO_INCREMENT` effects. Removing or renaming a table or
 column needs your [explicit decision](../cli/README.md#review-removals-and-renames).
 
-Data statements in migrations are not supported yet: `finalize` refuses a draft that holds one,
-`generate --draft` needs a schema change, and `generate` refuses a `migrate` answer. See
-[Drafts and data migrations](../cli/README.md#drafts-and-data-migrations).
+Migrations may hold the data statements above: write them in a draft, then `finalize`
+([Drafts and data migrations](../cli/README.md#drafts-and-data-migrations)). A `migrate` answer
+writes a draft in [expand, fill and contract](../cli/README.md#migrate-expand-fill-and-contract),
+where the MySQL differences and limits are listed. Not supported yet:
+
+- filling from a removed table: it takes `INSERT … SELECT`, so `finalize` refuses a draft whose
+  removed table is answered `migrate`;
+- a write that MySQL may store altered without an error: `finalize` refuses it and says what the
+  server does. Write the conversion (`CAST(n + 1 AS SIGNED)` rather than `n + 1`), and give a
+  date-time written into a `TIMESTAMP` its offset (`'2026-01-01 00:00:00+00:00'`). A value that is
+  not a literal cannot yet be written into a `TIMESTAMP`, and an omitted column with an expression
+  default is refused too.
 
 ## Good to know
 
@@ -167,7 +239,13 @@ unless `supportBigNumbers` is set. `enum` columns generate
 [literal unions](../../docs/codegen.md#enum-columns). The [code generation guide](../../docs/codegen.md#mysql) has
 the settings to copy.
 
-Editor support in VS Code is not available for MySQL yet.
+## Editor support
+
+The [VS Code extension](../../apps/vscode/README.md) gives diagnostics, completion, rename,
+outline, go to definition, find references and hovers, and with `mappers` configured it shows the
+types each mapper gives, for a project configured with this dialect and
+`"experimentalDialect": "mysql"`. Rename is refused when a view, `CHECK`, `DEFAULT`, generated
+column or functional index expression uses the name.
 
 ## Use as a library
 
@@ -175,3 +253,7 @@ The package exports the codecs (`schema`, `createTable`, `createIndex`, `createV
 `expression`, `query`, …) and the `dialect` object used by the CLI. All operations return
 [Effect](https://effect.website) values. See [DEVELOPMENT.md](DEVELOPMENT.md) for the exact
 grammar and the migration script format.
+
+`languageService` (also at `@uncutsql/mysql/language-service`) analyzes and completes schema files
+and reads new table and column names for rename. Its analysis lists the names that views, `CHECK`,
+`DEFAULT`, generated column and functional index expressions use: rename cannot edit those.

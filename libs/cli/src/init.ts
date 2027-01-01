@@ -3,12 +3,12 @@ import { dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { Effect } from "effect";
 
-import { ConfigurationError } from "./config.ts";
 import type { resolveConfig } from "./config.ts";
 import { hasCode, tryFileSystem } from "./file-system.ts";
 import { configUpdate, saveConfigUpdate } from "./init-config.ts";
 import { writeNew } from "./publication.ts";
 import { schemaFiles } from "./schema-files.ts";
+import { ConfigurationError } from "./shared-config.ts";
 
 const inspect = (path: string) =>
   tryFileSystem(() => stat(path)).pipe(

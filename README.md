@@ -155,13 +155,16 @@ measured form by form against the engine itself: [SQLite](docs/syntax-coverage/s
 | ---------------------------------------- | ------------- | ---------------- | ---------- | ------------- | ---------- |
 | Schema SQL                               | partial       | MySQL's          | partial    | SQLite's      | SQLite's ¹ |
 | Generate, apply and roll back migrations | ✓             | ✓                | ✓          | ✓             | ✓          |
-| Data migrations (drafts, `finalize`)     | not yet       | not yet          | not yet    | not yet       | not yet    |
-| Extract, adopt an existing database      | not yet       | not yet          | not yet    | ✓             | ✓          |
-| Compact                                  | not yet       | not yet          | not yet    | not yet       | ✓          |
+| Data migrations (drafts, `finalize`)     | ✓             | not yet          | not yet    | not yet       | ✓          |
+| Extract, adopt an existing database      | ✓             | not yet          | not yet    | ✓             | ✓          |
+| Compact                                  | ✓             | not yet          | not yet    | not yet       | ✓          |
 | Kysely, Effect SQL and Zod generation    | ✓             | not yet          | ✓          | ✓             | ✓          |
-| VS Code language support                 | not yet       | not yet          | not yet    | ✓             | not yet    |
+| VS Code language support                 | ✓             | not yet          | not yet    | ✓             | not yet    |
 
 ¹ With `RANDOM ROWID` and vector columns.
+
+How much of MySQL 8.4's grammar the dialect parses is measured form by form:
+[MySQL](docs/syntax-coverage/mysql.md).
 
 Their READMEs describe what each one accepts: [MySQL](libs/mysql/README.md),
 [MariaDB](libs/mariadb/README.md), [DuckDB](libs/duckdb/README.md),

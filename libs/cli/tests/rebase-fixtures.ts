@@ -25,6 +25,7 @@ import { compactGenerated } from "../src/compact.ts";
 // The CLI does not depend on the dialects, so they are loaded from their source.
 
 export const dialects = {
+  mysql: new URL("../../mysql/src/index.ts", import.meta.url).href,
   postgresql: new URL("../../postgresql/src/index.ts", import.meta.url).href,
   sqlite: new URL("../../sqlite/src/index.ts", import.meta.url).href,
 };
@@ -53,7 +54,12 @@ export const project = (t: TestContext, dialect: keyof typeof dialects) => {
   const path = (...names: string[]) => join(cwd, ...names);
   writeFileSync(
     path("uncutsql.config.json"),
-    JSON.stringify({ dialect: dialects[dialect], schema: "schema.sql" }),
+    JSON.stringify({
+      dialect: dialects[dialect],
+      // ADR 0040: the experimental MySQL dialect loads only when the project accepts it by name.
+      ...(dialect === "mysql" ? { experimentalDialect: "mysql" } : {}),
+      schema: "schema.sql",
+    }),
   );
   const spawn = (args: string[], input?: string) =>
     spawnSync(
@@ -122,7 +128,11 @@ export const withoutHooks = (
   );
   writeFileSync(
     f.path("uncutsql.config.json"),
-    JSON.stringify({ dialect: "./dialect.ts", schema: "schema.sql" }),
+    JSON.stringify({
+      dialect: "./dialect.ts",
+      ...(dialect === "mysql" ? { experimentalDialect: "mysql" } : {}),
+      schema: "schema.sql",
+    }),
   );
 };
 
@@ -187,12 +197,17 @@ export const renamedColumn = (t: TestContext, dialect: keyof typeof dialects) =>
       f.generate("migrations", [before, b]);
       f.generate("migrations", [before, b, c]);
       const tip = f.lock("migrations").lastMigrationId;
+      // MySQL renames a table with RENAME TABLE; the MySQL grammar reads no ALTER TABLE … RENAME TO.
+      const rename =
+        dialect === "mysql" ? "RENAME TABLE gone TO moved;" : "ALTER TABLE gone RENAME TO moved;";
       patch([
-        [tip - 1, "ALTER TABLE gone RENAME TO moved;"],
+        [tip - 1, rename],
         [tip, "DROP TABLE moved;"],
       ]);
     } else {
-      append("INSERT INTO a (x) SELECT id FROM b;", before, b);
+      // MySQL reads no INSERT … SELECT yet.
+      const insert = dialect === "mysql" ? "VALUES (1)" : "SELECT id FROM b";
+      append(`INSERT INTO a (x) ${insert};`, before, b);
     }
   };
   const decisions = () => JSON.parse(f.read(".", "uncutsql.rebase.json"));
@@ -442,8 +457,8 @@ export const guarded = (f: ReturnType<typeof project>, directory: string, schema
 };
 
 /** The target shortens x, which the carried fill reads and writes. */
-export const retypedFill = (t: TestContext) => {
-  const f = project(t, "postgresql");
+export const retypedFill = (t: TestContext, dialect: keyof typeof dialects) => {
+  const f = project(t, dialect);
   const table = (length: number, n = "") =>
     `CREATE TABLE a (id integer, x varchar(${length})${n});`;
   f.generate("migrations", [table(10)]);

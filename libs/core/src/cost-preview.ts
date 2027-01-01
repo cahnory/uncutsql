@@ -103,11 +103,15 @@ const effectsOf = (groups: readonly (readonly StatementFlow[])[]): readonly Effe
 
 /**
  * The lock to report per relation (or the database): the first one taken at the strongest `blocks`.
+ * A lock held for its statement is not reported here; each statement taking it is reported instead.
  */
 const reportedLocks = (effects: readonly Effects[]) => {
   const reported = new Map<Relation | typeof database, { readonly at: number; lock: Lock }>();
   for (const [at, { locks }] of effects.entries()) {
     for (const [lock, relation] of locks) {
+      if (lock.held === "statement") {
+        continue;
+      }
       const key = relation ?? database;
       const found = reported.get(key)?.lock;
       if (!found || (found.blocks === "writes" && lock.blocks === "reads and writes")) {
@@ -119,6 +123,11 @@ const reportedLocks = (effects: readonly Effects[]) => {
 };
 
 const conjunction = new Intl.ListFormat("en-GB", { type: "conjunction" });
+
+const lockedName = (lock: Lock) => (lock.table ? label(lock.table) : database);
+
+const statementLockText = (lock: Lock) =>
+  `${lock.mode} lock: ${lock.blocks} of ${lockedName(lock)} wait until the statement ends`;
 
 const lockText = (
   lock: Lock,
@@ -137,8 +146,7 @@ const lockText = (
   const through = writers.length
     ? `, through statement${writers.length > 1 ? "s" : ""} ${conjunction.format(writers)}`
     : "";
-  const locked = lock.table ? label(lock.table) : database;
-  return `${lock.mode} lock: ${lock.blocks} of ${locked} wait until commit${through}`;
+  return `${lock.mode} lock: ${lock.blocks} of ${lockedName(lock)} wait until commit${through}`;
 };
 
 const scanReasons: Record<Extract<CostItem, { readonly _tag: "Scan" }>["reason"], string> = {
@@ -207,9 +215,11 @@ const rowsText = (flow: DataFlow): string | undefined => {
 };
 
 /**
- * The preview lines of the flows of one file, in statement order. A lock is reported once per table
- * or database, and not for a table the file created: no other session sees it before commit.
- * `notes` are lines the checks found, placed after the other lines of their statement.
+ * The preview lines of the flows of one file, in statement order. A lock held until commit is
+ * reported once per table or database, and not for a table the file created: no other session sees
+ * it before commit. A lock held for its statement is reported at each statement that takes it, with
+ * the same exception for a table the file created. `notes` are lines the checks found, placed after
+ * the other lines of their statement.
  */
 export const costPreview = (
   flows: readonly StatementFlow[],
@@ -231,6 +241,9 @@ export const costPreview = (
       (flow.costs ?? []).flatMap((item) => {
         if (item._tag !== "Lock") {
           return [itemText(item)];
+        }
+        if (item.held === "statement") {
+          return effects[index]!.locks.has(item) ? [statementLockText(item)] : [];
         }
         // A lock left out resolves to no relation, and is not the database's.
         const relation = effects[index]!.locks.get(item);

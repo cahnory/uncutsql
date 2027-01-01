@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { valueReads } from "../src/data-flow.ts";
+import { superficiallyEqual, valueReads } from "../src/data-flow.ts";
 import type {
   ColumnRef,
   Condition,
@@ -224,15 +224,103 @@ test("an unmodeled structural statement blurs the tables it names", () => {
   assert.deepEqual(find(every, "log").rows, opaqueRows);
 });
 
-test("reads see the content before the statement, without versions", () => {
+/** A read of `name` after its first `version` assignments of the flow. */
+const after = (name: string, version = 1): ValueExpression => ({
+  _tag: "Column",
+  ...ref(name),
+  version,
+});
+const assigning = (...values: (readonly [string, ValueExpression])[]): DataFlow["assignments"] =>
+  values.map(([name, value]) => ({ column: name, value }));
+const updating = (...values: Parameters<typeof assigning>) =>
+  data({ assignments: assigning(...values) });
+
+test("a read without a version sees the content before the statement", () => {
   const swapped = usersAfter(
-    update({
-      full_name: { _tag: "Column", ...ref("nick"), version: 0 },
-      nick: column("full_name"),
-    }),
+    updating(["full_name", column("nick")], ["nick", column("full_name")]),
   );
   assert.deepEqual(content(swapped, "full_name"), column("nick"));
   assert.deepEqual(content(swapped, "nick"), column("full_name"));
+});
+
+test("a versioned read sees the value an earlier assignment gave", () => {
+  // MySQL's `SET full_name = nick, nick = full_name`.
+  const copied = usersAfter(updating(["full_name", column("nick")], ["nick", after("full_name")]));
+  assert.deepEqual(content(copied, "full_name"), column("nick"));
+  assert.deepEqual(content(copied, "nick"), column("nick"));
+  const chained = usersAfter(
+    updating(["full_name", lower(column("full_name"))], ["nick", after("full_name")]),
+  );
+  assert.deepEqual(content(chained, "nick"), lower(column("full_name")));
+  const twice = usersAfter(
+    updating(
+      ["full_name", lower(column("full_name"))],
+      ["full_name", lower(after("full_name"))],
+      ["nick", after("full_name", 2)],
+      ["id", after("full_name", 1)],
+    ),
+  );
+  assert.deepEqual(content(twice, "full_name"), lower(lower(column("full_name"))));
+  assert.deepEqual(content(twice, "nick"), lower(lower(column("full_name"))));
+  assert.deepEqual(content(twice, "id"), lower(column("full_name")));
+});
+
+test("a versioned read is resolved inside CASE and Convert", () => {
+  const convert = (value: ValueExpression): ValueExpression => ({
+    _tag: "Convert",
+    failure: "error",
+    from: "TEXT",
+    kind: "implicit",
+    mayError: true,
+    to: "INT",
+    value,
+  });
+  const net = usersAfter(
+    updating(
+      ["full_name", column("nick")],
+      ["id", when(isNull(after("full_name")), convert(after("full_name")), after("id", 0))],
+    ),
+  );
+  assert.deepEqual(
+    content(net, "id"),
+    when(isNull(column("nick")), convert(column("nick")), opaque(ref("id"))),
+  );
+});
+
+test("a version no preceding assignment backs is opaque, never the input", () => {
+  const unbacked = opaque(ref("full_name"));
+  const later = usersAfter(updating(["nick", after("full_name")], ["full_name", empty]));
+  assert.deepEqual(content(later, "nick"), unbacked);
+  const tooHigh = usersAfter(updating(["full_name", empty], ["nick", after("full_name", 2)]));
+  assert.deepEqual(content(tooHigh, "nick"), unbacked);
+  const condition = usersAfter(update({ nick: empty }, filtered(isNull(after("full_name")))));
+  assert.deepEqual(content(condition, "nick"), when(isNull(unbacked), empty, column("nick")));
+  // An inserted row is no row the statement assigned before.
+  const inserted = usersAfter(
+    data({
+      assignments: assigning(["full_name", empty], ["nick", after("full_name")]),
+      rows: { shape: total, sources: [] },
+      write: "insert",
+    }),
+  );
+  assert.deepEqual(values(inserted).nick, unbacked);
+});
+
+test("flows that read different versions differ", () => {
+  const before = updating(["full_name", column("nick")], ["nick", column("full_name")]);
+  const read = updating(["full_name", column("nick")], ["nick", after("full_name")]);
+  assert.equal(superficiallyEqual(read, before), false);
+  assert.equal(
+    superficiallyEqual(read, updating(["nick", column("nick")], ["full_name", column("nick")])),
+    true,
+  );
+  assert.equal(
+    superficiallyEqual(read, updating(["nick", after("full_name")], ["full_name", column("nick")])),
+    false,
+  );
+});
+
+test("reads of earlier statements compose", () => {
   const chained = usersAfter(
     update({ full_name: lower(column("full_name")) }),
     update({ nick: lower(column("full_name")) }),

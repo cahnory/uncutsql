@@ -257,6 +257,112 @@ After the algorithm pass, each operand still tried its dialect's primary forms i
 
 PostgreSQL gains less because its fixtures hold fewer expressions per byte; the fixtures that gain nothing (sequences, columns, functions) are mostly declarations.
 
+## MySQL bounded analyze baseline (2026-12-24)
+
+Recorded invocation: `node scripts/bench/dialect-baseline.ts` with default `--runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --mysql-tables 25 --postgresql-tables 25` (canonical equivalent launcher: `pnpm bench:dialects`), exit 0 on clean HEAD `d912d9a7`, with empty `git status --short` before and after. Machine: darwin 27.3.0 arm64, Apple M5 Pro (18 logical cores), Node 24.22.2. The internal `libs/mysql/src/language-service.ts` is byte-identical to bounded analyzer commit `2a87b73d`; the run explicitly includes the seeded-replay dependency changes landed at `5675f322`. Every row uses five warm-ups plus 30 samples and runs after the legacy completion/ordering measurements. These are analyze baselines only, not `complete` measurements.
+
+| Document                                     |  Bytes | Stmts | Median ms | p95 ms |
+| -------------------------------------------- | -----: | ----: | --------: | -----: |
+| `schema/valid/foreign-keys.sql`              |    414 |     2 |     0.595 |  0.649 |
+| `schema/valid/qualified-names.sql`           |    258 |     3 |     0.396 |  0.489 |
+| `schema/valid/indexes.sql`                   |    628 |     4 |     0.818 |  0.963 |
+| `schema/valid/checks.sql`                    |    244 |     1 |     0.812 |  0.931 |
+| `schema/valid/defaults.sql`                  |    589 |     1 |     1.040 |  1.191 |
+| `schema/valid/generated.sql`                 |    212 |     1 |     0.838 |  0.902 |
+| `schema/valid/views.sql`                     |  1,352 |     8 |     2.435 |  4.557 |
+| `equivalence/column-actions.a.sql`           |    327 |     4 |     0.593 |  0.661 |
+| `equivalence/key-actions.a.sql`              |    724 |    10 |     1.253 |  3.320 |
+| `equivalence/rename-table.a.sql`             |     54 |     2 |     0.105 |  0.136 |
+| `schema/rejected/invalid/trailing-comma.sql` |     25 |     1 |     0.066 |  0.067 |
+| synthetic `synthesizeMysql(25)`              | 13,239 |    60 |    22.501 | 24.976 |
+
+At MYF-13, each named row's median ratio must be at most 1.25 against the median of baseline commit `d912d9a7` measured on the same machine, in the same session, with the same command and inputs; this table is the record of the Apple M5 Pro, not a denominator for other machines ([rule](../libs/mysql/DEVELOPMENT.md#language-service-analyze-speed-budget-myf-01-amendment-myf-02)).
+
+## MySQL completion (MYF-02)
+
+`languageService.complete(document, document.length)` through the package exports, at every approved MySQL site: CREATE TABLE partials cut from the last table of the completion schema (`synthesizeMysqlCompletion(25)`, 8,166 bytes, 50 statements), and one-line CREATE INDEX and ALTER statements. 5 warm-ups and 30 timed calls per document; every call checks the expected kind and `qualify`. Excluded positions are negative controls, not timing rows.
+
+Command: `pnpm bench:dialects` (default parameters). Environment: commit `b5ca1bf9`, Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-12-29. Run 2 of the session's two runs (paired with the analyze comparison below); run 1 also met the limits (worst ratio 1.249).
+
+| Site (MySQL)                                               | Expected | Qualify | Alone median ms | Alone p95 ms | Synthetic median ms | Synthetic p95 ms | Ratio |
+| ---------------------------------------------------------- | -------- | ------- | --------------: | -----------: | ------------------: | ---------------: | ----: |
+| create-table primary-key local first                       | column   | false   |           1.838 |        2.492 |               1.872 |            5.799 |  1.02 |
+| create-table primary-key local post-comma                  | column   | false   |           1.824 |        2.270 |               1.847 |            2.298 |  1.01 |
+| create-table unique local first                            | column   | false   |           1.952 |        5.900 |               2.009 |            2.130 |  1.03 |
+| create-table unique local post-comma                       | column   | false   |           1.944 |        2.032 |               1.961 |            5.557 |  1.01 |
+| create-table foreign-key local first                       | column   | false   |           4.855 |        8.904 |               4.828 |            8.740 |  0.99 |
+| create-table foreign-key local post-comma                  | column   | false   |           5.109 |       14.834 |               4.889 |            9.554 |  0.96 |
+| create-table foreign-key parent unqualified                | table    | true    |           4.882 |        9.158 |               4.871 |            8.923 |  1.00 |
+| create-table foreign-key parent written app.               | table    | false   |           5.027 |        9.100 |               5.140 |            9.161 |  1.02 |
+| create-table foreign-key referenced unqualified first      | column   | false   |           2.044 |        5.932 |               2.053 |            5.883 |  1.00 |
+| create-table foreign-key referenced unqualified post-comma | column   | false   |           2.022 |        5.995 |               2.093 |            5.864 |  1.04 |
+| create-table foreign-key referenced qualified first        | column   | false   |           2.251 |        2.499 |               2.142 |            2.311 |  0.95 |
+| create-table foreign-key referenced qualified post-comma   | column   | false   |           2.132 |        2.717 |               2.120 |            2.171 |  0.99 |
+| create-index target unqualified                            | table    | true    |           0.221 |        0.237 |               0.234 |            0.262 |  1.06 |
+| create-index target written app.                           | table    | false   |           0.233 |        0.265 |               0.243 |            0.263 |  1.04 |
+| create-index terms plain first                             | column   | false   |           0.071 |        0.075 |               0.081 |            0.093 |  1.15 |
+| create-index terms plain post-comma                        | column   | false   |           0.083 |        0.092 |               0.094 |            0.105 |  1.13 |
+| create-index terms unique first                            | column   | false   |           0.075 |        0.091 |               0.083 |            0.091 |  1.10 |
+| create-index terms unique post-comma                       | column   | false   |           0.083 |        0.167 |               0.095 |            0.099 |  1.14 |
+| create-index terms qualified-target control                | column   | false   |           0.072 |        0.094 |               0.083 |            0.091 |  1.14 |
+| alter add-primary-key local first                          | column   | false   |           0.094 |        0.107 |               0.107 |            0.114 |  1.13 |
+| alter add-primary-key local post-comma                     | column   | false   |           0.102 |        0.111 |               0.113 |            0.118 |  1.10 |
+| alter add-foreign-key local first                          | column   | false   |           0.318 |        0.333 |               0.325 |            0.361 |  1.02 |
+| alter add-foreign-key local post-comma                     | column   | false   |           0.323 |        0.348 |               0.334 |            0.349 |  1.03 |
+| alter add-foreign-key parent unqualified                   | table    | true    |           0.335 |        0.374 |               0.348 |            0.392 |  1.04 |
+| alter add-foreign-key parent written app.                  | table    | false   |           0.342 |        0.349 |               0.353 |            0.361 |  1.03 |
+| alter add-foreign-key referenced unqualified first         | column   | false   |           0.083 |        0.112 |               0.091 |            0.098 |  1.10 |
+| alter add-foreign-key referenced unqualified post-comma    | column   | false   |           0.083 |        0.101 |               0.093 |            0.098 |  1.12 |
+| alter add-foreign-key referenced qualified first           | column   | false   |           0.082 |        0.092 |               0.092 |            0.095 |  1.12 |
+| alter add-foreign-key referenced qualified post-comma      | column   | false   |           0.086 |        0.096 |               0.096 |            0.099 |  1.12 |
+| alter target unqualified                                   | table    | true    |           0.498 |        0.624 |               0.494 |            0.508 |  0.99 |
+| alter target written app.                                  | table    | false   |           0.501 |        0.541 |               0.510 |            0.566 |  1.02 |
+| alter column                                               | column   | false   |           0.441 |        0.467 |               0.453 |            0.483 |  1.03 |
+
+Every site meets the three ADR 0025 Decision 6 limits (median ≤ 30 ms, p95 ≤ 60 ms, synthetic median ≤ 1.5 × alone median). The verdict uses the raw unrounded values of the run; the table is rounded evidence. Worst ratio 1.15.
+
+## MySQL analyze comparison (MYF-02)
+
+`languageService.analyze` on the twelve named inputs of the [analyze budget](../libs/mysql/DEVELOPMENT.md#language-service-analyze-speed-budget-myf-01-amendment-myf-02): baseline commit `d912d9a7` against commit `b5ca1bf9`, in one session on one machine, with `pnpm bench:dialects` (default parameters). The baseline ran from an extracted `git archive d912d9a7` tree (`pnpm install --frozen-lockfile --ignore-scripts`; the bench prints its revision as "unknown"). Environment: Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-12-29. Each row: 5 warm-ups and 30 samples. Ratio = current median ÷ baseline median; the limit is 1.25.
+
+| Document                                     | Baseline median ms | Baseline p95 ms | Current median ms | Current p95 ms | Ratio |
+| -------------------------------------------- | -----------------: | --------------: | ----------------: | -------------: | ----: |
+| `schema/valid/foreign-keys.sql`              |              1.137 |           6.704 |             1.090 |          1.427 | 0.959 |
+| `schema/valid/qualified-names.sql`           |              0.919 |           1.352 |             0.729 |          0.781 | 0.793 |
+| `schema/valid/indexes.sql`                   |              1.649 |           1.875 |             1.561 |          2.071 | 0.947 |
+| `schema/valid/checks.sql`                    |              1.660 |           2.324 |             1.533 |          1.863 | 0.923 |
+| `schema/valid/defaults.sql`                  |              2.062 |           5.677 |             1.907 |          6.439 | 0.925 |
+| `schema/valid/generated.sql`                 |              1.633 |           2.002 |             1.529 |          1.685 | 0.936 |
+| `schema/valid/views.sql`                     |              4.839 |           8.242 |             4.455 |          8.457 | 0.921 |
+| `equivalence/column-actions.a.sql`           |              1.183 |           1.862 |             1.114 |          1.168 | 0.942 |
+| `equivalence/key-actions.a.sql`              |              2.454 |           2.824 |             2.316 |          6.680 | 0.944 |
+| `equivalence/rename-table.a.sql`             |              0.202 |           0.274 |             0.207 |          0.271 | 1.025 |
+| `schema/rejected/invalid/trailing-comma.sql` |              0.120 |           0.126 |             0.112 |          0.120 | 0.933 |
+| synthetic `synthesizeMysql(25)`              |             42.693 |          46.121 |            41.748 |         49.969 | 0.978 |
+
+All twelve ratios are at most 1.25. The first pair of the session (baseline and current, run 1) was not within the limit for `equivalence/rename-table.a.sql` (0.232 ms against 0.183 ms, ratio 1.268), and its other rows were within it; the second pair, shown above, is within the limit on every row.
+
+## MySQL foundations close (MYF-13)
+
+`pnpm bench:dialects` (default parameters): baseline `d912d9a7` against `5fd919ca` plus the change that computes the replay's managed case keys only when a statement needs them. Environment: Node v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro (10 logical cores), 2026-12-31. Three rounds in one session, all used: each median and p95 is the median of the three rounds. The limit on the ratio of medians is 1.25.
+
+| Document                                     | Baseline median ms | Baseline p95 ms | Final median ms | Final p95 ms | Ratio |
+| -------------------------------------------- | -----------------: | --------------: | --------------: | -----------: | ----: |
+| `schema/valid/foreign-keys.sql`              |              1.054 |           1.413 |           1.193 |        2.926 | 1.132 |
+| `schema/valid/qualified-names.sql`           |              0.743 |           1.163 |           0.836 |        1.550 | 1.125 |
+| `schema/valid/indexes.sql`                   |              1.492 |           1.999 |           1.668 |        2.417 | 1.118 |
+| `schema/valid/checks.sql`                    |              1.454 |           2.226 |           1.534 |        1.882 | 1.055 |
+| `schema/valid/defaults.sql`                  |              1.904 |           2.571 |           1.969 |        2.771 | 1.034 |
+| `schema/valid/generated.sql`                 |              1.481 |           1.917 |           1.579 |        2.010 | 1.066 |
+| `schema/valid/views.sql`                     |              4.565 |           7.803 |           4.900 |        9.290 | 1.073 |
+| `equivalence/column-actions.a.sql`           |              1.048 |           1.179 |           1.183 |        1.620 | 1.129 |
+| `equivalence/key-actions.a.sql`              |              2.262 |           2.803 |           2.456 |        3.744 | 1.086 |
+| `equivalence/rename-table.a.sql`             |              0.204 |           0.328 |           0.210 |        0.294 | 1.029 |
+| `schema/rejected/invalid/trailing-comma.sql` |              0.115 |           0.125 |           0.123 |        0.136 | 1.070 |
+| synthetic `synthesizeMysql(25)`              |             40.572 |          46.973 |          42.654 |       51.806 | 1.051 |
+
+Completion, 32 sites: worst median 6.015 ms (limit 30), worst p95 11.617 ms (limit 60), worst synthetic/alone median ratio 1.24 (limit 1.5).
+
 ## Observations
 
 - Parsing dominates. Encoding runs at about 0.7–1.6 MB/s, while parsing runs at about 150–350 KB/s since the [parser algorithm pass](#parser-algorithm-pass-2026-12-10), so parsing is still roughly 5× slower.

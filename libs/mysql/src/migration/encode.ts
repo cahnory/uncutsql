@@ -1,9 +1,11 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
+import { fillLine, fillPoint } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
 import { familyGrammar as grammar } from "../grammar.ts";
+import { guardCheck } from "../model/drop-guard.ts";
 import type { AlterAction, MigrationPlan, PlannedStatement } from "./plan.ts";
 import { mysqlLoweringRules } from "./profile.ts";
 import type { LoweringRules } from "./profile.ts";
@@ -81,19 +83,11 @@ const encodeStatement = (
   Effect.gen(function* () {
     switch (statement._tag) {
       case "Guard": {
-        const check = yield* grammar.tableElement.encode({
-          _tag: "Check",
-          constraint: statement.name,
-          expression:
-            statement.column === undefined
-              ? { _tag: "BooleanLiteral", value: false }
-              : {
-                  _tag: "IsExpression",
-                  expression: { _tag: "ColumnReference", column: statement.column },
-                  negated: false,
-                  test: "NULL",
-                },
-        });
+        const check = yield* grammar.tableElement.encode(
+          statement.predicate === undefined
+            ? guardCheck(statement.name, statement.column)
+            : { _tag: "Check", constraint: statement.name, expression: statement.predicate },
+        );
         return `ALTER TABLE ${yield* relation(statement.table)} ADD ${check}`;
       }
       case "CreateDatabase":
@@ -162,12 +156,22 @@ const encodeStatement = (
       }
       case "CreateView":
         return yield* grammar.createView.encode(statement.definition);
+      case "Update":
+        return yield* grammar.dataStatements.update.encode(statement.definition);
+      case "Insert": {
+        // One line per statement: only a string or a quoted name can hold a line break, and a
+        // name with one is already refused in its `CREATE TABLE`.
+        const insert = yield* grammar.dataStatements.insert.encode(statement.definition);
+        return insert.replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+      }
     }
   });
 
 /**
- * Writes a plan as a script: `""` for an empty plan, otherwise the fixed first comment line, its
- * `-- WARNING:` lines, then one statement per line, each ending with `;`.
+ * Writes a plan as a script: the fixed first comment line, its `-- WARNING:` lines, then one
+ * statement per line, each ending with `;`. A plan with phases is laid out in `-- Expand`, the fill
+ * slot, unless the fill is generated, and `-- Contract`. An empty plan without phases is the first line alone, the empty draft of a
+ * data-only migration (ADR 0045 Decision 2); `""` under a profile without data statements.
  */
 export const encodeMigration = (plan: MigrationPlan): Effect.Effect<string, EncodeError> =>
   encodeMigrationOf(mysqlLoweringRules, plan);
@@ -178,8 +182,9 @@ export const encodeMigrationOf = (
   plan: MigrationPlan,
 ): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
-    if (!plan.statements.length) {
-      return "";
+    const { phases } = plan;
+    if (!plan.statements.length && phases === undefined) {
+      return rules.dataStatements ? rules.scriptHeader : "";
     }
     const statements = yield* Effect.forEach(plan.statements, (statement) =>
       encodeStatement(rules, statement),
@@ -191,9 +196,23 @@ export const encodeMigrationOf = (
     const warnings = plan.warnings.map(
       (warning) => `-- WARNING: ${warning.message.replace(/[\r\n]+/g, " ")}`,
     );
-    return [
-      rules.scriptHeader,
-      ...warnings,
-      ...statements.map((statement) => `${statement};`),
-    ].join("\n");
+    const body = statements.map((statement) => `${statement};`);
+    if (phases !== undefined) {
+      body.splice(
+        phases.contract,
+        0,
+        ...(phases.generated
+          ? []
+          : [
+              fillPoint,
+              ...(phases.recreated ?? []).map((subject) =>
+                fillLine(subject, "is re-created empty"),
+              ),
+              ...phases.subjects.map((subject) => fillLine(subject, "still holds the old values")),
+            ]),
+        "-- Contract",
+      );
+      body.unshift("-- Expand");
+    }
+    return [rules.scriptHeader, ...warnings, ...body].join("\n");
   });

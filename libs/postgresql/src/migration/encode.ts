@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
+import { fillLine, fillPoint } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
 import { alterFunctionRule } from "../codecs/alter-function.ts";
@@ -25,7 +26,6 @@ import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { grammar } from "../grammar.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import { fillPoint } from "./phases.ts";
 import type {
   AlterSequenceAction,
   AlterTableAction,
@@ -779,12 +779,8 @@ export const encodeMigration = (
         contract ?? body.length,
         0,
         fillPoint,
-        ...(plan.phases.recreated ?? []).map(
-          (subject) => `-- ${subject.replace(/[\r\n]+/g, " ")} is re-created empty.`,
-        ),
-        ...plan.phases.subjects.map(
-          (subject) => `-- ${subject.replace(/[\r\n]+/g, " ")} still holds the old values.`,
-        ),
+        ...(plan.phases.recreated ?? []).map((subject) => fillLine(subject, "is re-created empty")),
+        ...plan.phases.subjects.map((subject) => fillLine(subject, "still holds the old values")),
         "-- Contract",
       );
       body.unshift("-- Expand");

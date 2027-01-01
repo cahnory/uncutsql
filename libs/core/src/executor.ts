@@ -89,6 +89,64 @@ export const sortExtractOmissions = (
       compareCodePoints(left.kind, right.kind),
   );
 
+/** A unit that depends on another, both by their addresses. */
+export interface UnitDependency {
+  readonly dependent: string;
+  readonly referenced: string;
+}
+
+/**
+ * The units of `units` that depend on a unit dropped by `refusals`, transitively, each with a
+ * `dependent` omission whose detail names one omitted object it depends on: a nearest one, the
+ * first in omission order.
+ */
+export const dependentUnits = (
+  refusals: readonly {
+    readonly kind: string;
+    readonly name: string;
+    /** The address of the unit that is dropped; absent when none is. */
+    readonly unit?: string;
+  }[],
+  units: ReadonlyMap<string, { readonly kind: string; readonly name: string }>,
+  dependencies: readonly UnitDependency[],
+): ReadonlyMap<string, ExtractOmission> => {
+  const dependents = new Map<string, string[]>();
+  for (const { dependent, referenced } of dependencies) {
+    dependents.set(referenced, [...(dependents.get(referenced) ?? []), dependent]);
+  }
+  const label = ({ kind, name }: { readonly kind: string; readonly name: string }) =>
+    `${kind} ${name}`;
+  const inOrder = <A extends { readonly kind: string; readonly name: string }>(
+    items: readonly A[],
+  ) =>
+    items.toSorted(
+      (left, right) =>
+        compareCodePoints(left.name, right.name) || compareCodePoints(left.kind, right.kind),
+    );
+  const dropped = new Set(refusals.flatMap(({ unit }) => (unit === undefined ? [] : [unit])));
+  const found = new Map<string, ExtractOmission>();
+  let level = inOrder(
+    refusals.flatMap(({ kind, name, unit }) => (unit === undefined ? [] : [{ kind, name, unit }])),
+  );
+  while (level.length) {
+    const next: { kind: string; name: string; unit: string }[] = [];
+    for (const omitted of level) {
+      for (const address of dependents.get(omitted.unit) ?? []) {
+        const unit = units.get(address);
+        if (unit === undefined || dropped.has(address)) {
+          continue;
+        }
+        dropped.add(address);
+        const { kind, name } = unit;
+        found.set(address, { category: "dependent", detail: label(omitted), kind, name });
+        next.push({ kind, name, unit: address });
+      }
+    }
+    level = inOrder(next);
+  }
+  return found;
+};
+
 /** One line per omission, in the order of {@link sortExtractOmissions}. */
 export const formatExtractOmissions = (omitted: readonly ExtractOmission[]): readonly string[] =>
   sortExtractOmissions(omitted).map(({ category, detail, kind, name }) => {

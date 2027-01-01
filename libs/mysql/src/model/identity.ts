@@ -1,4 +1,5 @@
 import type { DatabaseNamespace, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { CharsetPair } from "./charsets.ts";
 
@@ -15,6 +16,23 @@ export const collationOption = "mysql:collation";
 /** The identity of a table or view, qualified by its database when one is written. */
 export const relationIdentity = (database: string | undefined, name: string): TableIdentity =>
   database === undefined ? { name } : { name, schema: database };
+
+/**
+ * The identity of a table or view model that the writers accept: no catalog, an optional string
+ * database and a name equal to the object's name.
+ */
+export const modelIdentity = (object: unknown): TableIdentity | undefined => {
+  if (!isRecord(object) || !isRecord(object["identity"])) {
+    return undefined;
+  }
+  const { catalog, name, schema } = object["identity"];
+  return catalog === undefined &&
+    (schema === undefined || typeof schema === "string") &&
+    typeof name === "string" &&
+    name === object["name"]
+    ? relationIdentity(schema, name)
+    : undefined;
+};
 
 /** The charset options of a resolved pair: both keys, or none. */
 export const charsetOptions = (

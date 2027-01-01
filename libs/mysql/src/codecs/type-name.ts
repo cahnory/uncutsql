@@ -60,7 +60,8 @@ export interface TypeName {
 
 type Parameter = "fsp" | "length" | "precision" | "scale" | "unsigned" | "values";
 
-const integerNames: ReadonlySet<TypeNameKey> = new Set([
+/** The integer type names; BOOLEAN and YEAR are not integers here, so they are refused by name. */
+export const integerNames: ReadonlySet<TypeNameKey> = new Set([
   "tinyint",
   "smallint",
   "mediumint",

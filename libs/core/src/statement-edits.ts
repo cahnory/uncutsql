@@ -119,6 +119,12 @@ const replaceInPlace = <Statement, ParseError, EncodeError>(
     return result;
   });
 
+/** The line of a phased script that the data step replaces. */
+export const fillPoint = "-- Fill: write the data step here.";
+
+/** The temporary name that renames `name` out of the way during a phased migration. */
+export const temporaryName = (name: string): string => `__uncutsql_old_${name}`;
+
 /**
  * `Dialect.carryStatements` over a dialect's {@link StatementEditing} (ADR 0050 Decision 1).
  * `fillPoint` is the placeholder line of the dialect's migrations.

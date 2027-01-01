@@ -3,9 +3,10 @@ import { basename, resolve } from "node:path";
 import { log, note, select, text } from "@clack/prompts";
 import { Effect } from "effect";
 
-import { ConfigurationError, discoverInitConfigs, isJsonConfig, resolveConfig } from "../config.ts";
+import { discoverInitConfigs, isJsonConfig, resolveConfig } from "../config.ts";
 import { planSetup, writeSetup } from "../init.ts";
 import officialPlugins from "../official-plugins.json" with { type: "json" };
+import { ConfigurationError } from "../shared-config.ts";
 import { promptIO, withConversation } from "./conversation.ts";
 import type { PromptError } from "./conversation.ts";
 

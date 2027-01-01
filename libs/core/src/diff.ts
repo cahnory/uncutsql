@@ -1,6 +1,7 @@
 import { Data, Effect } from "effect";
 
 import type {
+  ManagedSchemaRules,
   TypeChangeClassification,
   VirtualTableAnswer,
   VirtualTableSupport,
@@ -77,9 +78,19 @@ import type {
   TableIdentity,
 } from "./model.ts";
 
-/** A table or other relation by catalog names, or one of its columns. */
+/** A table or other relation by catalog names, or one of its columns, indexes or constraints. */
 export interface MissingObject {
   readonly column?: string;
+  /** The folded name of the missing named constraint, when the dialect carries it. */
+  readonly constraint?: string;
+  /**
+   * The kind of the missing named constraint, when the dialect carries it: dialect-neutral
+   * lowercase identifiers, so a retarget never rewrites an action of the other kind that shares
+   * the folded name. A dialect maps its own model kinds to them.
+   */
+  readonly constraintKind?: "check" | "foreignKey";
+  /** The folded name of the missing index, when the dialect carries it. */
+  readonly index?: string;
   readonly table: TableIdentity;
 }
 
@@ -95,7 +106,8 @@ export interface DiffDiagnostic {
   readonly message: string;
   /**
    * The object an `Undeclared<Kind>` diagnostic misses, when `table` and `column` do not name it
-   * (the statement refers to it from another object). Set and read by the dialect.
+   * completely: the statement refers to it from another object, or the missing index or
+   * constraint name is one those fields cannot hold. Set and read by the dialect.
    */
   readonly missing?: MissingObject;
   readonly side: "before" | "after";
@@ -1642,19 +1654,22 @@ const unmanagedClusterObjects = (model: DatabaseSchema): readonly DiffDiagnostic
 };
 
 /**
- * Checks the model built from schema files against the managed scope. With an explicit list of
- * managed schemas, compares it with the namespaces: names are compared as catalog names,
- * case-sensitively, and the shape of the list (non-empty, unique, including `public`) is the
- * caller's to validate. The cluster check (ADR 0074 Decision 2.4) always runs.
+ * Checks the model built from schema files against the managed scope. With `managed`, an explicit
+ * list of managed schemas and the dialect's rules, compares the names with the namespaces, as
+ * case-sensitive catalog names. The structure of the list (a list of nonempty, unique names) is
+ * the caller's to validate; the dialect-required shape is validated after the dialect loads:
+ * nonempty when the dialect predefines names, and including every predefined name. The cluster
+ * check (ADR 0074 Decision 2.4) always runs.
  */
 export const checkManagedScope = (
   model: DatabaseSchema,
-  managedSchemas?: readonly string[],
+  managed?: { readonly names: readonly string[]; readonly rules: ManagedSchemaRules },
 ): readonly DiffDiagnostic[] => {
-  if (managedSchemas === undefined) {
+  if (managed === undefined) {
     return unmanagedClusterObjects(model);
   }
-  const managed = new Set(managedSchemas);
+  const { noun, predefined } = managed.rules;
+  const names = new Set(managed.names);
   const created = new Set((model.namespaces ?? []).map((namespace) => namespace.identity.name));
   const diagnostic = (code: string, name: string, message: string): DiffDiagnostic => ({
     code,
@@ -1664,21 +1679,21 @@ export const checkManagedScope = (
   });
   return [
     ...[...created]
-      .filter((name) => !managed.has(name))
+      .filter((name) => !names.has(name))
       .map((name) =>
         diagnostic(
           "UnmanagedSchema",
           name,
-          `Schema ${name} is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external`,
+          `${noun} ${name} is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external`,
         ),
       ),
-    ...[...managed]
-      .filter((name) => name !== "public" && !created.has(name))
+    ...[...names]
+      .filter((name) => !predefined.includes(name) && !created.has(name))
       .map((name) =>
         diagnostic(
           "ManagedSchemaNotCreated",
           name,
-          `Schema ${name} is in managedSchemas but no schema file creates it`,
+          `${noun} ${name} is in managedSchemas but no schema file creates it`,
         ),
       ),
     ...unmanagedClusterObjects(model),

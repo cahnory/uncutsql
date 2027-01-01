@@ -524,8 +524,9 @@ lowers procedures with explicit derived constraint and supporting-index names, o
 per table, `CHECK`-based drop guards, and no transaction envelope. Semantic resolution into the
 unchanged vocabulary is recorded in [ADR 0011](adr/0011-mysql-semantic-resolution.md). Execution
 with per-statement progress and resumption is in `@uncutsql/mysql-driver` (see Migration
-execution). `libs/mysql` imports no driver; core gained only the `supportsDropGuards` doc comment;
-there is no `languageService` yet.
+execution). `libs/mysql` imports no driver. The dialect also has the language service, data flows, type-change
+and fit guards, statement editing for rebase, schema dependencies, managed databases and external
+tables ([ADR 0065](adr/0065-mysql-foundations.md)).
 
 `@uncutsql/mariadb` and `@uncutsql/mariadb-driver` are the MariaDB target. They compose
 `@uncutsql/mysql` and `@uncutsql/mysql-driver` through typed, flavor-free hooks, with no shared
@@ -616,7 +617,11 @@ The separate @uncutsql/mysql-driver package executes MySQL migrations without a 
 transaction, because MySQL commits implicitly around each DDL statement. Under a `GET_LOCK` named
 lock, it runs the body statements one at a time and records each completed statement in
 `__uncutsql_progress`; the history row is inserted only after the last statement and the desired
-model's verification. A failed or interrupted file therefore stays partly applied, and the error
+model's verification. Consecutive `INSERT`, `UPDATE` and `DELETE` statements run as one transaction
+together with their progress update, so a failed group rolls back and is rerun whole. The driver
+also has `extract`, `adopt` and `compact`, the last two replaying migrations in a temporary or
+supplied database ([ADR 0065](adr/0065-mysql-foundations.md) Decisions 4, 11 and 12); MariaDB's
+driver has none of these. A failed or interrupted file therefore stays partly applied, and the error
 names the statement and what is committed. The next run in the same direction resumes at the
 recorded statement when the live catalog equals the expected partial state, and refuses changed
 files, unrelated drift and the opposite direction. A failed drop guard removes the earlier guards

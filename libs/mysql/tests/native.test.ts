@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -35,9 +35,25 @@ import {
   resolveTableColumns,
 } from "../src/semantic/columns.ts";
 import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
+import { registerBaselineChecks } from "./native/baseline.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
+import { registerDataFlowProbes } from "./native/data-flow.ts";
+import { registerDataFlowDifferential } from "./native/differential.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
+import { registerExpandContractProbes } from "./native/expand-contract.ts";
+import { registerExpandFillContract } from "./native/expand-fill-contract.ts";
+import {
+  externalKeyCases,
+  externalKeySetupRefusals,
+  externalTypeCases,
+  otherDatabase,
+  readExternalCatalog,
+} from "./native/externals.ts";
+import { registerExtractProbes } from "./native/extract.ts";
+import { registerFitDifferential } from "./native/fit-differential.ts";
+import { registerFoundationProbes } from "./native/foundations.ts";
+import { registerInsertGate0Probes } from "./native/insert-gate0.ts";
 import {
   caseModel,
   catalogNames,
@@ -47,6 +63,7 @@ import {
   refusalCases,
   scriptStatements,
 } from "./native/migrations.ts";
+import { registerOnlineDdlProbes } from "./native/online-ddl.ts";
 import {
   columnType,
   decimalFits,
@@ -66,6 +83,7 @@ import {
   yearFits,
   yearRefusals,
   zeroDateTypes,
+  zeroLengthTypes,
 } from "./native/semantic.ts";
 import {
   externalCluster,
@@ -76,6 +94,7 @@ import {
   serverUnavailable,
   startEmbedded,
 } from "./native/server.ts";
+import { registerTypeChangeProbes } from "./native/type-changes.ts";
 
 const server = nativeServer();
 
@@ -170,6 +189,78 @@ native("a stopped embedded server leaves no directory behind", async () => {
   await cluster.stop();
   assert.ok(!existsSync(cluster.directory), cluster.directory);
 });
+
+native("stop distinguishes a probe exit from stop-induced termination", async () => {
+  if (server.config.kind !== "embedded") {
+    return;
+  }
+  const healthy = await startEmbedded();
+  await healthy.stop({ expect: "live" });
+
+  const exited = await startEmbedded();
+  const mysql = (await import("mysql2/promise")).default;
+  const client = await mysql.createConnection(exited.connection());
+  await client.query("SHUTDOWN").catch(() => undefined);
+  client.destroy();
+  assert.equal(await exited.waitForExit(), 0);
+  await assert.rejects(exited.stop({ expect: "live" }), /exited before stop-induced termination/);
+
+  const running = await startEmbedded();
+  await assert.rejects(running.stop({ expect: "exit" }), /had not exited before cleanup/);
+});
+
+test(
+  "a replacement spawn failure preserves ENOENT and is reaped",
+  { skip: server.skip, timeout: 30_000 },
+  async () => {
+    if (server.config.kind !== "embedded") {
+      return;
+    }
+    const root = await mkdtemp(join(tmpdir(), "uncutsql-restart-spawn-"));
+    const linkTree = async (source: string, target: string): Promise<void> => {
+      await mkdir(target, { recursive: true });
+      for (const entry of await readdir(source, { withFileTypes: true })) {
+        const from = join(source, entry.name);
+        const to = join(target, entry.name);
+        if (entry.isDirectory()) {
+          await linkTree(from, to);
+        } else {
+          await symlink(from, to);
+        }
+      }
+    };
+    let cluster: Awaited<ReturnType<typeof startEmbedded>> | undefined;
+    let client: Connection | undefined;
+    try {
+      const cached = await ensureServer();
+      const basedir = join(root, "server");
+      await linkTree(cached, basedir);
+      cluster = await startEmbedded({ load: async () => basedir, superviseRestart: true });
+      const mysql = (await import("mysql2/promise")).default;
+      client = await mysql.createConnection(cluster.connection());
+      await rm(join(basedir, "bin", "mysqld"));
+      const failure = assert.rejects(cluster.waitForExit(), (error: Error) => {
+        assert.equal((error as { readonly code?: string }).code, "ENOENT");
+        return true;
+      });
+      await client.query("RESTART").catch(() => undefined);
+      client.destroy();
+      client = undefined;
+      await failure;
+      assert.equal(cluster.restartCount(), 1);
+      const stoppedAt = performance.now();
+      await cluster.stop();
+      assert.ok(performance.now() - stoppedAt < 10_000, "stop waited for the reap timeout");
+      assert.equal(cluster.restartCount(), 1, "close must not restart a second time");
+      assert.ok(!existsSync(cluster.directory), cluster.directory);
+      assert.ok(existsSync(join(cached, "bin", "mysqld")), "the pinned cache was modified");
+    } finally {
+      client?.destroy();
+      await cluster?.stop().catch(() => undefined);
+      await rm(root, { force: true, recursive: true });
+    }
+  },
+);
 
 // ---------------------------------------------------------------------------
 // 2. Word lists.
@@ -786,6 +877,23 @@ test("configuration: a failing start reports the underlying error and the remedy
   assert.match(serverUnavailable(undefined, ["[ERROR] mysqld: boom"]).message, /mysqld: boom/);
 });
 
+test("configuration: a spawn failure preserves the original ENOENT cause", async () => {
+  const empty = await mkdtemp(join(tmpdir(), "uncutsql-empty-server-"));
+  try {
+    await assert.rejects(
+      startEmbedded({ load: async () => empty, timeoutMs: 1_000 }),
+      (error: Error) => {
+        assert.equal((error.cause as { readonly code?: string }).code, "ENOENT");
+        assert.match(error.message, /ENOENT/);
+        assert.doesNotMatch(error.message, /exited with code -2/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(empty, { force: true, recursive: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Downloader: pinned archives, checksum and cache, without network access.
 
@@ -936,7 +1044,7 @@ native(
 );
 
 native(
-  "semantic probe 4: decimal(5, 2) bounds, and float and double refuse beyond their range",
+  "semantic probe 4: decimal(5, 2) bounds, and float and double refuse overflow and non-finite text",
   async () => {
     await server.withDatabase(async (client) => {
       for (const [literal, expected] of decimalFits) {
@@ -951,6 +1059,17 @@ native(
     });
   },
 );
+
+native("semantic probe 4b: CHAR(0) and VARCHAR(0) store only the empty text", async () => {
+  await server.withDatabase(async (client) => {
+    for (const type of zeroLengthTypes) {
+      assert.equal(await store(client, type, ""), "", type);
+      for (const value of ["x", "😀"]) {
+        await assert.rejects(store(client, type, value), Error, `${type} ${value}`);
+      }
+    }
+  });
+});
 
 native("enum and set labels in the model are the labels MySQL returns", async () => {
   const columns = [
@@ -1207,6 +1326,420 @@ native(
   },
 );
 
+// MYF-03 (ADR 0065 Decision 10.4): raw native facts for external-table keys and catalog checks.
+native(
+  "MYF-03 externals: InnoDB target eligibility matches exact ordered full-column unique keys",
+  async () => {
+    await server.withDatabase(async (client) => {
+      const [settings] = await client.query<RowDataPacket[]>(
+        "SELECT CAST(@@SESSION.restrict_fk_on_non_standard_key AS CHAR) AS restrictForeignKeys",
+      );
+      assert.equal(settings[0]?.["restrictForeignKeys"], "1");
+      for (const item of externalKeyCases) {
+        await client.query(item.setup);
+        for (const child of item.children) {
+          if (child.errno === undefined) {
+            await client.query(child.sql);
+            await client.query("DROP TABLE c_case");
+          } else {
+            await assert.rejects(
+              client.query(child.sql),
+              { errno: child.errno },
+              `${item.name}: ${child.sql}`,
+            );
+          }
+        }
+      }
+      for (const refusal of externalKeySetupRefusals) {
+        await assert.rejects(client.query(refusal.sql), { errno: refusal.errno }, refusal.sql);
+      }
+    });
+  },
+);
+
+// MYF-03 (user decision 2026-12-24): the proven foreign-key column type alignment the static
+// generate rule follows for managed and external targets alike. Every refusal is errno 3780,
+// the only incompatibility errno the probes observed; INT(n) display width and UNSIGNED on
+// DECIMAL are raw SQL here because the schema grammar refuses them.
+native(
+  "MYF-03 externals: foreign-key column types align as the proven server behavior",
+  async () => {
+    await server.withDatabase(async (client) => {
+      for (const item of externalTypeCases) {
+        await client.query(item.setup);
+        for (const child of item.children) {
+          if (child.errno === undefined) {
+            await client.query(child.sql);
+            await client.query("DROP TABLE c_case");
+          } else {
+            await assert.rejects(
+              client.query(child.sql),
+              { errno: child.errno },
+              `${item.name}: ${child.sql}`,
+            );
+          }
+        }
+        await client.query("DROP TABLE p_type");
+      }
+    });
+  },
+);
+
+native(
+  "MYF-03 externals: INFORMATION_SCHEMA preserves table kinds and ordered key parts",
+  async () => {
+    await server.withDatabase(async (client) => {
+      for (const item of externalKeyCases) {
+        await client.query(item.setup);
+      }
+      const catalog = await readExternalCatalog(client);
+      const statistics = (table: string) =>
+        catalog.statistics.filter((row) => row["tbl"] === table);
+
+      assert.deepEqual(
+        catalog.tables.find((row) => row["name"] === "p_myisam"),
+        {
+          db: "<default>",
+          engine: "MyISAM",
+          name: "p_myisam",
+          options: "",
+          type: "BASE TABLE",
+        },
+      );
+      assert.deepEqual(
+        catalog.tables.find((row) => row["name"] === "p_view"),
+        { db: "<default>", engine: null, name: "p_view", options: null, type: "VIEW" },
+      );
+      assert.deepEqual(
+        catalog.tables.find((row) => row["name"] === "p_cross"),
+        {
+          db: otherDatabase,
+          engine: "InnoDB",
+          name: "p_cross",
+          options: "",
+          type: "BASE TABLE",
+        },
+      );
+      assert.deepEqual(
+        catalog.tables.find((row) => row["name"] === "p_partitioned"),
+        {
+          db: "<default>",
+          engine: "InnoDB",
+          name: "p_partitioned",
+          options: "partitioned",
+          type: "BASE TABLE",
+        },
+      );
+      assert.deepEqual(
+        catalog.columns.filter((row) => row["tbl"] === "p_prefix"),
+        [
+          {
+            charset: "utf8mb4",
+            collation: "utf8mb4_0900_ai_ci",
+            db: "<default>",
+            name: "a",
+            nullable: "NO",
+            position: 1,
+            tbl: "p_prefix",
+            type: "varchar(20)",
+          },
+        ],
+      );
+      assert.deepEqual(
+        catalog.columns
+          .filter((row) => row["tbl"] === "p_primary")
+          .map((row) => [
+            row["db"],
+            row["position"],
+            row["name"],
+            row["type"],
+            row["nullable"],
+            row["charset"],
+            row["collation"],
+          ]),
+        [
+          ["<default>", 1, "a", "int", "NO", null, null],
+          ["<default>", 2, "b", "int", "NO", null, null],
+        ],
+      );
+      assert.deepEqual(
+        catalog.columns
+          .filter((row) => row["tbl"] === "p_cross")
+          .map((row) => [row["db"], row["position"], row["name"], row["type"]]),
+        [
+          [otherDatabase, 1, "a", "int"],
+          [otherDatabase, 2, "b", "int"],
+        ],
+      );
+
+      assert.deepEqual(statistics("p_primary"), [
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "PRIMARY",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_primary",
+          visible: "YES",
+        },
+        {
+          col: "b",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "PRIMARY",
+          nonUnique: 0,
+          position: 2,
+          subPart: null,
+          tbl: "p_primary",
+          visible: "YES",
+        },
+      ]);
+      assert.deepEqual(statistics("p_composite"), [
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_ab",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+        {
+          col: "b",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_ab",
+          nonUnique: 0,
+          position: 2,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_abc",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+        {
+          col: "b",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_abc",
+          nonUnique: 0,
+          position: 2,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+        {
+          col: "c",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_abc",
+          nonUnique: 0,
+          position: 3,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+      ]);
+      assert.deepEqual(statistics("p_cross"), [
+        {
+          col: "a",
+          collation: "A",
+          db: otherDatabase,
+          expression: null,
+          indexType: "BTREE",
+          name: "u_ab",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_cross",
+          visible: "YES",
+        },
+        {
+          col: "b",
+          collation: "A",
+          db: otherDatabase,
+          expression: null,
+          indexType: "BTREE",
+          name: "u_ab",
+          nonUnique: 0,
+          position: 2,
+          subPart: null,
+          tbl: "p_cross",
+          visible: "YES",
+        },
+      ]);
+      assert.deepEqual(
+        statistics("p_ordered").map((row) => [row["name"], row["position"], row["col"]]),
+        [
+          ["u_ba", 1, "b"],
+          ["u_ba", 2, "a"],
+        ],
+      );
+      assert.deepEqual(
+        statistics("p_desc").map((row) => [row["name"], row["position"], row["collation"]]),
+        [
+          ["u_a", 1, "D"],
+          ["u_ab", 1, "D"],
+          ["u_ab", 2, "D"],
+        ],
+      );
+      assert.deepEqual(
+        statistics("p_functional").map((row) => [
+          row["name"],
+          row["position"],
+          row["col"],
+          row["expression"],
+        ]),
+        [["u_func", 1, null, "(`a` + 1)"]],
+      );
+      assert.deepEqual(
+        statistics("p_mixed").map((row) => [
+          row["name"],
+          row["position"],
+          row["col"],
+          row["expression"],
+        ]),
+        [
+          ["u_mixed", 1, "a", null],
+          ["u_mixed", 2, null, "(`b` + 1)"],
+        ],
+      );
+      assert.deepEqual(
+        statistics("p_invisible").map((row) => [
+          row["name"],
+          row["position"],
+          row["col"],
+          row["visible"],
+        ]),
+        [
+          ["PRIMARY", 1, "id", "YES"],
+          ["u_a", 1, "a", "NO"],
+        ],
+      );
+      assert.deepEqual(
+        statistics("p_prefix").map((row) => [row["col"], row["subPart"]]),
+        [["a", 5]],
+      );
+      assert.deepEqual(
+        statistics("p_nonunique").map((row) => [row["col"], row["nonUnique"]]),
+        [["a", 1]],
+      );
+      assert.deepEqual(statistics("p_constraint"), [
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "uq_a",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_constraint",
+          visible: "YES",
+        },
+      ]);
+      assert.deepEqual(statistics("p_standalone"), [
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "uq_a",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_standalone",
+          visible: "YES",
+        },
+      ]);
+      assert.equal(statistics("p_view").length, 0);
+      assert.equal(
+        catalog.tableConstraints.some((row) => row["tbl"] === "p_nonunique"),
+        false,
+      );
+
+      assert.deepEqual(
+        catalog.tableConstraints.find(
+          (row) => row["tbl"] === "p_primary" && row["name"] === "PRIMARY",
+        ),
+        {
+          db: "<default>",
+          enforced: "YES",
+          name: "PRIMARY",
+          tbl: "p_primary",
+          type: "PRIMARY KEY",
+        },
+      );
+      assert.deepEqual(
+        catalog.tableConstraints.find(
+          (row) => row["tbl"] === "p_constraint" && row["name"] === "uq_a",
+        ),
+        {
+          db: "<default>",
+          enforced: "YES",
+          name: "uq_a",
+          tbl: "p_constraint",
+          type: "UNIQUE",
+        },
+      );
+      assert.deepEqual(
+        catalog.tableConstraints.find(
+          (row) => row["tbl"] === "p_standalone" && row["name"] === "uq_a",
+        ),
+        {
+          db: "<default>",
+          enforced: "YES",
+          name: "uq_a",
+          tbl: "p_standalone",
+          type: "UNIQUE",
+        },
+      );
+      assert.deepEqual(
+        catalog.tableConstraints
+          .filter((row) => row["tbl"] === "p_functional" || row["tbl"] === "p_mixed")
+          .map((row) => [row["tbl"], row["name"], row["type"], row["enforced"]]),
+        [
+          ["p_functional", "u_func", "UNIQUE", "YES"],
+          ["p_mixed", "u_mixed", "UNIQUE", "YES"],
+        ],
+      );
+      assert.equal(
+        catalog.tableConstraints.some((row) => row["tbl"] === "p_view"),
+        false,
+      );
+    });
+  },
+);
+
 // ADR 0036 S6-3: the column actions of ALTER TABLE as static replay applies them.
 
 native("H6: what refuses or follows a dropped or renamed column (S6-3)", async () => {
@@ -1320,3 +1853,78 @@ native("a replayed key and constraint script is the live structure (S6-4)", asyn
     });
   assert.deepEqual(await catalog(`SET FOREIGN_KEY_CHECKS = 0; ${replayed}`), await catalog(script));
 });
+
+// Keep the version and settings check first and share this file's one native server.
+registerFoundationProbes(server, defaultSqlMode);
+registerBaselineChecks(server, defaultSqlMode);
+registerTypeChangeProbes(server, defaultSqlMode);
+registerExtractProbes(server);
+registerDataFlowProbes(server, defaultSqlMode);
+registerDataFlowDifferential(server, defaultSqlMode);
+registerFitDifferential(server, defaultSqlMode);
+registerOnlineDdlProbes(server, defaultSqlMode);
+registerExpandContractProbes(server, defaultSqlMode);
+registerExpandFillContract(server, defaultSqlMode);
+if (
+  process.env["UNCUTSQL_MYF05_GATE0"] === "1" ||
+  process.env["UNCUTSQL_MYF05_GATE0_CLEANUP"] === "1"
+) {
+  registerInsertGate0Probes(server, defaultSqlMode);
+}
+
+// ---------------------------------------------------------------------------
+// Data statements: the replay accepts and refuses what the server does.
+
+const dataSetup = `CREATE DATABASE data_db;
+  CREATE TABLE data_db.p (id INT PRIMARY KEY);
+  CREATE TABLE data_db.c (p INT, FOREIGN KEY (p) REFERENCES data_db.p (id));
+  CREATE TABLE data_db.s (id INT PRIMARY KEY, parent INT, FOREIGN KEY (parent) REFERENCES data_db.s (id));
+  CREATE TABLE data_db.t (a INT, b INT, g INT AS (a + 1));`;
+
+/** A statement, run in `data_db`, with the server's error number when it refuses it. */
+const dataCases: readonly (readonly [string, number | undefined])[] = [
+  ["TRUNCATE TABLE data_db.p", 1701],
+  ["TRUNCATE TABLE data_db.s", undefined],
+  ["TRUNCATE TABLE data_db.c", undefined],
+  ["UPDATE data_db.t SET t.a = 1 WHERE t.b = 1", undefined],
+  ["UPDATE data_db.t SET data_db.t.a = 1 WHERE data_db.t.b = 1", undefined],
+  ["UPDATE data_db.t AS x SET x.a = 1 WHERE x.b = 1", undefined],
+  ["UPDATE data_db.t AS x SET t.a = 1", 1054],
+  ["UPDATE data_db.t AS x SET a = 1 WHERE data_db.t.b = 1", 1054],
+  ["UPDATE data_db.t SET a = 1, a = a + 1", undefined],
+  ["UPDATE data_db.t SET g = 1", 3105],
+  ["DELETE FROM data_db.t WHERE t.a = 1", undefined],
+  ["INSERT INTO data_db.t (a, b) VALUES (1, a + 1), (2, t.a)", undefined],
+  ["INSERT INTO data_db.t (a, a) VALUES (1, 2)", 1110],
+  ["INSERT INTO data_db.t (a, b) VALUES (1)", 1136],
+  ["INSERT INTO data_db.t (a, g) VALUES (1, 2)", 3105],
+  ["INSERT INTO data_db.t VALUES (1, 2, 3)", 3105],
+];
+
+test(
+  "data statements: the replay accepts and refuses what the server does",
+  {
+    skip: server.skip,
+  },
+  async () => {
+    await server.withDatabase(async (client) => {
+      await execute(client, dataSetup);
+      for (const [statement, errno] of dataCases) {
+        const run = client.query(statement);
+        if (errno === undefined) {
+          await run;
+        } else {
+          await assert.rejects(run, { errno }, statement);
+        }
+        const replayed = Effect.runSync(
+          Effect.result(
+            Effect.flatMap(document(schema, trivia).decode(`${dataSetup}\n${statement}`), (value) =>
+              toDatabaseSchema(value),
+            ),
+          ),
+        );
+        assert.equal(Result.isSuccess(replayed), errno === undefined, statement);
+      }
+    });
+  },
+);

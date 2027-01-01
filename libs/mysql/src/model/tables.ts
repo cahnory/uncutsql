@@ -6,6 +6,7 @@ import type {
   DatabaseColumn,
   DatabaseIndex,
   DatabaseTable,
+  MissingObject,
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
@@ -36,13 +37,30 @@ import {
   tableConstraintSyntax,
 } from "./constraints.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
-import { charsetOption, charsetOptions, collationOption, relationLabel } from "./identity.ts";
+import {
+  charsetOption,
+  charsetOptions,
+  collationOption,
+  modelIdentity,
+  relationLabel,
+} from "./identity.ts";
 import { tableIndexes } from "./indexes.ts";
 import type { DeclaredKey, GeneratedKey, LiveKey } from "./indexes.ts";
 import { foldKey } from "./names.ts";
 import type { ModelRules } from "./profile.ts";
 
-export type Report = (code: string, message: string, column?: string) => void;
+/**
+ * Reports a diagnostic of the statement being modelled. `column` is the folded column key the
+ * message names, when one does; `missing` is the structured identity of the object an
+ * `Undeclared<Kind>` diagnostic misses when `table` and `column` do not name it (ADR 0037
+ * Decision 3), set by the checks that look a reference up from another object.
+ */
+export type Report = (
+  code: string,
+  message: string,
+  column?: string,
+  missing?: MissingObject,
+) => void;
 
 /** Attributes that MySQL accepts at most once per column in the subset. */
 const singleAttributes = new Set(["AutoIncrement", "Default", "Generated", "OnUpdate"]);
@@ -382,14 +400,8 @@ export const tableSyntax = (
   indexTypes: readonly IndexType[] = [],
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
-    const identity = isRecord(table) && isRecord(table.identity) ? table.identity : undefined;
-    if (
-      identity === undefined ||
-      identity.catalog !== undefined ||
-      (identity.schema !== undefined && typeof identity.schema !== "string") ||
-      identity.name !== table.name ||
-      typeof table.name !== "string"
-    ) {
+    const identity = modelIdentity(table);
+    if (identity === undefined) {
       return yield* refuse(
         "Database model contains a table identity unsupported by the subset: no catalog, an optional database and a name equal to the table name",
       );

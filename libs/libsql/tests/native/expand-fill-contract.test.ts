@@ -1,6 +1,5 @@
 // The shared SQLite expand, fill and contract lowering (ADR 0047) through the libSQL dialect,
-// executed on the pinned engine. libSQL is experimental, so `generate` refuses a `migrate` answer
-// there: the decisions are resolved here instead.
+// executed on the pinned engine. The library has no CLI, so the decisions are resolved here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

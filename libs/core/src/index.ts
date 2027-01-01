@@ -179,6 +179,7 @@ export {
   firedSideWrites,
   generatedColumns,
   identityCall,
+  opaque,
   overlappingWrites,
   readsAfterWrite,
   sameStructuralKey,
@@ -206,6 +207,8 @@ export { domainOf, fitsInto, writtenValue } from "./value-domain.ts";
 export type { ColumnDomain, FitOutcome, ValueDomain } from "./value-domain.ts";
 export { costPreview } from "./cost-preview.ts";
 export type { CostLine } from "./cost-preview.ts";
+export { composeFlows } from "./net-flow.ts";
+export type { NetFlow, NetTable } from "./net-flow.ts";
 export { checkDataFlows, invertRenameDecisions } from "./data-checks.ts";
 export type {
   DataChecks,
@@ -218,7 +221,9 @@ export type {
 export { StatementEditError } from "./dialect.ts";
 export { orderSchemaDocuments, SchemaFileCycle } from "./schema-order.ts";
 export type { SchemaCycleStep } from "./schema-order.ts";
-export { statementCarrier, statementEditor } from "./statement-edits.ts";
+export { fillLine, fillSubjects, migratedOf, placeViews, relaxedConstraints } from "./phases.ts";
+export type { FillNames, Migrated, MigratedKeys, ViewPlacement } from "./phases.ts";
+export { fillPoint, statementCarrier, statementEditor, temporaryName } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";
 export type {
   CarriedSource,
@@ -231,6 +236,7 @@ export type {
   FitGuardAnswer,
   FitGuardRequest,
   InPlaceCarry,
+  ManagedSchemaRules,
   SchemaKey,
   SchemaNeed,
   StatementEdit,
@@ -257,9 +263,11 @@ export type {
   MigrationRun,
   MigrationSource,
   ReplayOptions,
+  UnitDependency,
 } from "./executor.ts";
 export {
   continuesRun,
+  dependentUnits,
   formatExtractOmissions,
   migrationRun,
   nextMigration,
@@ -283,6 +291,13 @@ export type {
   TypeChangeDecision,
   TypeMigrationDecision,
 } from "./decisions.ts";
+export { space } from "./script-lifetimes.ts";
+export type { KeyFold, Lifetime, Space } from "./script-lifetimes.ts";
+export { scriptDiagnosticsFrame } from "./script-diagnostics.ts";
+export type {
+  ScriptDiagnosticAccumulator,
+  ScriptDiagnosticsAdapter,
+} from "./script-diagnostics.ts";
 export {
   completionCandidates,
   declarationAt,

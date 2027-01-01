@@ -87,7 +87,12 @@ try {
   await cp(join(import.meta.dirname, "fixtures/postgresql"), join(directory, "postgresql"), {
     recursive: true,
   });
-  for (const name of ["sqlite-script", "postgresql-script", "postgresql-order"]) {
+  await standIn(
+    directory,
+    "@uncutsql/mysql",
+    join(import.meta.dirname, "../../../libs/mysql/src/index.ts"),
+  );
+  for (const name of ["mysql", "sqlite-script", "postgresql-script", "postgresql-order"]) {
     await cp(join(import.meta.dirname, "fixtures", name), join(directory, name), {
       recursive: true,
     });
@@ -176,6 +181,7 @@ try {
       folders: [
         "sqlite",
         "postgresql",
+        "mysql",
         "sqlite-script",
         "postgresql-script",
         "postgresql-order",
@@ -234,7 +240,7 @@ try {
   const report = JSON.parse(await readFile(join(directory, "host-tests-passed"), "utf8"));
   console.log(
     "VS Code verified navigation, hover, Outline, project diagnostics, rename and completion in the sqlite," +
-      " postgresql, loose, relative and no-service folders, and script semantics in the sqlite-script and" +
+      " postgresql, mysql, loose, relative and no-service folders, and script semantics in the sqlite-script and" +
       " postgresql-script folders, and the mapping of the codegen and broken-mapper folders, and the Version item with the workspace" +
       " installations of the workspace-cli and outdated-cli folders, and down analysis in the down-analysis folder.",
   );

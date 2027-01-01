@@ -6,6 +6,7 @@ export {
   createIndex,
   createTable,
   createView,
+  declareExternalTable,
   expression,
   grammar,
   query,
@@ -16,7 +17,7 @@ export { mysqlGrammar } from "./grammar.ts";
 export type { MysqlGrammar, MysqlGrammarOverrides } from "./grammar.ts";
 export type { MysqlTrivia, MysqlTriviaRejection } from "./tokens.ts";
 export { fromDatabaseSchema, mysqlModel, toDatabaseSchema } from "./database.ts";
-export type { MysqlModel } from "./database.ts";
+export type { MysqlModel, ReplayOptions } from "./database.ts";
 export { mysqlModelProfile } from "./model/profile.ts";
 export type { AddedNameContext, AddedNames } from "./model/constraint-names.ts";
 export type {
@@ -31,8 +32,21 @@ export type {
 } from "./model/profile.ts";
 export type { CharsetTable } from "./model/charsets.ts";
 export { dialect } from "./dialect.ts";
+export { languageService } from "./language-service.ts";
+export { foreignKeyNeedsIndex, restoreDefinitions } from "./extract.ts";
+export type {
+  DefinitionRefusal,
+  DeparsedDefinition,
+  ExtractDefinitions,
+  RestoredDefinitions,
+  RestoreOptions,
+} from "./extract.ts";
+export { schemaParts } from "./schema-parts.ts";
+export type { SchemaPart, SchemaPartsOptions } from "./schema-parts.ts";
 export { lowerMigration } from "./migration/lower.ts";
 export { encodeMigration } from "./migration/encode.ts";
+export { baselineMigration } from "./migration/baseline.ts";
+export type { TableRows } from "./migration/baseline.ts";
 export { resolveSemanticSchema } from "./semantic/schema.ts";
 export { MigrationPlanError } from "./migration/plan.ts";
 export type {
@@ -52,8 +66,10 @@ export { mysqlLoweringProfile } from "./migration/profile.ts";
 export type {
   DropCheckForm,
   DropTablesForm,
+  IncompatibleTypes,
   LoweringProfile,
   OmittedActionForm,
+  TypeChangeForm,
 } from "./migration/profile.ts";
 export {
   derivedNameCollisions,
@@ -77,6 +93,12 @@ export type { CreateIndex } from "./codecs/create-index.ts";
 export type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 export type { AlterTable, AlterTableAction } from "./codecs/alter-table.ts";
 export type { CreateView } from "./codecs/create-view.ts";
+export type {
+  DeclareExternalTable,
+  ExternalColumn,
+  ExternalKey,
+  ExternalTableElement,
+} from "./codecs/declare-external.ts";
 export type { DropTable, DropView, RenameTable, TableRename } from "./codecs/table-changes.ts";
 export type { TableName } from "./codecs/create-table/clauses.ts";
 export type {
@@ -95,6 +117,15 @@ export type {
   TableReference,
 } from "./codecs/query/types.ts";
 export type { MysqlStatementMembers, Statement, StatementMember } from "./codecs/schema.ts";
+export type {
+  Assignment,
+  DataStatement,
+  Delete,
+  Insert,
+  MysqlDataStatementCodecs,
+  Truncate,
+  Update,
+} from "./codecs/data-statements.ts";
 export type {
   MysqlColumnAttributeMembers,
   MysqlColumnCombination,

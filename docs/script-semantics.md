@@ -176,7 +176,11 @@ Added by DMG-03-3 (`codecs/data-statements.ts`, `codecs/session-data.ts`): `UPDA
 | S     | `CREATE TABLE … (<elements>) [options]` on one line                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `encode.ts:146-160`                                                                             |
 | S     | `ALTER TABLE … <action>[, <action> …]` with the actions `ADD COLUMN`, `MODIFY COLUMN`, `CHANGE COLUMN … ` (each `[FIRST \| AFTER …]`), `DROP COLUMN`, `RENAME COLUMN … TO …`, `ALTER COLUMN … SET DEFAULT …`, `ALTER COLUMN … DROP DEFAULT`, `ADD PRIMARY KEY (…)`, `ADD <index element>`, `ADD CONSTRAINT … CHECK (…)`, `ADD CONSTRAINT … FOREIGN KEY …`, `DROP PRIMARY KEY`, `DROP INDEX …`, `RENAME INDEX … TO …`, `DROP FOREIGN KEY …`, `DROP CHECK …`, `DEFAULT CHARACTER SET = … COLLATE = …` | `encodeAction`, `encode.ts:40-99`, `:161-169`; one statement per table and phase, `alter.ts:82` |
 
-No data or session statement is emitted.
+Added by MYF-07: type-change guards, `ALTER TABLE … ADD CONSTRAINT __uncutsql_guard_<n> CHECK (…)`, added before the change and dropped by the converting `ALTER TABLE` with `DROP CHECK __uncutsql_guard_<n>`.
+
+Added by MYF-09: the fallback `UPDATE` that writes a literal into the values that do not convert, and the expand, fill and contract layout, marked with `-- Expand`, `-- Fill` and `-- Contract` comments and named `__uncutsql_old_<name>` for the old objects (`migration/encode.ts:172-215`).
+
+Added by MYF-12: a compacted baseline's `INSERT` statements, one per table with rows, after its tables and checks (`migration/baseline.ts`).
 
 ### Accepted by the schema language today
 
@@ -197,6 +201,8 @@ No data or session statement is emitted.
 
 Every emitted form is accepted.
 
+Added by MYF-05 (`codecs/data-statements.ts`): single-table `UPDATE [db.]t [AS a] SET column = value, … [WHERE …]`, `DELETE FROM [db.]t [WHERE …]`, `INSERT INTO [db.]t [(columns)] VALUES (…), …` and `TRUNCATE [TABLE] [db.]t`. They have no structural effect on replay. Added by MYF-03 (`codecs/declare-external.ts`): `DECLARE EXTERNAL TABLE [db.]t (…)`, which migrations never write.
+
 ## MariaDB (derived from MySQL)
 
 MariaDB runs MySQL's lowering with `mariadbLoweringProfile` (`libs/mariadb/src/lowering.ts:61-72`). Differences from MySQL:
@@ -209,6 +215,8 @@ MariaDB runs MySQL's lowering with `mariadbLoweringProfile` (`libs/mariadb/src/l
 | `scriptHeader`                                      | `-- MariaDB commits each statement: …` (`lowering.ts:56-58`).                    |
 
 Its schema language is MySQL's statements with MariaDB's type names, key parts and column attributes (`libs/mariadb/src/grammar.ts`), plus `ALTER TABLE t DROP CONSTRAINT c` (S6-5). Every emitted form is accepted.
+
+MariaDB refuses the data statements and `DECLARE EXTERNAL TABLE`, and emits none of the MYF forms above.
 
 ## DuckDB
 

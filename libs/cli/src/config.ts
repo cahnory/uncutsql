@@ -8,6 +8,8 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { hasCode, tryFileSystem } from "./file-system.ts";
 import { parseJsonc } from "./json.ts";
+import { ConfigurationError, invalid, validateManagedSchemas } from "./shared-config.ts";
+import type { PluginSelection } from "./shared-config.ts";
 
 interface MapperConfig {
   readonly options?: unknown;
@@ -35,8 +37,11 @@ export interface UncutConfig {
   readonly experimentalDriver?: string;
   readonly generators?: Readonly<Record<string, GeneratorConfig>>;
   /**
-   * Catalog names of the schemas UncutSQL manages, case-sensitive; must include `public`. Without
-   * it: `public` and the schemas the schema files create. PostgreSQL only.
+   * Catalog names of the schemas UncutSQL manages, case-sensitive; an explicit list is
+   * authoritative. Without it: the dialect's predefined names plus the schemas the schema files
+   * create. Only the structure (a list of nonempty, unique names) is validated at config time;
+   * the dialect validates the list after load: PostgreSQL requires `public`, while MySQL allows
+   * `[]` and uses `Database` diagnostics. MySQL's connection database is always managed and unlisted.
    */
   readonly managedSchemas?: readonly string[];
   readonly mappers?: Readonly<Record<string, MapperConfig>>;
@@ -46,9 +51,6 @@ export interface UncutConfig {
   readonly schema?: string;
 }
 export const defineConfig = <T extends UncutConfig>(config: T): T => config;
-export class ConfigurationError extends Data.TaggedError("ConfigurationError")<{
-  readonly message: string;
-}> {}
 export class UsageError extends Data.TaggedError("UsageError")<{
   readonly message: string;
   readonly usage?: string | undefined;
@@ -70,9 +72,6 @@ const codegenFields = {
   generators: ["plugin", "mapper", "output"],
   mappers: ["plugin"],
 } as const;
-
-const invalid = (message: string) =>
-  Effect.fail(new ConfigurationError({ message: `Configuration: ${message}` }));
 
 const validateCodegenEntries = <K extends keyof typeof codegenFields>(key: K, value: unknown) =>
   Effect.gen(function* () {
@@ -104,26 +103,6 @@ const validateCodegenEntries = <K extends keyof typeof codegenFields>(key: K, va
     }
     return value as NonNullable<UncutConfig[K]>;
   });
-
-const validateManagedSchemas = (value: unknown) => {
-  if (
-    !Array.isArray(value) ||
-    !value.length ||
-    !value.every((name) => typeof name === "string" && name.length > 0)
-  ) {
-    return invalid("managedSchemas must be a nonempty list of nonempty schema names");
-  }
-  const duplicate = value.find((name, index) => value.indexOf(name) !== index);
-  if (duplicate !== undefined) {
-    return invalid(`managedSchemas lists ${JSON.stringify(duplicate)} more than once`);
-  }
-  if (!value.includes("public")) {
-    return invalid(
-      'managedSchemas must include "public": an unmanaged public schema is not supported yet',
-    );
-  }
-  return Effect.void;
-};
 
 const stringFields = [
   "$schema",
@@ -174,12 +153,6 @@ const validate = (value: unknown) =>
 
 export type DecisionWriterFlag = "--write-decisions" | "--rewrite-decisions" | "--merge-decisions";
 
-export interface PluginSelection {
-  readonly directory: string;
-  /** The experimental plugin name the project accepts (ADR 0040). */
-  readonly experimental?: string | undefined;
-  readonly specifier: string;
-}
 export interface ConfigSource {
   manifest: boolean;
   path: string;
@@ -261,6 +234,10 @@ export const discoverInitConfigs = (cwd: string) =>
     return found;
   });
 
+/**
+ * Reads and shape-checks the configuration without loading any plugin. The rules a dialect sets
+ * on `managedSchemas` are checked where the dialect is loaded (`checkManagedSchemas`).
+ */
 export const resolveConfig = (
   options: {
     config?: string | undefined;

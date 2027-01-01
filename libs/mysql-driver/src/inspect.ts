@@ -1,5 +1,5 @@
 // Live introspection into the canonical model (ADR 0010 Decision 7, "Live introspection", item 1).
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import type {
   Constraint,
@@ -13,6 +13,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
+import { foreignKeyNeedsIndex } from "@uncutsql/mysql";
 import type { CharsetDefaults, CharsetPair } from "@uncutsql/mysql";
 
 import type { MysqlSession } from "./connection.ts";
@@ -30,14 +31,17 @@ type Row = Readonly<Record<string, unknown>>;
 export const quoteString = (value: string): string =>
   `'${value.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
 
-const text = (value: unknown): string => {
+/** A quoted identifier. */
+export const quoteName = (name: string): string => `\`${name.replaceAll("`", "``")}\``;
+
+export const text = (value: unknown): string => {
   if (value === null || value === undefined) {
     return "";
   }
   return value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value);
 };
 
-const nullableText = (value: unknown): string | undefined =>
+export const nullableText = (value: unknown): string | undefined =>
   value === null || value === undefined ? undefined : text(value);
 
 /** The order of `canonicalDatabaseSchema`: the connection's database first, then database, name. */
@@ -62,6 +66,44 @@ export const query = (
     catch: (cause) => new MysqlExecutionError({ message: `${label}: ${describeCause(cause)}` }),
     try: () => session.query(sql),
   });
+
+// ---------------------------------------------------------------------------
+// Refusals.
+
+/** An object the model does not hold, or one of its attributes. */
+export interface Refusal {
+  readonly detail?: string;
+  /** For example "partitioned table", "trigger", "column type geometry". */
+  readonly kind: string;
+  /** Qualified catalog name: database.object, then the sub-object. */
+  readonly name: string;
+  /** The unit that is dropped with it (see `unitKey`); absent when none is. */
+  readonly unit?: string;
+}
+
+/**
+ * The address of a unit, what `extract` keeps or omits as a whole. Tables and views share one
+ * name space, so both are `relation` units.
+ */
+export const unitKey = (
+  kind: "database" | "event" | "function" | "procedure" | "relation" | "trigger",
+  database: string,
+  name?: string,
+): string => JSON.stringify([kind, database, name]);
+
+/** The refusals of `inspectForExtract`, filled while the model is built. */
+type Collection = Refusal[];
+
+/** Without a collection, the refusal fails the introspection; with one, it is recorded. */
+const refuse = (
+  collection: Collection | undefined,
+  refusal: Refusal,
+): Effect.Effect<void, MysqlExecutionError> =>
+  collection === undefined
+    ? Effect.fail(unsupported(refusal.kind, refusal.name))
+    : Effect.sync(() => {
+        collection.push(refusal);
+      });
 
 // ---------------------------------------------------------------------------
 // Column types.
@@ -167,6 +209,21 @@ export const parseColumnType = (
   }
   return bareTypes.has(type) ? { name: type } : undefined;
 };
+
+/**
+ * The model data type of a parsed `COLUMN_TYPE` with a row's charset pair attached, as
+ * `liveColumn` projects it: the pair attaches only on a charset type and only when the row
+ * carries both names. Shared with the external-table checker (src/externals.ts), which compares
+ * a declared column against this same live projection, so the two never drift.
+ */
+export const projectColumnType = (
+  parsed: { readonly [key: string]: SchemaValue },
+  charset: string | undefined,
+  collation: string | undefined,
+): { readonly [key: string]: SchemaValue } =>
+  charsetTypes.has(String(parsed["name"])) && charset !== undefined && collation !== undefined
+    ? { ...parsed, charset, collation }
+    : parsed;
 
 // ---------------------------------------------------------------------------
 // Queries.
@@ -334,32 +391,44 @@ interface TableEntry {
   readonly indexes: DatabaseIndex[];
   readonly label: string;
   readonly pair: CharsetPair;
+  /** The indexes among `indexes` that the model does not hold, when collecting. */
+  readonly refused: { readonly index: DatabaseIndex; readonly refusal: Refusal }[];
+  readonly unit: string;
 }
+
+const tableModel = (table: TableEntry): DatabaseTable => ({
+  columns: table.columns,
+  constraints: table.constraints.toSorted((left, right) =>
+    compareCodePoints(String(left.properties["name"]), String(right.properties["name"])),
+  ),
+  identity: table.identity,
+  ...(table.indexes.length ? { indexes: table.indexes.toSorted(byName) } : {}),
+  name: table.identity.name,
+  options: pairOptions(table.pair),
+});
 
 const onUpdatePattern = /\bon update CURRENT_TIMESTAMP(?:\(([0-6])\))?/i;
 
+/** The model of a `COLUMNS` row, or the kind of what the model does not hold. */
 const liveColumn = (
   introspection: MysqlIntrospection,
   row: Row,
-  label: string,
-): Effect.Effect<DatabaseColumn, MysqlExecutionError> => {
+): Result.Result<DatabaseColumn, string> => {
   const name = text(row["name"]);
-  const columnLabel = `${label}.${name}`;
   const extra = text(row["extra"]);
   if (/\bINVISIBLE\b/i.test(extra)) {
-    return Effect.fail(unsupported("invisible column", columnLabel));
+    return Result.fail("invisible column");
   }
   const parsed = introspection.parseColumnType(text(row["type"]));
   if (parsed === undefined) {
-    return Effect.fail(unsupported(`column type ${text(row["type"])}`, columnLabel));
+    return Result.fail(`column type ${text(row["type"])}`);
   }
   const typeName = String(parsed["name"]);
-  const charset = nullableText(row["charset"]);
-  const collation = nullableText(row["coll"]);
-  const dataType =
-    charsetTypes.has(typeName) && charset !== undefined && collation !== undefined
-      ? { ...parsed, charset, collation }
-      : parsed;
+  const dataType = projectColumnType(
+    parsed,
+    nullableText(row["charset"]),
+    nullableText(row["coll"]),
+  );
   const constraints: Constraint[] = [];
   const generated = /\b(VIRTUAL|STORED) GENERATED\b/i.exec(extra);
   if (generated) {
@@ -381,7 +450,7 @@ const liveColumn = (
   if (/\bauto_increment\b/i.test(extra)) {
     constraints.push({ kind: "AutoIncrement", properties: {} });
   }
-  return Effect.succeed({ constraints, dataType, key: lowercaseAscii(name), name });
+  return Result.succeed({ constraints, dataType, key: lowercaseAscii(name), name });
 };
 
 const tableKey = (db: unknown, name: unknown): string => JSON.stringify([text(db), text(name)]);
@@ -400,6 +469,32 @@ export const inspectDatabase = (
   session: MysqlSession,
   databases: readonly string[] = [],
   introspection: MysqlIntrospection = mysqlIntrospection,
+): Effect.Effect<LiveSchema, MysqlExecutionError> => inspect(session, databases, introspection);
+
+/**
+ * `inspectDatabase` for `extract`: the same statements and checks in the same order, but each
+ * unsupported object is recorded, its unit dropped from the model and the reading continued. A
+ * refused column, constraint or engine drops its table. A refused index drops only itself, unless
+ * a foreign key needs it.
+ */
+export const inspectForExtract = (
+  session: MysqlSession,
+  databases: readonly string[],
+  introspection: MysqlIntrospection,
+): Effect.Effect<LiveSchema & { readonly refusals: readonly Refusal[] }, MysqlExecutionError> =>
+  Effect.suspend(() => {
+    const refusals: Collection = [];
+    return Effect.map(inspect(session, databases, introspection, refusals), (live) => ({
+      ...live,
+      refusals,
+    }));
+  });
+
+const inspect = (
+  session: MysqlSession,
+  databases: readonly string[],
+  introspection: MysqlIntrospection,
+  collection?: Collection,
 ): Effect.Effect<LiveSchema, MysqlExecutionError> =>
   Effect.gen(function* () {
     const [current] = yield* query(session, defaultsQuery, "Read the server defaults");
@@ -420,9 +515,10 @@ export const inspectDatabase = (
       text(db) === database && historyTables.includes(text(name));
 
     for (const row of yield* read("objects")) {
-      return yield* Effect.fail(
-        unsupported(text(row["kind"]), label(text(row["db"]), text(row["name"]))),
-      );
+      const kind = text(row["kind"]) as "event" | "function" | "procedure" | "trigger";
+      const db = text(row["db"]);
+      const name = text(row["name"]);
+      yield* refuse(collection, { kind, name: label(db, name), unit: unitKey(kind, db, name) });
     }
 
     const schemata = yield* read("schemata");
@@ -464,14 +560,18 @@ export const inspectDatabase = (
         });
         continue;
       }
-      if (text(row["type"]) !== "BASE TABLE") {
-        return yield* Effect.fail(unsupported(text(row["type"]).toLowerCase(), label(db, name)));
-      }
-      if (text(row["engine"]).toLowerCase() !== "innodb") {
-        return yield* Effect.fail(unsupported(`${text(row["engine"])} table`, label(db, name)));
-      }
-      if (/\bpartitioned\b/i.test(text(row["options"]))) {
-        return yield* Effect.fail(unsupported("partitioned table", label(db, name)));
+      const unit = unitKey("relation", db, name);
+      const refused =
+        text(row["type"]) !== "BASE TABLE"
+          ? text(row["type"]).toLowerCase()
+          : text(row["engine"]).toLowerCase() !== "innodb"
+            ? `${text(row["engine"])} table`
+            : /\bpartitioned\b/i.test(text(row["options"]))
+              ? "partitioned table"
+              : undefined;
+      if (refused !== undefined) {
+        yield* refuse(collection, { kind: refused, name: label(db, name), unit });
+        continue;
       }
       tables.set(tableKey(db, name), {
         columns: [],
@@ -480,12 +580,26 @@ export const inspectDatabase = (
         indexes: [],
         label: label(db, name),
         pair: { charset: text(row["charset"]), collation: text(row["coll"]) },
+        refused: [],
+        unit,
       });
     }
 
+    /** Refuses a member of a table that cannot be written without it. */
+    const dropTable = (key: string, table: TableEntry, kind: string, member: string) =>
+      Effect.map(
+        refuse(collection, { kind, name: `${table.label}.${member}`, unit: table.unit }),
+        () => {
+          tables.delete(key);
+        },
+      );
+
     // Indexes, grouped by name; rows arrive in key-part order. They are read before the columns
     // so that a SPATIAL index is reported as such rather than through its spatial column type.
-    const indexRows = new Map<string, { name: string; rows: Row[]; table: TableEntry }>();
+    const indexRows = new Map<
+      string,
+      { name: string; refused: string | undefined; rows: Row[]; table: TableEntry }
+    >();
     for (const row of yield* read("statistics")) {
       const table = tables.get(tableKey(row["db"], row["tbl"]));
       if (table === undefined) {
@@ -493,26 +607,27 @@ export const inspectDatabase = (
       }
       const name = text(row["name"]);
       const indexType = text(row["indexType"]).toUpperCase();
-      if (
+      const refused =
         indexType !== "BTREE" &&
         (name === "PRIMARY" || !(introspection.indexTypes ?? []).includes(indexType))
-      ) {
-        return yield* Effect.fail(
-          unsupported(
-            name === "PRIMARY" ? `${indexType} primary key` : `${indexType} index`,
-            `${table.label}.${name}`,
-          ),
-        );
-      }
-      if (text(row["visible"]) === "NO") {
-        return yield* Effect.fail(unsupported("invisible index", `${table.label}.${name}`));
+          ? name === "PRIMARY"
+            ? `${indexType} primary key`
+            : `${indexType} index`
+          : text(row["visible"]) === "NO"
+            ? "invisible index"
+            : undefined;
+      // A refused primary key is no index to leave out: its table goes with it.
+      if (refused !== undefined && (collection === undefined || name === "PRIMARY")) {
+        yield* dropTable(tableKey(row["db"], row["tbl"]), table, refused, name);
+        continue;
       }
       const key = JSON.stringify([table.label, name]);
-      const entry = indexRows.get(key) ?? { name, rows: [], table };
+      const entry = indexRows.get(key) ?? { name, refused, rows: [], table };
       entry.rows.push(row);
       indexRows.set(key, entry);
     }
-    for (const { name, rows, table } of indexRows.values()) {
+    const refusing = new Set<TableEntry>();
+    for (const { name, refused, rows, table } of indexRows.values()) {
       const terms: SchemaValue[] = rows.map((row) => {
         const order = text(row["coll"]) === "D" ? { order: "DESC" } : {};
         if (Number(row["isExpression"]) === 1) {
@@ -528,23 +643,38 @@ export const inspectDatabase = (
       const indexType = text(rows[0]!["indexType"]).toUpperCase();
       if (name === "PRIMARY") {
         table.constraints.push({ kind: "PrimaryKey", properties: { name, parts: terms } });
-      } else {
-        table.indexes.push({
-          key: lowercaseAscii(name),
-          name,
-          ...(indexType === "BTREE" ? {} : { options: { "mysql:using": indexType } }),
-          terms,
-          unique: Number(rows[0]!["nonUnique"]) === 0,
-          where: null,
+        continue;
+      }
+      const index: DatabaseIndex = {
+        key: lowercaseAscii(name),
+        name,
+        ...(indexType === "BTREE" ? {} : { options: { "mysql:using": indexType } }),
+        terms,
+        unique: Number(rows[0]!["nonUnique"]) === 0,
+        where: null,
+      };
+      table.indexes.push(index);
+      if (refused !== undefined) {
+        refusing.add(table);
+        table.refused.push({
+          index,
+          refusal: { kind: refused, name: `${table.label}.${name}` },
         });
       }
     }
 
     for (const row of yield* read("columns")) {
-      const table = tables.get(tableKey(row["db"], row["tbl"]));
-      if (table !== undefined) {
-        table.columns.push(yield* liveColumn(introspection, row, table.label));
+      const key = tableKey(row["db"], row["tbl"]);
+      const table = tables.get(key);
+      if (table === undefined) {
+        continue;
       }
+      const column = liveColumn(introspection, row);
+      if (Result.isFailure(column)) {
+        yield* dropTable(key, table, column.failure, text(row["name"]));
+        continue;
+      }
+      table.columns.push(column.success);
     }
 
     for (const row of yield* read("tableConstraints")) {
@@ -554,7 +684,8 @@ export const inspectDatabase = (
       }
       const name = text(row["name"]);
       if (text(row["enforced"]) === "NO") {
-        return yield* Effect.fail(unsupported("NOT ENFORCED check", `${table.label}.${name}`));
+        yield* dropTable(tableKey(row["db"], row["tbl"]), table, "NOT ENFORCED check", name);
+        continue;
       }
       table.constraints.push({ kind: "Check", properties: { name } });
     }
@@ -596,17 +727,35 @@ export const inspectDatabase = (
       });
     }
 
+    // A foreign key needs some indexes, which is known once every foreign key is read.
+    const allTables = [...tables.values()].map(tableModel);
+    // A table that is dropped for another reason still reports its refused indexes.
+    for (const table of refusing) {
+      const key = tableKey(table.identity.schema ?? database, table.identity.name);
+      const indexes = table.refused.map((item) => item.index);
+      const needed = tables.has(key) && foreignKeyNeedsIndex(tableModel(table), indexes, allTables);
+      for (const { refusal } of table.refused) {
+        yield* refuse(
+          collection,
+          needed
+            ? {
+                ...refusal,
+                detail: "a foreign key needs the index, so its table is left out",
+                unit: table.unit,
+              }
+            : refusal,
+        );
+      }
+      if (needed) {
+        tables.delete(key);
+      } else {
+        const kept = table.indexes.filter((index) => !indexes.includes(index));
+        table.indexes.splice(0, table.indexes.length, ...kept);
+      }
+    }
+
     const liveTables: DatabaseTable[] = [...tables.values()]
-      .map((table) => ({
-        columns: table.columns,
-        constraints: table.constraints.toSorted((left, right) =>
-          compareCodePoints(String(left.properties["name"]), String(right.properties["name"])),
-        ),
-        identity: table.identity,
-        ...(table.indexes.length ? { indexes: table.indexes.toSorted(byName) } : {}),
-        name: table.identity.name,
-        options: pairOptions(table.pair),
-      }))
+      .map(tableModel)
       .toSorted((left, right) => byIdentity(left.identity, right.identity));
     const sortedViews = views.toSorted((left, right) => byIdentity(left.identity, right.identity));
     return {

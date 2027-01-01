@@ -224,6 +224,76 @@ test("a note is a line of its statement, in statement order", () => {
   ]);
 });
 
+const statementLock = (
+  table: TableIdentity | undefined,
+  blocks: "reads and writes" | "writes" = "reads and writes",
+  mode = "SHARED_NO_WRITE",
+): CostItem => ({
+  _tag: "Lock",
+  blocks,
+  held: "statement",
+  mode,
+  ...(table ? { table } : {}),
+});
+
+test("a statement lock is reported at each statement that takes it", () => {
+  const flows = [
+    structure(0, [statementLock(person, "writes")]),
+    data(1, { costs: [statementLock(person, "writes")] }),
+    data(2, { target: city }),
+  ];
+
+  assert.deepEqual(lines(flows), [
+    [0, "SHARED_NO_WRITE lock: writes of public.person wait until the statement ends"],
+    [1, "may update every row of public.person"],
+    [1, "SHARED_NO_WRITE lock: writes of public.person wait until the statement ends"],
+    [2, "may update every row of public.city"],
+  ]);
+});
+
+test("a later write to a statement lock's table adds no 'through statement' part", () => {
+  assert.deepEqual(
+    lines([
+      data(0, { costs: [statementLock(person, "writes")] }),
+      data(1, { target: person, write: "insert" }),
+      data(2, { target: person, write: "delete" }),
+    ]),
+    [
+      [0, "may update every row of public.person"],
+      [0, "SHARED_NO_WRITE lock: writes of public.person wait until the statement ends"],
+      [1, "may insert rows into public.person"],
+      [2, "may delete every row of public.person"],
+    ],
+  );
+});
+
+test("a statement lock and a lock until commit on one table are both reported", () => {
+  const flows = [
+    structure(0, [statementLock(person, "writes", "SHARE"), lock(person)]),
+    data(1, { costs: [statementLock(person, "writes", "SHARE")] }),
+  ];
+
+  assert.deepEqual(lines(flows), [
+    [0, "SHARE lock: writes of public.person wait until the statement ends"],
+    [
+      0,
+      "ACCESS EXCLUSIVE lock: reads and writes of public.person wait until commit, through statement 2",
+    ],
+    [1, "may update every row of public.person"],
+    [1, "SHARE lock: writes of public.person wait until the statement ends"],
+  ]);
+});
+
+test("a statement lock on a table the file created gives no line", () => {
+  const fresh = { name: "fresh", schema: "public" };
+  const flows = [
+    structure(0, [statementLock(fresh)], [{ _tag: "TableCreated", columns: [], table: fresh }]),
+    structure(1, [statementLock(fresh)]),
+  ];
+
+  assert.deepEqual(lines(flows), []);
+});
+
 test("the flows of one statement share its lines and its locks", () => {
   const costs = [
     lock(person),

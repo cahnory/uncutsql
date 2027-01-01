@@ -83,12 +83,13 @@ writer lock (`withMigrationDirectoryLock`). Draft names are `draftNames` (`src/m
   the three draft files. An interruption in that last step leaves a finalized migration, no stage
   and a stale draft: finalize refuses it, `discard` removes it. An interruption before the lock
   rename rolls back like `generate` and keeps the draft.
-- For an experimental dialect (`dialect.experimental`), `finalizeDraft` refuses a draft holding any
+- For a dialect without `supportsDataStatements`
+  ([ADR 0065](../../docs/adr/0065-mysql-foundations.md) Decision 5), `finalizeDraft` refuses a draft holding any
   data statement of up or down: `validateMigrationPair` tells each one by file and statement
   (`onDataStatement`, through `replayChain`), and finalize fails with "data statements are not
   supported yet for <dialect>" ([ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md)
-  Decision 2.3). DuckDB reports each `INSERT` as a write to every table; MySQL and MariaDB parse
-  none, so strict replay refuses one as unparsed. The direct `generate` path is not refused.
+  Decision 2.3). DuckDB reports each `INSERT` as a write to every table; MariaDB parses no
+  `INSERT … VALUES`, so strict replay refuses it first. The direct `generate` path is not refused.
 - `discardDraft(directory)` removes whichever draft files exist and returns their paths; the command
   prints "No draft." when there were none.
 - `--ignore-draft` is a flag on `apply`, `up` and `verify`, never a config key. Without it,
@@ -411,6 +412,15 @@ for the answers a merge keeps (same id; a `retarget` only while the failure, or 
 
 Tests: `tests/rebase.test.ts`, `tests/schemas.test.ts`.
 
+MySQL does not run these rebase scenarios:
+
+- a concurrent write through a view's trigger: the MySQL dialect models no trigger;
+- an edited rebuild copy, a join or filter in it, and two statements replacing one copy: MySQL
+  rebuilds no table;
+- an edited conversion step without a `migrate` answer: MySQL has no `USING`, so an authored
+  `MODIFY` is the generated one. Under `migrate`, `tests/rebase-acceptance.test.ts` covers it;
+- a down conversion of your own: a `MODIFY` in a down file is the plain conversion, never carried.
+
 ### Stale drafts
 
 [ADR 0050](../../docs/adr/0050-rebase-of-data-migrations.md) Decision 5.2 and encodings h and i (6):
@@ -629,11 +639,18 @@ Use an explicit `-` to read stdin when a project schema is configured.
 ## Managed schemas
 
 `managedSchemas` ([ADR 0024](../../docs/adr/0024-postgresql-managed-scope-and-external-objects.md),
-Decision 1) is shape-checked by `resolveConfig`. Commands load dialects through
-`loadConfiguredDialect`, which refuses the key without `Dialect.supportsManagedSchemas`.
-`toDesiredSchema` runs core `checkManagedScope` on the project's schema for `generate` (including
-decision preparation), `diff <schema>` and `codegen`. Comparisons of two explicit paths are not
-checked. The dialect, driver and language service never receive the list.
+Decision 1) is checked in two places. `resolveConfig` requires a list of nonempty, unique names
+(`validateManagedSchemas` in `src/shared-config.ts`) and loads no plugin; JavaScript and
+TypeScript configuration files are still imported. Where the dialect is loaded
+(`loadConfiguredDialect`, `loadDialectModule`), `checkManagedSchemas` refuses the key without
+`Dialect.managedSchemaRules` and checks the shape those rules require: nonempty only when the
+dialect predefines names, and including every predefined name. Both failures are a
+`ConfigurationError`. A command that loads no dialect does not check the dialect's rules.
+`config.schema.json` describes the structure only: it no longer requires a nonempty list
+containing `public`, since that rule is the dialect's. `toDesiredSchema` runs core `checkManagedScope`
+with the dialect's rules on the project's schema for `generate` (including decision preparation),
+`diff <schema>` and `codegen`. Comparisons of two explicit paths are not checked. The dialect,
+driver and language service never receive the list.
 
 `generateMigration`, `prepareGeneratedDecisions` and `compareGeneratedSchema` take the list as an
 optional last argument.
@@ -673,10 +690,15 @@ re-exports both core functions.
 
 ### Editor API
 
+Editors resolve configurations with `resolveConfig` and load the dialect with
+`loadDialectModule`, which returns a refused `managedSchemas` list as `dialectError` beside the
+`languageService`.
+
 `loadDialectModule` takes the resolved configuration and its dialect selection.
 It loads the named language service alongside the validated dialect. An import
 or invalid language-service export fails the load. A dialect validation failure
-returns `dialectError` alongside the available language service.
+(including a managed-schema refusal under the dialect's rules) returns
+`dialectError` alongside the available language service.
 
 `pluginPackage(selection)` resolves a selection with the loaders' `moduleUrl`. A
 `file:` URL or path gives `{ path }`, relative to `selection.directory`. A bare

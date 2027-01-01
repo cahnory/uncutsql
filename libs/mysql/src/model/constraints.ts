@@ -100,6 +100,12 @@ export const primaryKeyModel = (parts: readonly KeyPart[]): Constraint =>
 export const checkModel = (item: CheckElement): Constraint =>
   constraint("Check", { ...named(item), expression: value(item.expression) });
 
+/** The referenced table's database: its qualifier, else the child table's own database. */
+export const foreignKeyTargetDatabase = (
+  item: ForeignKeyElement,
+  database: string | undefined,
+): string | undefined => item.referencedDatabase ?? database;
+
 /**
  * The model of a `FOREIGN KEY`. `database` is the referenced table's database: the qualifier, or
  * else the child table's own database, as MySQL resolves it; absent for the connection's
@@ -109,7 +115,7 @@ export const foreignKeyModel = (
   item: ForeignKeyElement,
   database: string | undefined,
 ): Constraint => {
-  const target = item.referencedDatabase ?? database;
+  const target = foreignKeyTargetDatabase(item, database);
   return constraint("ForeignKey", {
     ...named(item),
     ...(item.name === undefined ? {} : { index: item.name }),

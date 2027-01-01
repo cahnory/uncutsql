@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { mysqlCatalog } from "../catalogs/mysql/index.ts";
 import { analyzeCatalog, statusOf } from "../src/analyze.ts";
 import type { ItemResult, ProbeModel } from "../src/analyze.ts";
 import type { Catalog, Item } from "../src/catalog.ts";
 import { catalogProblems, splitSections } from "../src/catalog.ts";
+import { digest, nativeSentence, selectNativeCatalogs } from "../src/native-record.ts";
 import { oneDocumentMismatch } from "../src/postgresql-native.ts";
 import { renderReport } from "../src/render.ts";
 import { sqliteFailures } from "../src/sqlite-native.ts";
@@ -74,6 +76,10 @@ test("catalog mistakes name the form", () => {
     "duplicate form S / A",
     "probe of S / B repeats one of S / A: VACUUM;",
   ]);
+});
+
+test("the assembled MySQL catalog passes catalogProblems", () => {
+  assert.deepEqual(catalogProblems(mysqlCatalog), []);
 });
 
 test("SQLite probes run after their setup, and engine failures name the form", () => {
@@ -369,4 +375,67 @@ test("the PostgreSQL setup state must match oneDocument for each kind of state",
     oneDocumentMismatch(undefined, true),
     "oneDocument is set but the setup leaves no transaction, prepared statement or cursor open",
   );
+});
+
+test("ownServer is MySQL-only and incompatible with skipNative", () => {
+  const catalogOf = (dialect: Catalog["dialect"], item: Partial<Item> = {}): Catalog => ({
+    ...sample,
+    dialect,
+    engine: dialect,
+    sections: [
+      { items: [{ form: "A", probes: ["SELECT 1;"], reference: "r", ...item }], title: "S" },
+    ],
+  });
+  assert.deepEqual(catalogProblems(catalogOf("mysql", { ownServer: "reason" })), []);
+  assert.deepEqual(
+    catalogProblems(catalogOf("mysql", { ownServer: "reason", skipNative: "reason" })),
+    ["ownServer with skipNative in S / A"],
+  );
+  for (const dialect of ["sqlite", "postgresql"] as const) {
+    assert.deepEqual(catalogProblems(catalogOf(dialect, { ownServer: "reason" })), [
+      "ownServer outside the MySQL catalog in S / A",
+    ]);
+  }
+});
+
+test("native records have one digest and sentence per server engine", () => {
+  const mysql: Catalog = { ...sample, dialect: "mysql", engine: "MySQL 8.4" };
+  const postgresql: Catalog = { ...sample, dialect: "postgresql", engine: "PostgreSQL" };
+  const command = "pnpm coverage:syntax";
+  assert.equal(digest(mysql), digest({ ...mysql }));
+  assert.notEqual(digest(mysql), digest({ ...mysql, engine: "MySQL 9" }));
+  assert.equal(
+    nativeSentence(mysql, { digest: digest(mysql), server: "8.4.13.1" }, command),
+    "The probes were checked on MySQL 8.4.13.1.",
+  );
+  assert.equal(
+    nativeSentence(mysql, undefined, command),
+    "The probes changed since the last check on MySQL: run `pnpm coverage:syntax --native`.",
+  );
+  assert.equal(
+    nativeSentence(postgresql, { digest: digest(postgresql), server: "18.7" }, command),
+    "The probes were checked on PostgreSQL 18.7.",
+  );
+  assert.equal(
+    nativeSentence(sample, undefined, command),
+    "Every report run checks the probes on node:sqlite.",
+  );
+});
+
+test("--dialect selects only registered server catalogs", () => {
+  const mysql: Catalog = { ...sample, dialect: "mysql", engine: "MySQL 8.4" };
+  const postgresql: Catalog = { ...sample, dialect: "postgresql", engine: "PostgreSQL" };
+  const catalogs = [sample, postgresql, mysql];
+  assert.deepEqual(selectNativeCatalogs(catalogs, undefined), {
+    catalogs: [postgresql, mysql],
+  });
+  assert.deepEqual(selectNativeCatalogs(catalogs, "mysql"), { catalogs: [mysql] });
+  assert.deepEqual(selectNativeCatalogs(catalogs, "postgresql"), { catalogs: [postgresql] });
+  assert.deepEqual(selectNativeCatalogs(catalogs, "sqlite"), {
+    error: "--dialect sqlite is not a server catalog",
+  });
+  assert.deepEqual(selectNativeCatalogs(catalogs, "oracle"), { error: 'unknown dialect "oracle"' });
+  assert.deepEqual(selectNativeCatalogs([sample, postgresql], "mysql"), {
+    error: "no mysql catalog is registered for --native",
+  });
 });

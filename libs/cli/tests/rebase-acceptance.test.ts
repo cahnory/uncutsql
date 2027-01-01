@@ -514,28 +514,112 @@ describe("ADR 0050 Decision 7 acceptance", () => {
   }
 });
 
-// ADR 0050 encoding e, "Retyped columns", on a PostgreSQL assignment conversion.
-for (const action of ["keep", "skip"] as const) {
-  test(`postgresql: a retype of a column a carried fill only reads is asked, ${action}`, (t) => {
-    const f = project(t, "postgresql");
-    const step = "UPDATE t SET n = x;";
-    const branch = "CREATE TABLE t (id integer, x integer, n integer);";
-    f.generate("migrations", ["CREATE TABLE t (id integer, x integer);"]);
+// ADR 0050 encoding e, "Retyped columns", on an assignment conversion.
+for (const dialect of ["postgresql", "mysql"] as const) {
+  for (const action of ["keep", "skip"] as const) {
+    test(`${dialect}: a retype of a column a carried fill only reads is asked, ${action}`, (t) => {
+      const f = project(t, dialect);
+      const step = "UPDATE t SET n = x;";
+      const branch = "CREATE TABLE t (id integer, x integer, n integer);";
+      f.generate("migrations", ["CREATE TABLE t (id integer, x integer);"]);
+      f.fork();
+      guarded(f, "target", ["CREATE TABLE t (id integer, x smallint);"]);
+      dataMigration(f, [branch], { up: step });
+      f.writeSchema("CREATE TABLE t (id integer, x smallint, n integer);", e);
+      const apply = regenerate(f, "000002.up.sql");
+      answerCarried(f, { action: "pending" });
+      const retype = dialect === "mysql" ? "t\\.x from int" : "public\\.t\\.x from integer";
+      assert.match(analyses(f)[0].message, new RegExp(`retyped ${retype} to smallint`, "i"));
+      answerCarried(f, { action });
+      const result = apply();
+      assert.equal(result.status, 0, result.stderr);
+      const up = f.read("migrations", "000003.up.sql");
+      assert.equal(occurrences(up, step), action === "keep" ? 1 : 0, up);
+      verified(f);
+    });
+  }
+}
+
+// ADR 0050 encoding i (7) on MySQL: an authored MODIFY under a `migrate` answer.
+describe("mysql: a carried conversion under a migrate answer", () => {
+  const conversion = "ALTER TABLE `t` MODIFY COLUMN `x` bigint;";
+  const table = (columns: string) => `CREATE TABLE t (${columns});`;
+
+  /** Replaces the expand and contract of a `migrate` draft file with the author's conversion. */
+  const convertDraft = (f: ReturnType<typeof project>, name: string, statement: string) => {
+    const draft = f.read("migrations", name);
+    const edited = draft
+      .replace(/^ALTER TABLE [^;]*(RENAME COLUMN|ADD COLUMN|DROP COLUMN)[^;]*;\n?/gm, "")
+      .replace(/$/, `\n${statement}\n`);
+    writeFileSync(f.path("migrations", name), edited);
+  };
+
+  const migrateDraft = (f: ReturnType<typeof project>, ...schema: string[]) => {
+    f.writeSchema(table("id integer, x bigint"), ...schema);
+    const generate = ["generate", "schema.sql", "migrations"];
+    assert.equal(f.run(...generate, "--write-decisions=review.json").status, 0);
+    const review = JSON.parse(f.read(".", "review.json"));
+    review.decisions[0].resolution = { action: "migrate" };
+    writeFileSync(f.path("review.json"), JSON.stringify(review));
+    const drafted = f.run(...generate, "--draft", "--decisions", "review.json");
+    assert.equal(drafted.status, 0, drafted.stderr);
+  };
+
+  /** The branch converts x with its own MODIFY, finalized, and is rebased onto the target. */
+  const converted = (t: TestContext) => {
+    const f = project(t, "mysql");
+    const before = table("id integer, x double");
+    f.generate("migrations", [before]);
     f.fork();
-    guarded(f, "target", ["CREATE TABLE t (id integer, x smallint);"]);
-    dataMigration(f, [branch], { up: step });
-    f.writeSchema("CREATE TABLE t (id integer, x smallint, n integer);", e);
+    f.generate("target", [before, b]);
+    migrateDraft(f);
+    convertDraft(f, "draft.up.sql", conversion);
+    convertDraft(f, "draft.down.sql", "ALTER TABLE `t` MODIFY COLUMN `x` double;");
+    const finalized = f.run("finalize", "migrations");
+    assert.equal(finalized.status, 0, finalized.stderr);
+    f.writeSchema(table("id integer, x bigint"), b, e);
     const apply = regenerate(f, "000002.up.sql");
-    answerCarried(f, { action: "pending" });
-    assert.match(analyses(f)[0].message, /retyped public\.t\.x from integer to smallint/i);
-    answerCarried(f, { action });
+    answerRegenerated(f, { action: "migrate" });
+    return { apply, f };
+  };
+
+  const answerOverlap = (f: ReturnType<typeof project>, action: string) => {
+    const [decision, ...others] = overlaps(f);
+    assert.deepEqual(others, []);
+    assert.match(decision.message, /edits the conversion of t\.x, which the regenerated/);
+    const document = JSON.parse(f.read(".", "uncutsql.rebase.json"));
+    document.decisions.find((item: { id: string }) => item.id === decision.id).resolution = {
+      action,
+    };
+    writeFileSync(f.path("uncutsql.rebase.json"), JSON.stringify(document));
+  };
+
+  test("keep_carried replaces the group and down converts back with a guarded MODIFY", (t) => {
+    const { apply, f } = converted(t);
+    answerOverlap(f, "keep_carried");
     const result = apply();
     assert.equal(result.status, 0, result.stderr);
-    const up = f.read("migrations", "000003.up.sql");
-    assert.equal(occurrences(up, step), action === "keep" ? 1 : 0, up);
+    const statements = (name: string) => f.read("migrations", name).replaceAll(/^--.*$/gm, "");
+    const up = statements("000003.up.sql");
+    assert.equal(occurrences(up, conversion), 1, up);
+    assert.doesNotMatch(up, /__uncutsql_old|(RENAME|ADD|DROP) COLUMN/);
+    const down = statements("000003.down.sql");
+    assert.match(down, /CHECK \(.*MODIFY COLUMN x DOUBLE;/s);
+    assert.doesNotMatch(down, /__uncutsql_old|(RENAME|ADD|DROP) COLUMN/);
+    assert.doesNotMatch(f.read("migrations", "000003.down.sql"), /"migrate"/);
     verified(f);
   });
-}
+
+  test("keep_regenerated drops the carried MODIFY, which leaves the fill to write", (t) => {
+    const { apply, f } = converted(t);
+    answerOverlap(f, "keep_regenerated");
+    f.refusesWith(
+      apply,
+      /drops t\.x \(answered migrate\), but no surviving column's content reads it/,
+      /Nothing was written/,
+    );
+  });
+});
 
 // ADR 0050 encoding h: a stale draft asks nothing, so the retype refuses finalize.
 test("sqlite: finalize refuses a stale draft that reads a column retyped on the tip", (t) => {

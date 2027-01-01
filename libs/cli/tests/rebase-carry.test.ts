@@ -29,7 +29,7 @@ import {
 } from "./rebase-fixtures.ts";
 
 // ADR 0050 encoding i (5): kept migrations go through the concurrent and analysis passes in place.
-for (const dialect of ["sqlite", "postgresql"] as const) {
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
   /** The target writes x; the kept branch migration reads it, in up and in down. */
   const keptFill = (t: TestContext) => {
     const f = project(t, dialect);
@@ -239,6 +239,7 @@ for (const [dialect, before, after, plumbing] of [
     "CREATE TABLE a (id integer, x numeric(10,0), n integer);",
     /ALTER COLUMN "?x"? [^;]*TYPE/g,
   ],
+  ["mysql", base, "CREATE TABLE a (id integer, x bigint, n integer);", /MODIFY COLUMN x /g],
 ] as const) {
   test(`${dialect}: regenerate carries a fill once into a split migration`, (t) => {
     const f = project(t, dialect);
@@ -256,7 +257,7 @@ for (const [dialect, before, after, plumbing] of [
     const apply = regenerate(f, "000002.up.sql");
     if (dialect === "postgresql") {
       answerRegenerated(f, guard);
-    } else {
+    } else if (dialect === "sqlite") {
       // Written after the rebuild, the fill overwrote n; at the fill point n is new.
       answerCarried(f, { action: "keep" });
     }

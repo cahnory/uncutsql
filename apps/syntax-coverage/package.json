@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@uncutsql/core": "workspace:*",
+    "@uncutsql/mysql": "workspace:*",
+    "@uncutsql/mysql-driver": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",
     "@uncutsql/postgresql-driver": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
@@ -19,6 +21,7 @@
   "devDependencies": {
     "@types/node": "^24.19.2",
     "@types/pg": "8.23.1",
+    "mysql2": "3.24.6",
     "pg": "8.23.1"
   },
   "engines": {
