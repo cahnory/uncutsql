@@ -460,25 +460,42 @@ const checkAndDrop = async (cluster: Cluster, setting: Setting): Promise<void> =
   }
 };
 
-const settingOf = async (cluster: Cluster): Promise<number> => {
+const serverOf = async (
+  cluster: Cluster,
+): Promise<{ caseInsensitiveFiles: boolean; setting: number }> => {
   const client = await mysql.createConnection(cluster.connection());
   try {
-    const [row] = await rowsOf(client, "SELECT @@GLOBAL.lower_case_table_names AS n");
-    return Number(row!["n"]);
+    const [row] = await rowsOf(
+      client,
+      "SELECT @@GLOBAL.lower_case_table_names AS n, @@GLOBAL.lower_case_file_system AS f",
+    );
+    return { caseInsensitiveFiles: Number(row!["f"]) === 1, setting: Number(row!["n"]) };
   } finally {
     await client.end();
   }
 };
 
+// MySQL supports lower_case_table_names=2 only on a case-insensitive data directory.
+const caseSensitiveFilesSkip =
+  "lower_case_table_names=2 needs a case-insensitive data directory (lower_case_file_system=OFF)";
+
+const checkOrSkip = async (t: TestContext, cluster: Cluster, setting: Setting): Promise<void> => {
+  if (setting === 2 && !(await serverOf(cluster)).caseInsensitiveFiles) {
+    t.skip(caseSensitiveFilesSkip);
+    return;
+  }
+  await checkAndDrop(cluster, setting);
+};
+
 const identity = async (t: TestContext, setting: Setting): Promise<void> => {
   if (config.kind === "external") {
     const cluster = externalCluster(config.url);
-    const actual = await settingOf(cluster);
+    const actual = (await serverOf(cluster)).setting;
     if (actual !== setting) {
       t.skip(`the external server runs lower_case_table_names=${actual}`);
       return;
     }
-    await checkAndDrop(cluster, setting);
+    await checkOrSkip(t, cluster, setting);
     return;
   }
   const args = [`--lower-case-table-names=${setting}`];
@@ -494,7 +511,7 @@ const identity = async (t: TestContext, setting: Setting): Promise<void> => {
     throw error;
   }
   try {
-    await checkAndDrop(cluster, setting);
+    await checkOrSkip(t, cluster, setting);
   } finally {
     await cluster.stop();
   }

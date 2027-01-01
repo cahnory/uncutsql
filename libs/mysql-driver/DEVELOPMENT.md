@@ -519,7 +519,7 @@ checks of `extract`, `tests/adopt.native.test.ts` those of `adopt`,
 `tests/externals-*.native.test.ts` name every database they create with a random per-run prefix
 and drop only the databases carrying it (`tests/run-databases.ts`), so an external server may be
 shared. The identity test runs only the setting of an external server's
-`lower_case_table_names`; setting 0 needs a case-sensitive data directory.
+`lower_case_table_names`; setting 0 needs a case-sensitive data directory and setting 2 a case-insensitive one (MySQL does not support 2 otherwise), so each runs where its file system allows and is skipped elsewhere: 0 on Linux, 2 on macOS.
 
 Tests import `externalMismatches`, `compareExternalTable` and the two report functions from
 `src/externals.ts`. These are not test seams: `checkPendingExternals` and `checkRepeatExternals`
